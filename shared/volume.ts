@@ -3,7 +3,7 @@ import {simplifyPlanar} from './planar-mesh';
 import type {Point3} from './rocks';
 
 export const VOLUME_VERSION=1, VOXEL_SIZE=.025, BRICK_SIZE=8, DISTANCE_UNIT=.0001;
-export type SolidPrimitive={type:'box';center:Point3;half:Point3;material:string}|{type:'capsule'|'cylinder';a:Point3;b:Point3;r0:number;r1:number;material:string;branch?:number}|{type:'planes';planes:number[][];bounds:[Point3,Point3];material:string}|{type:'heightfield';heights:number[];grid:number;spacing:number;bounds:[Point3,Point3];material:string;terrain?:boolean;weights?:number[][]};
+export type SolidPrimitive={type:'box';center:Point3;half:Point3;material:string}|{type:'capsule'|'cylinder';a:Point3;b:Point3;r0:number;r1:number;material:string;branch?:number}|{type:'planes';planes:number[][];bounds:[Point3,Point3];material:string}|{type:'heightfield';origin?:Point3;heights:number[];grid:number;spacing:number;bounds:[Point3,Point3];material:string;terrain?:boolean;weights?:number[][]};
 export interface SolidSource {version:1;primitives:SolidPrimitive[];bounds:[Point3,Point3]}
 export interface VolumeState {version:1;soil?:Int16Array;bricks:Record<string,Int16Array>;clips?:{normal:Point3;offset:number}[];mask?:Record<string,number[]>}
 export interface EditBrush {center:Point3;axis:Point3;radius:number;depth:number;seed:number;box?:Point3;noiseOrigin?:Point3;

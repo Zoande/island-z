@@ -1,6 +1,6 @@
 import {toolIds,toolSpecs} from './tools';
 import {inventoryItem,objectRegistry} from './object-registry';
-import {primitiveDistance} from './volume';
+import {groundLayer} from './geology';
 import type {SolidPrimitive,SolidSource} from './volume';
 
 export type Resource='wood'|'dirt'|'sand'|'stone';
@@ -99,14 +99,11 @@ export function resourceYield(prop:{kind:string;x?:number;y?:number;z?:number},s
  if(prop.kind==='rock')return {item:'stone',count:2};
  if(prop.kind==='terrain'){
   const terrain=source?.primitives?.find((p):p is Extract<SolidPrimitive,{type:'heightfield'}>=>p.type==='heightfield'&&!!p.weights),weights=terrain?.weights;if(!weights?.length)return {item:'dirt',count:1};
-  let avg=weights[0].map((_,i)=>weights.reduce((n,w)=>n+(w[i]??0),0)/weights.length);
   if(point&&terrain&&Number.isFinite(prop.x)&&Number.isFinite(prop.z)){
-   const u=Math.max(0,Math.min(terrain.grid-1e-8,(point[0]-prop.x!-terrain.bounds[0][0])/terrain.spacing)),v=Math.max(0,Math.min(terrain.grid-1e-8,(point[2]-prop.z!-terrain.bounds[0][2])/terrain.spacing)),x=Math.floor(u),z=Math.floor(v),f=u-x,g=v-z,n=terrain.grid+1;
-   const ids=f+g<=1?[z*n+x,z*n+x+1,(z+1)*n+x]:[z*n+x+1,(z+1)*n+x+1,(z+1)*n+x],blend=f+g<=1?[1-f-g,f,g]:[1-g,f+g-1,1-f];avg=avg.map((_,i)=>ids.reduce((sum,id,j)=>sum+(weights[id]?.[i]??0)*blend[j],0));
-   // Match the rendered surface skin and the exposed stone beneath it.
-   const local=point.map((v,i)=>v-([prop.x,prop.y,prop.z][i]??0))as [number,number,number],depth=-primitiveDistance(local,terrain),rock=Math.max(0,Math.min(1,(depth-.12)/.12));
-   avg=avg.map((weight,i)=>(1-rock)*weight+(i===3?rock:0));
+   const layer=groundLayer(terrain,point[0]-prop.x!,point[1]-(prop.y??0),point[2]-prop.z!);
+   return {item:layer.item,count:1};
   }
+  const avg=weights[0].map((_,i)=>weights.reduce((n,w)=>n+(w[i]??0),0)/weights.length);
   const dominant=avg.indexOf(Math.max(...avg));
   return dominant===0?{item:'sand',count:1}:dominant===3?{item:'stone',count:1}:{item:'dirt',count:1};
  }

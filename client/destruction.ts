@@ -1,4 +1,5 @@
 import {workTool,toolSpecs,swingInterval,terracePlane} from '../shared/tools';
+import {groundLayer} from '../shared/geology';
 import {backfillMaterial} from '../shared/inventory';
 import {groundInputs,terrainStroke,type TerrainStroke} from '../shared/terrain-stroke';
 import {terrainId} from '../shared/terrain-volume';
@@ -53,7 +54,7 @@ export class DestructionController {
   }
   async initialize(){
     this.groundWorker=new Worker(new URL('./ground.worker.ts',import.meta.url),{type:'module'});
-    this.groundWorker.onmessage=e=>this.showGroundPreview(e.data);
+    this.groundWorker.onmessage=e=>{if(!e.data.ready)this.showGroundPreview(e.data);};
     await Promise.all(['oak','birch','palm'].flatMap(kind=>Array.from({length:kind==='palm'?3:6},async(_,i)=>{const key=`${kind}-${i}`;if(treeSolidAssets.has(key))return;const response=await fetch(`/models/${key}-solid.json`);if(!response.ok)throw new Error('Cannot load destructible tree solids');treeSolidAssets.set(key,await response.json());})));this.predictor=new Worker(new URL('./prediction.worker.ts',import.meta.url),{type:'module'});this.predictor.onmessage=e=>{const v=e.data,id=v.record?.id??v.id;if(!id||this.predictions.get(id)!==v.signature)return;if(v.error){this.predictions.delete(id);this.log('prediction-error',{target:id,error:v.error});return;}if(v.record.prop.kind!=='terrain')this.building.scene.applyRecord(v.record);this.renderer.predictSolid(v.record,v.regions,v.meshes);const started=this.predictionStartedAt.get(id);if(started!==undefined){this.metric('input-to-visible-preview',performance.now()-started);this.predictionStartedAt.delete(id);}};this.worker=new Worker(new URL('./volume.worker.ts',import.meta.url),{type:'module'});this.worker.onmessage=e=>this.complete(e.data);this.worker.onerror=e=>{this.notify('Solid geometry failed: '+e.message);this.workerBusy=false;this.current=undefined;this.dispatch();};}
   accept(patch:WorldPatch,replace=false){
     if(patch.actionId){
@@ -232,10 +233,12 @@ export class DestructionController {
     const rule=destructionRule(solid.prop),name=solid.object?objectDefinition(solid.object.definitionId).label:objectRegistry.get(solid.prop.kind)?.label??(solid.prop.kind==='terrain'?'Ground':solid.prop.kind==='rock'?'Rock':isTree(solid.prop)?'Tree':'Solid');
     const attachment=solid.object&&objectDefinition(solid.object.definitionId).attachment;
     if(solid.prop.kind==='terrain'&&effects.rightArmUsable&&this.building.connectionState==='Connected'){
+      const field=solid.record?.source.primitives[0],p=solid.prop;
+      const layer=field?.type==='heightfield'?groundLayer(field,hit!.point[0]-p.x,hit!.point[1]-p.y,hit!.point[2]-p.z).name:'Ground';
       const verb=this.tool==='hands'?'Scrape':toolSpecs[this.tool].verb;
       const fill=this.fillMaterial;
       this.targetContext=this.repair?(fill?'Backfill · 1 '+fill:'Gather dirt or sand to backfill'):
-        'Ground · Right-click '+verb.toLowerCase()+(fill?' · R backfill':'');
+        layer+' · Right-click '+verb.toLowerCase()+(fill?' · R backfill':'');
       return;
     }
     this.targetContext=describeTargetAction({name,kind:solid.prop.kind==='terrain'?'terrain':solid.prop.kind==='rock'?'rock':isTree(solid.prop)?'tree':'solid',mode:rule?.mode,repairable:!!solid.object&&!!rule?.repairable,desk:solid.prop.kind==='crafting-desk'||solid.object?.definitionId==='crafting-desk',doorOpen:attachment==='door'?!!solid.object?.state?.open:undefined,interactionOutOfReach:hit!.distance>3&&(solid.object?.definitionId==='crafting-desk'||attachment==='door')},{repair:this.repair,rightArmUsable:effects.rightArmUsable,canBuild:effects.canBuild,worldIdentity:this.building.worldIdentity,connectionState:this.building.connectionState});
