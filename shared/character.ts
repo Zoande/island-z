@@ -124,7 +124,8 @@ export class Character {
   }
   update(dt:number,input:CharacterInput) {
     if(!Number.isFinite(dt)||dt<=0)return;if(input.stance!==undefined)this.setStanceIntent(input.stance);this.refreshHealthEffects();
-    const support=this.support(this.feet[0],this.feet[2]);
+    const firstColliders=this.environment.colliders(this.feet[0],this.feet[2]),initialY=this.feet[1];
+    const support=this.support(this.feet[0],this.feet[2],firstColliders);
     if(!support) {this.jumpHeld=input.jump;this.accumulator+=Math.min(.1,dt);while(this.accumulator+1e-10>=CHARACTER.timestep){this.accumulator-=CHARACTER.timestep;this.updateSubmersion();this.updateVitals(CHARACTER.timestep,input);}return;}
     if(!this.ready) {
       if(this.feet[1]<=support.height+CHARACTER.stepHeight){this.feet[1]=support.height;this.grounded=support.normal[1]>=CHARACTER.slopeCos;}
@@ -132,7 +133,13 @@ export class Character {
     }
     if(input.jump&&!this.jumpHeld)this.jumpBuffer=.12;this.jumpHeld=input.jump;
     this.accumulator+=Math.max(0,Math.min(.1,dt));
-    while(this.accumulator+1e-10>=CHARACTER.timestep) {this.accumulator-=CHARACTER.timestep;this.step(CHARACTER.timestep,input);this.updateSubmersion();this.updateVitals(CHARACTER.timestep,input);}
+    let first=true;
+    while(this.accumulator+1e-10>=CHARACTER.timestep) {
+      this.accumulator-=CHARACTER.timestep;
+      this.step(CHARACTER.timestep,input,first?firstColliders:undefined,first&&initialY===this.feet[1]?support:undefined);
+      first=false;
+      this.updateSubmersion();this.updateVitals(CHARACTER.timestep,input);
+    }
 
   }
   private updateSubmersion() {
@@ -205,10 +212,10 @@ export class Character {
     }
     return [x,z];
   }
-  private step(dt:number,input:CharacterInput) {
+  private step(dt:number,input:CharacterInput,firstColliders?:readonly CharacterCollider[],firstSupport?:MeshSurface) {
     if(this.health.head.hp<=0||this.health.chest.hp<=0){this.velocity.fill(0);return;}
-    const [x,y,z]=this.feet,colliders=this.environment.colliders(x,z);
-    const oldGround=this.support(x,z,colliders);if(!oldGround)return;
+    const [x,y,z]=this.feet,colliders=firstColliders??this.environment.colliders(x,z);
+    const oldGround=firstSupport??this.support(x,z,colliders);if(!oldGround)return;
     const wasGrounded=this.grounded,fallStart=this.fallStartY;
     const water=this.environment.water?.(x,z);
     this.swimming=!!water&&water.level-oldGround.height>this.eyeHeight-.15&&water.level-y>this.height*.5;
@@ -245,12 +252,12 @@ export class Character {
       if(this.stamina<=0)this.exhausted=true;
     }
     this.jumpBuffer=Math.max(0,this.jumpBuffer-dt);
-    let dx=this.velocity[0]*dt,dz=this.velocity[2]*dt;const proposed=this.support(x+dx,z+dz,colliders);
+    let dx=this.velocity[0]*dt,dz=this.velocity[2]*dt;const proposedX=x+dx,proposedZ=z+dz,proposed=dx===0&&dz===0?oldGround:this.support(proposedX,proposedZ,colliders);
     if(proposed&&proposed.normal[1]<CHARACTER.slopeCos) {
       const [nx,,nz]=proposed.normal,normalLength=nx*nx+nz*nz,inward=dx*nx+dz*nz;
       if(inward<0&&normalLength>0) {dx-=nx*inward/normalLength;dz-=nz*inward/normalLength;}
     }
-    let [nextX,nextZ]=this.sweep(x,z,dx,dz,colliders),ground=this.support(nextX,nextZ,colliders);
+    let [nextX,nextZ]=this.sweep(x,z,dx,dz,colliders),ground=proposedX===nextX&&proposedZ===nextZ?proposed:this.support(nextX,nextZ,colliders);
     if(!ground||ground.height>y+CHARACTER.stepHeight) {
       const alongX=this.support(nextX,z,colliders),alongZ=this.support(x,nextZ,colliders);
       if(alongX&&alongX.height<=y+CHARACTER.stepHeight) {nextZ=z;ground=alongX;}

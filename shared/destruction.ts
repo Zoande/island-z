@@ -49,6 +49,12 @@ export function localPoint(r:Pick<SolidRecord,'prop'|'pose'>,p:Point3):Point3{co
 export function worldPoint(r:Pick<SolidRecord,'prop'|'pose'>,p:Point3):Point3{const v=rotate(p.map(n=>n*r.prop.scale)as Point3,quaternion(r)),o=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];return v.map((n,i)=>n+o[i])as Point3;}
 /** Include every coarse cell touched by an object's world bounds, plus its source cell. */
 export function solidCells(r:Pick<SolidRecord,'prop'|'pose'|'source'>):string[]{
+ if(r.prop.kind==='terrain'&&!r.pose){
+   const {x,z}=r.prop,keys:string[]=[];
+   for(let j=Math.floor((z-.5)/512);j<=Math.floor((z+1.5)/512);j++)
+     for(let i=Math.floor((x-.5)/512);i<=Math.floor((x+1.5)/512);i++)keys.push(i+':'+j);
+   return keys;
+ }
  const corners:Point3[]=[];for(const x of r.source.bounds.map(b=>b[0]))for(const y of r.source.bounds.map(b=>b[1]))for(const z of r.source.bounds.map(b=>b[2]))corners.push(worldPoint(r,[x,y,z]));
  const xs=corners.map(p=>p[0]),zs=corners.map(p=>p[2]),keys=new Set([buildCell(r.prop.x,r.prop.z)]);
  for(let z=Math.floor((Math.min(...zs)-.5)/512);z<=Math.floor((Math.max(...zs)+.5)/512);z++)for(let x=Math.floor((Math.min(...xs)-.5)/512);x<=Math.floor((Math.max(...xs)+.5)/512);x++)keys.add(`${x}:${z}`);

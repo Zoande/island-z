@@ -2,8 +2,8 @@ import {CHARACTER,type CharacterCollider} from './character';
 import type {Point3} from './rocks';
 /** Standing capsules block horizontally, including in water; never support a player.
  * Reusing the controller's swept circular contacts prevents tunnelling and slides. */
-export function playerContacts(others:Iterable<{id:string;feet:ArrayLike<number>}>,self:string):CharacterCollider[]{
-  return [...others].filter(p=>p.id!==self).sort((a,b)=>a.id.localeCompare(b.id)).map(p=>({kind:'player',x:p.feet[0],z:p.feet[2],bottom:p.feet[1],top:p.feet[1]+CHARACTER.height,radius:CHARACTER.radius}));
+export function playerContacts(others:Iterable<{id:string;feet:ArrayLike<number>}>,self:string,x?:number,z?:number):CharacterCollider[]{
+  return [...others].filter(p=>p.id!==self&&(x===undefined||z===undefined||Math.abs(p.feet[0]-x)<3&&Math.abs(p.feet[2]-z)<3)).sort((a,b)=>a.id.localeCompare(b.id)).map(p=>({kind:'player',x:p.feet[0],z:p.feet[2],bottom:p.feet[1],top:p.feet[1]+CHARACTER.height,radius:CHARACTER.radius}));
 }
 export function separatePlayers(players:Iterable<{id:string;feet:Float64Array;velocity:Float64Array}>,move?:(id:string,delta:Point3)=>Point3){
   const sorted=[...players].sort((a,b)=>a.id.localeCompare(b.id));

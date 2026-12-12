@@ -7,7 +7,7 @@ import {emptyVolume,meshVolumeRegion,primitiveDistance,type SolidSource,type Sol
 /** One metre ownership cells, allocated only after a cut. The distance field
  * continues through cell faces; bounds restrict meshing/collision, not density. */
 export const TERRAIN_CELL=1;
-export const terrainId=(p:Point3)=>`terrain:${p.map(v=>Math.floor(v/TERRAIN_CELL)).join(':')}`;
+export const terrainId=(p:Point3)=>`terrain:${Math.floor(p[0]/TERRAIN_CELL)}:${Math.floor(p[1]/TERRAIN_CELL)}:${Math.floor(p[2]/TERRAIN_CELL)}`;
 export const isTerrainSource=(source:SolidSource)=>source.primitives.some(p=>p.type==='heightfield'&&p.terrain);
 export function terrainRecord(point:Point3,surface:(x:number,z:number)=>MeshSurface,weights:(x:number,z:number)=>number[]):SolidRecord {
   const origin=point.map(v=>Math.floor(v/TERRAIN_CELL)*TERRAIN_CELL)as Point3;

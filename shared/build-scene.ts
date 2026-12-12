@@ -52,7 +52,9 @@ export class BuildScene {
   /** Select the floor below the actor, retaining ceilings and higher surfaces
    * as solids rather than snapping an underground player onto the hillside. */
   groundSurface(x:number,z:number,feetY=Infinity):MeshSurface {
-    const original=this.terrain(x,z),start=Math.min(original.height+.05,feetY+.28);
+    const original=this.terrain(x,z);
+    if(!this.edits.size)return original;
+    const start=Math.min(original.height+.05,feetY+.28);
     if(!this.edits.has(terrainId([x,Math.min(start,original.height-.001),z]))&&!this.edits.has(terrainId([x,original.height-.001,z])))return original;
     let previous=start;
     for(let y=start,n=0;n<20000;n++){
@@ -72,6 +74,7 @@ export class BuildScene {
   /** Floors can lower only the ground beneath their footprint. This is visual
    * grading, independent of editable terrain voxels and mining edits. */
   grade(x:number,z:number,original:number):number {
+    if(!this.floors.size&&!this.permanentFloors.size)return original;
     let result=original;
     for(const floor of [...this.floors.query(x,z,0),...this.permanentFloors.query(x,z,0)]){
       // Underground floors support a cave interior; they must not grade its roof.

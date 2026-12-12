@@ -17,13 +17,26 @@ export class SimulationEnvironment implements CharacterEnvironment {
   private neighbourhood='';
   private spatial=new SpatialIndex<LocalSolid>(8);
   constructor(readonly scene:BuildScene,readonly self:string,readonly players:()=>Iterable<{id:string;feet:ArrayLike<number>}>,readonly clock:()=>number){}
-  surface(x:number,z:number,feetY?:number){return this.scene.groundSurface(x,z,feetY);}
+  // The rounded capsule tests the centre and four shoulders. Reuse those
+  // exact samples while standing still. A cut or floor grade invalidates all.
+  private samples:{x:number;z:number;y:number;value:ReturnType<BuildScene['groundSurface']>}[]=[];
+  private groundRevision=-1;
+  private nextSample=0;
+  surface(x:number,z:number,feetY=Infinity){
+    if(this.groundRevision!==this.scene.terrainRevision){
+      this.samples.length=0;this.nextSample=0;this.groundRevision=this.scene.terrainRevision;
+    }
+    for(const entry of this.samples)if(entry.x===x&&entry.z===z&&entry.y===feetY)return entry.value;
+    const value=this.scene.groundSurface(x,z,feetY);
+    this.samples[this.nextSample++%10]={x,z,y:feetY,value};
+    return value;
+  }
   colliders(x:number,z:number){
     const result=[];
     for(const solid of this.scene.nearby(x,z,12)){
       if(!this.scene.edits.get(solid.id)?.removed&&!this.spatial.get(solid.id))result.push(...solid.colliders);
     }
-    result.push(...playerContacts(this.players(),this.self));
+    result.push(...playerContacts(this.players(),this.self,x,z));
     return result;
   }
   water(x:number,z:number){return this.scene.world.surfaceWater(x,z,this.clock());}
