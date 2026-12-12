@@ -174,10 +174,23 @@ export class DestructionStore {
   private async cookCollisions(records:SolidRecord[]):Promise<[SolidRecord,import('../shared/volume-collision').CollisionBox[]][]>{const result:[SolidRecord,import('../shared/volume-collision').CollisionBox[]][]=[];for(const r of records)if(!r.removed){const cached=this.collisionData.get(r.volume);if(cached){result.push([r,cached]);continue;}const job=await this.jobs.run({task:'boxes',source:r.source,state:r.volume,step:r.prop.kind==='terrain'?.1:isTree(r.prop)?.1:.05});this.collisionData.set(r.volume,job.result);this.collisionCache.set(r.id+':'+r.revision,{revision:r.revision,volume:r.volume,boxes:job.result});while(this.collisionCache.size>128)this.collisionCache.delete(this.collisionCache.keys().next().value!);result.push([r,job.result]);}return result;}
   private async prepareCollisions(records:SolidRecord[]){for(const [r,boxes]of await this.cookCollisions(records))this.builds.scene.setDamageCollision(r,boxes);}
   private remember(saved:SavedEdit){this.receipts.set(saved.requestId,saved);while(this.receipts.size>64)this.receipts.delete(this.receipts.keys().next().value!);}
-  async hydrateCells(keys:string[]){if(!this.persistence.loadCells)return;for(const r of await this.persistence.loadCells(keys,this.revision)){const old=this.builds.scene.edits.get(r.id);if(!old||old.revision<r.revision)this.builds.scene.applyRecord(r);}}
+  // The journal is authoritative on entry. Loaded buckets then receive
+  // all in-memory commits, so a strike need not reread every nearby file.
+  private loadedBuckets=new Set<string>();
+  async hydrateCells(keys:string[]){
+    if(!this.persistence.loadCells)return;
+    const missing=keys.filter(k=>!this.loadedBuckets.has(k));
+    if(!missing.length)return;
+    for(const r of await this.persistence.loadCells(missing,this.revision)){
+      const old=this.builds.scene.edits.get(r.id);
+      if(!old||old.revision<r.revision)this.builds.scene.applyRecord(r);
+    }
+    for(const key of missing)this.loadedBuckets.add(key);
+    while(this.loadedBuckets.size>1024)this.loadedBuckets.delete(this.loadedBuckets.values().next().value!);
+  }
   async hydrateNear(x:number,z:number){const keys:string[]=[];for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)keys.push(buildCell(x+dx*512,z+dz*512));await this.hydrateCells(keys);}
   evictIdle(){this.pruneResident(true);}
-  private pruneResident(force=false){if(!this.persistence.loadCells||this.supportRunning)return;const scene=this.builds.scene,protectedPlayers=this.persistence.protected?.()??[];let bytes=[...scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0),0);for(const [id,r]of scene.edits){if(!force&&scene.edits.size<=128&&bytes<=32*1024*1024)break;const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];if(r.fall&&!r.fall.settled||this.supportRequests.has(id)||protectedPlayers.some(a=>Math.hypot(a[0]-p[0],a[2]-p[2])<128))continue;scene.edits.delete(id);scene.damageCollision.delete(id);for(const key of this.collisionCache.keys())if(key.startsWith(id+':'))this.collisionCache.delete(key);this.componentCache.delete(id);bytes-=(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0);}}
+  private pruneResident(force=false){if(!this.persistence.loadCells||this.supportRunning)return;const scene=this.builds.scene,protectedPlayers=this.persistence.protected?.()??[];let bytes=[...scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0),0);for(const [id,r]of scene.edits){if(!force&&scene.edits.size<=128&&bytes<=32*1024*1024)break;const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];if(r.fall&&!r.fall.settled||this.supportRequests.has(id)||protectedPlayers.some(a=>Math.hypot(a[0]-p[0],a[2]-p[2])<128))continue;for(const key of solidCells(r))this.loadedBuckets.delete(key);scene.edits.delete(id);scene.damageCollision.delete(id);for(const key of this.collisionCache.keys())if(key.startsWith(id+':'))this.collisionCache.delete(key);this.componentCache.delete(id);bytes-=(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0);}}
 
   async compact(){await this.persistence.append({kind:'support'});}
   collision(id:string){const r=this.builds.scene.edits.get(id);if(!r)return;const boxes=this.collisionData.get(r.volume);return boxes?{revision:r.revision,boxes}:undefined;}

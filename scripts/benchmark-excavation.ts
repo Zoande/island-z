@@ -98,7 +98,7 @@ async function run(trust:boolean, concurrent:boolean) {
       assert(hit,'Expected diggable ground for stroke '+i);
       const start=performance.now();
       const receipt=await a.strike(hit.request);
-      assert(receipt.message.result.ok,receipt.message.result.error);
+      assert(receipt.message.result.ok,mode+' strike '+i+': '+receipt.message.result.error);
       const [owner,peer]=await Promise.all([a.wait('world',id),b.wait('world',id)]);
       assert.deepEqual(owner.message.patch,peer.message.patch);
       assert.deepEqual(owner.message.excavation,peer.message.excavation);
@@ -106,7 +106,7 @@ async function run(trust:boolean, concurrent:boolean) {
         ?replayGround(peer.message.excavation,p=>store.scene.terrainRecord(p)):peer.message.patch.solids;
       assert(records?.length,'Peer did not converge');
       for(const r of records)store.scene.applyRecord(r);
-      report.push({mode,stroke:i,bytesPerPeer:peer.bytes,ownerMs:Math.round(owner.at-start),
+      report.push({mode,stroke:i,tick:owner.message.tick,bytesPerPeer:peer.bytes,ownerMs:Math.round(owner.at-start),
         peerMs:Math.round(peer.at-start),receiptMs:Math.round(receipt.at-start)});
       if(enforce)assert(peer.bytes<=2048,'Expected a compact terrain operation');
       await delay(300);
