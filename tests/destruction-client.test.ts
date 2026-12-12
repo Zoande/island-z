@@ -60,3 +60,44 @@ it('releases staged terrain meshes when their cells are evicted',()=>{
   controller.accept({revision:1,actionId:'cut',solids:[a,b],removedBuilds:[],leveling:[],openings:[]});controller['current']={record:a,task:'mesh'};controller['workerBusy']=true;controller['complete']({result:[],lods:[],milliseconds:1});
   expect(controller['terrainBatchReady'].size).toBe(1);controller.evict(new Set());expect(controller['terrainBatchReady'].size).toBe(0);expect(controller['terrainBatches'].size).toBe(0);controller.dispose();
 });
+
+it('predicts a multi-cell excavation, ignores stale work, rolls back and promotes matching draws',async()=>{
+  const {terrainStroke}=await import('../shared/terrain-stroke');
+  const {predictGround}=await import('../client/ground-preview');
+  const {terrainId}=await import('../shared/terrain-volume');
+  vi.stubGlobal('window',{addEventListener:vi.fn()});vi.stubGlobal('document',{pointerLockElement:null,addEventListener:vi.fn()});
+  const edits=new Map(),scene={edits,revision:0,terrainRevision:0,miningRevision:0,
+    terrainRecord(p:[number,number,number]){return edits.get(terrainId(p))??terrainRecord(p,()=>({height:.7,normal:[0,1,0]}),()=>[0,1,0,0,0,0,0,0]);},
+    applyRecord(r:any){edits.set(r.id,r);}};
+  const renderer={setDamagedMesh:vi.fn(),reconcileDamagedPrediction:vi.fn(),removeDamagedMesh:vi.fn()};
+  const controller=new DestructionController({scene} as any,{canvas:{addEventListener:vi.fn()},position:[0,0,0]} as any,renderer as any,vi.fn());
+  const postMessage=vi.fn();
+  controller['groundWorker']={postMessage,terminate:vi.fn()} as any;
+  const ground=terrainStroke({center:[0,.7,0],axis:[0,-1,0],depth:.4,radius:.32,seed:123},[0,.7,0]);
+  const predict=(id:string)=>{
+    controller.pending.set(id,{request:{requestId:id,targetId:'terrain:0:0:0',action:'cut'}as any,ground});
+    controller['rebase']();
+    const job=postMessage.mock.lastCall![0];
+    return {signature:job.signature,cells:predictGround(job)};
+  };
+  const old=predict('old');
+  controller['showGroundPreview'](old);
+  expect(edits.size).toBe(4);
+  controller.pending.clear();
+  controller['rebase']();
+  expect(edits.size).toBe(0);
+  expect(renderer.removeDamagedMesh).toHaveBeenCalledTimes(4);
+  const next=predict('next');
+  controller['showGroundPreview'](old);
+  expect(edits.size).toBe(0);
+  controller['showGroundPreview'](next);
+  renderer.setDamagedMesh.mockClear();
+  const solids=structuredClone(next.cells.map(c=>c.record));
+  controller.accept({revision:1,actionId:'next',solids,removedBuilds:[],leveling:[],openings:[]});
+  expect(controller['tasks'].size).toBe(0);
+  expect(controller['terrainBatches'].size).toBe(0);
+  expect(controller['groundPreview'].size).toBe(0);
+  expect(renderer.setDamagedMesh).not.toHaveBeenCalled();
+  for(const r of solids)expect(edits.get(r.id)).toBe(r);
+  controller.dispose();
+});
