@@ -1,3 +1,4 @@
+import {toolIds,toolSpecs} from './tools';
 import {inventoryItem,objectRegistry} from './object-registry';
 import {primitiveDistance} from './volume';
 import type {SolidPrimitive,SolidSource} from './volume';
@@ -9,6 +10,10 @@ export const INVENTORY_SLOTS=29, HOTBAR_SLOTS=9, INVENTORY_STACK=100;
 export type Recipe={id:string;label:string;output:ItemStack;cost:Partial<Record<Resource,number>>;station:'hand'|'desk'};
 
 const recipeDefs:Recipe[]=[
+ ...toolIds.map(id=>{
+   const {label,wood,stone,station}=toolSpecs[id];
+   return {id,label,output:{item:id,count:1},cost:{wood,stone},station};
+ }),
  {id:'wall-wood',label:'Wood wall',output:{item:'wall-wood',count:1},cost:{wood:8},station:'hand'},
  {id:'wall-stone',label:'Stone wall',output:{item:'wall-stone',count:1},cost:{stone:10},station:'hand'},
  {id:'torch',label:'Torch',output:{item:'torch',count:2},cost:{wood:2},station:'hand'},

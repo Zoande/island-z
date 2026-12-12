@@ -6,7 +6,8 @@ export const VOLUME_VERSION=1, VOXEL_SIZE=.025, BRICK_SIZE=8, DISTANCE_UNIT=.000
 export type SolidPrimitive={type:'box';center:Point3;half:Point3;material:string}|{type:'capsule'|'cylinder';a:Point3;b:Point3;r0:number;r1:number;material:string;branch?:number}|{type:'planes';planes:number[][];bounds:[Point3,Point3];material:string}|{type:'heightfield';heights:number[];grid:number;spacing:number;bounds:[Point3,Point3];material:string;terrain?:boolean;weights?:number[][]};
 export interface SolidSource {version:1;primitives:SolidPrimitive[];bounds:[Point3,Point3]}
 export interface VolumeState {version:1;soil?:Int16Array;bricks:Record<string,Int16Array>;clips?:{normal:Point3;offset:number}[];mask?:Record<string,number[]>}
-export interface EditBrush {center:Point3;axis:Point3;radius:number;depth:number;seed:number;box?:Point3;noiseOrigin?:Point3}
+export interface EditBrush {center:Point3;axis:Point3;radius:number;depth:number;seed:number;box?:Point3;noiseOrigin?:Point3;
+  profile?:'scoop'|'point'|'wedge'|'fracture'|'plane';edge?:Point3}
 export interface VolumeMesh {vertices:Float32Array;indices:Uint32Array;material:string;prepared?:VolumeMesh[]}
 export const emptyVolume=():VolumeState=>({version:1,bricks:{}});
 const dot=(a:Point3,b:Point3)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
@@ -44,6 +45,34 @@ export function brushDistance(p:Point3,b:EditBrush):number {
   // Coherent, integer-seeded chips; identical in workers and Node.
   const origin=b.noiseOrigin??[0,0,0];
   const jitter=(integerHash(Math.floor((p[0]+origin[0])*32),Math.floor((p[1]+origin[1])*32),Math.floor((p[2]+origin[2])*32),b.seed)-.5)*b.radius*.06;
+  if(b.profile){
+    // A cross-section perpendicular to the swing. 'edge' follows the blade
+    // through object rotation, even on a fallen log.
+    const edge=b.edge;
+    const h=Math.hypot(b.axis[0],b.axis[2]);
+    const across=edge?x*edge[0]+y*edge[1]+z*edge[2]:h>.00001?(x*b.axis[2]-z*b.axis[0])/h:x;
+    const u=Math.abs(across),v=Math.sqrt(Math.max(0,radial*radial-u*u));
+    const r=b.radius,d=b.depth,j=Math.max(0,Math.min(1,t/d));
+    const cap=Math.max(-d*.1-t,t-d);
+    switch(b.profile){
+      case 'scoop':{
+        // A rounded lip and narrower tip leave a sloping floor.
+        const norm=Math.hypot(u/r,v/(r*.84),(t-.16*d)/(.84*d));
+        return Math.max(cap,(norm-1)*Math.min(.84*d,r*.84)-jitter*.35);
+      }
+      case 'point':{
+        const width=r*(1-.83*j);
+        return Math.max(cap,Math.max(u,v,(u+v)*.77)-width-jitter*.72);
+      }
+      case 'wedge':
+        return Math.max(cap,u-r*(.9-.18*j),v-r*(.48-.39*j)-jitter*.55);
+      case 'fracture':{
+        const chip=integerHash(Math.floor(p[0]*15),Math.floor(p[1]*15),Math.floor(p[2]*15),b.seed+3);
+        return Math.max(cap,Math.hypot(u,v*1.14)-r*(.94-.45*j*j-.13*chip)-jitter);
+      }
+      case 'plane':return Math.max(cap,radial-r);
+    }
+  }
   const radialDistance=radial-b.radius-jitter,axialDistance=Math.abs(t-b.depth*.45)-b.depth*.55;return Math.hypot(Math.max(0,radialDistance),Math.max(0,axialDistance))+Math.min(0,Math.max(radialDistance,axialDistance));
 }
 /** Sparse samples are object-local; the source is evaluated only when a sample

@@ -12,7 +12,8 @@ export type GroundLookup=(origin:Point3)=>SolidRecord;
 
 export function terrainStroke(brush:EditBrush,point:Point3,fill=false):TerrainStroke {
   const {noiseOrigin,...shape}=brush;
-  return {brush:{...shape,center:point.map(v=>Math.round(v*10000)/10000) as Point3},fill};
+  const center=noiseOrigin?shape.center.map((v,k)=>v+noiseOrigin[k]):point;
+  return {brush:{...shape,center:center.map(v=>Math.round(v*10000)/10000) as Point3},fill};
 }
 
 /** Older worlds used fine (25 mm) sparse object bricks for terrain. Sample

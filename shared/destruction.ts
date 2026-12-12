@@ -1,3 +1,4 @@
+import {groundBrush,type WorkTool} from './tools';
 import {objectDefinition,objectRegistry,buildCell,type BuildObject} from './object-registry';
 import {orientation,rotate} from './placement';
 import {ROCK_RINGS,ROCK_SEGMENTS,type Point3} from './rocks';
@@ -77,11 +78,26 @@ export function sourceFor(prop:Prop,rocks:Point3[][]):SolidSource {
 }
 export function recordFor(id:string,prop:Prop,rocks:Point3[][],object?:BuildObject):SolidRecord{const r:SolidRecord={id,prop:{...prop},source:sourceFor(prop,rocks),volume:emptyVolume(),revision:0,object,opening:prop.aperture};if(r.opening){const v=new SparseVolume(r.source);v.edit(openingBrush(r,r.opening));r.volume=v.state;}return r;}
 export function openingBrush(record:SolidRecord,kind:'door'|'window'):EditBrush{const o=OPENINGS[kind],w=objectDefinition(record.prop.kind).wall!;return {center:[0,o.bottom+o.height/2,0],axis:[0,0,1],radius:0,depth:0,seed:0,box:[o.width/2,o.height/2,w.depth]};}
-export function actionBrush(record:SolidRecord,point:Point3,direction:Point3,repair:boolean,seed:number):EditBrush{
+export function actionBrush(record:SolidRecord,point:Point3,direction:Point3,repair:boolean,seed:number,tool?:WorkTool,plane?:number):EditBrush{
   const rule=destructionRule(record.prop)!,power=Math.cbrt(DESTRUCTION.playerPower),hardness=rule.hardness,scale=record.prop.scale;
   const axis=localDirection(record,direction);let center=localPoint(record,point);
+  if(record.prop.kind==='terrain'&&tool)return groundBrush(tool,center,axis,seed,[record.prop.x,record.prop.y,record.prop.z],repair,plane);
   if(record.prop.kind==='terrain')return {center,axis,radius:.32,depth:.4,seed,noiseOrigin:[record.prop.x,record.prop.y,record.prop.z]};
   if(repair){const volume=new SparseVolume(record.source,record.volume);for(let i=0;i<240;i++){const p=center.map((v,k)=>v+axis[k]*i*.0125/scale)as Point3;if(volume.base(p)<=.002&&volume.distance(p)>volume.base(p)+.003){center=p.map((v,k)=>v-axis[k]*.0125/scale)as Point3;break;}}}
+  if(tool&&!repair){
+    const base={center,axis,seed};
+    const wood=isTree(record.prop)||record.source.primitives.some(p=>/wood|plank|bark|timber/.test(p.material));
+    if(tool==='axe'||tool==='hatchet'){
+      const h=Math.hypot(direction[0],direction[2]);
+      const edge=localDirection(record,h>1e-5?[direction[2]/h,0,-direction[0]/h]:[1,0,0]);
+      const wide=tool==='axe',r=(wide?.215:.112)/scale;
+      return {...base,edge,profile:'wedge',radius:r,depth:(wide?.235:.125)*(wood?1:.33)/scale};
+    }
+    if(tool==='pickaxe')return {...base,radius:.163/scale,depth:(wood?.165:.31)/scale,profile:'point'};
+    if(tool==='hammer')return {...base,radius:.18/scale,depth:(wood?.115:.18)/scale,profile:'fracture'};
+    const size=tool==='hands'?1:.86;
+    return {...base,radius:.094*size/scale,depth:.086*size/hardness/scale,profile:'fracture'};
+  }
   return {center,axis,radius:(repair?DESTRUCTION.repairRadius:.12*power/Math.sqrt(hardness))/scale,depth:(repair?DESTRUCTION.repairDepth:.1*power/hardness)/scale,seed};
 }
 export function volumeRay(record:SolidRecord,eye:Point3,direction:Point3,limit:number,original=false){if(record.removed)return null;const volume=new SparseVolume(record.source,original?emptyVolume():record.volume,true),hit=volume.ray(localPoint(record,eye),localDirection(record,direction),limit/record.prop.scale);return hit?{point:worldPoint(record,hit.point),normal:rotate(hit.normal,quaternion(record)),distance:hit.distance*record.prop.scale}:null;}
