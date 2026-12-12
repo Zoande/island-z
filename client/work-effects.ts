@@ -20,6 +20,7 @@ export class WorkEffects {
   private transforms=new Map<Resource,Float32Array>();
   private counts=new Map<Resource,number>();
   private transform=new Float32Array(11);
+  onAction?:(kind:'creak'|'bell'|'pack')=>void;
   onSound?:(material:Resource,seed:number,repair:boolean)=>void;
 
   strike(point:Point3,direction:Point3,material:Resource,seed:number,repair=false,now=performance.now()){

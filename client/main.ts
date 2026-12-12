@@ -1,3 +1,4 @@
+import {IslandAudio} from './soundscape';
 import {apiURL} from './api';
 import {MultiplayerClient} from './multiplayer';
 import './style.css';
@@ -23,6 +24,7 @@ app.innerHTML=`
     <div class="panel-body" id="settings-body"><hr class="rule"/>
     <div class="meta-row"><label>Frame rate</label><span id="fps" class="value">—</span></div>
     <div class="meta-row" id="network-debug" hidden><label>Network</label><span id="network-stats" class="value"></span></div>
+    <div class="field"><label for="sound">Game volume <span id="sound-level">45%</span></label><input id="sound" type="range" min="0" max="100" step="1" value="45"></div>
     <div class="field"><label for="daylight-time">Time of day <span id="daylight-value">09:00</span></label><input id="daylight-time" type="range" min="0" max="23.983333" step="0.016666667" value="9" aria-label="Time of day" aria-describedby="daylight-help" data-tooltip=" " data-tooltip-title="Set the island time" data-tooltip-detail="Choose any time from midnight to 11:59 PM. Turn off the natural cycle to hold the selected lighting."/></div>
     <label class="cycle-toggle" data-tooltip=" " data-tooltip-title="Natural day/night cycle" data-tooltip-detail="The island completes a full day and night on its own. Turn this off to keep your chosen time."><input id="daylight-auto" type="checkbox" checked/> Natural day/night cycle</label>
     <div class="daylight-presets" aria-label="Time presets"><button type="button" data-hour="6.5" aria-label="Set time to dawn" data-tooltip=" " data-tooltip-title="Dawn" data-tooltip-detail="Set the island to 6:30 AM.">Dawn</button><button type="button" data-hour="12" aria-label="Set time to noon" data-tooltip=" " data-tooltip-title="Noon" data-tooltip-detail="Set the island to 12:00 PM.">Noon</button><button type="button" data-hour="0" aria-label="Set time to night" data-tooltip=" " data-tooltip-title="Night" data-tooltip-detail="Set the island to 12:00 AM.">Night</button></div>
@@ -56,6 +58,19 @@ let renderer:IslandRenderer|undefined,stream:TerrainStream|undefined,camera:Play
 let multiplayer:MultiplayerClient|undefined,inventory:InventoryController|undefined;
 let animation=0,attempt=0,failed=false;
 const events=new AbortController();
+const sound=new IslandAudio(),level=get('sound') as HTMLInputElement;
+try{level.value=localStorage.getItem('island-z-volume')??level.value;}catch{}
+function setVolume(){
+  sound.setVolume(Number(level.value)/100);
+  get('sound-level').textContent=level.value==='0'?'Muted':level.value+'%';
+}
+setVolume();
+level.addEventListener('input',()=>{
+  setVolume();sound.unlock();
+  try{localStorage.setItem('island-z-volume',level.value);}catch{}
+},{signal:events.signal});
+canvas.addEventListener('pointerdown',()=>sound.unlock(),{signal:events.signal});
+events.signal.addEventListener('abort',()=>sound.dispose());
 function fail(message:string) {
   if(failed)return;failed=true;cancelAnimationFrame(animation);
   get('overlay-title').textContent='The viewer needs attention';get('message').textContent=message;
@@ -78,6 +93,7 @@ async function start() {
     const world=new WorldGenerator(config);
     renderer=new IslandRenderer(canvas,config,world);renderer.onFatal=fail;
     const r=renderer;
+    r.work.onSound=sound.strike;r.work.onAction=kind=>sound.action(kind);
     if(new URLSearchParams(location.search).has('profile'))r.profiler.start();
     camera=new PlayerCamera(canvas,{surface:(x,z)=>r.collisionSurface(x,z),colliders:(x,z)=>r.playerColliders(x,z),water:(x,z)=>world.surfaceWater(x,z,performance.now()/1000),solidMovement:undefined});
     // Start at a dry, gentle coast, with room around nearby trunks and shrubs.
@@ -111,6 +127,7 @@ async function start() {
     stream=new TerrainStream(config,r.profiler.enabled);stream.update(camera.position[0],camera.position[2],r.distance);
     get('status').textContent='Preparing';progress('Preparing the shoreline…');
     const c=camera,s=stream,b=building;
+    sound.prepare(events.signal);
     if(import.meta.env.DEV)(window as any).__island={renderer:r,camera:c,player:c.character,stream:s,world,descriptor,building:b,multiplayer,inventory,daylight,perf:r.profiler,get failed(){return failed;}};
     let last=performance.now(),lastDraw=last,lastStream=-Infinity,lastUI=0,fps=0,respawns=0,noteUntil=0;
     const frame=(now:number)=>{
@@ -132,6 +149,8 @@ async function start() {
         if(s.error)throw new Error(s.error);
         r.daylightHour=daylight.hour(clockNow());r.render(c,s,multiplayer!.worldTime);
         const player=c.character;
+        sound.update(player,dt,document.pointerLockElement===canvas&&!document.hidden,
+          Math.max(0,1-Math.abs(world.coastDistance(c.position[0],c.position[2]))/70));
         if(player.respawns!==respawns){respawns=player.respawns;noteUntil=now+4500;const cause=player.lastDeathCause;get('respawn-note').textContent=`${cause==='drowning'?'Drowned':cause==='fall'?'Fatal fall':cause==='bleeding'?'Bled out':'Fatal injury'} — returned to shore`;}
         if(now>noteUntil)get('respawn-note').textContent='';
         const oxygenMax=player.oxygenCapacity.toFixed(1),oxygen=player.oxygen.toFixed(1);if(vitalsUI.oxygen.getAttribute('aria-valuemax')!==oxygenMax)vitalsUI.oxygen.setAttribute('aria-valuemax',oxygenMax);if(vitalsUI.oxygen.getAttribute('aria-valuenow')!==oxygen)vitalsUI.oxygen.setAttribute('aria-valuenow',oxygen);
