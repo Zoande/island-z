@@ -1,3 +1,4 @@
+import {SoftwarePresent} from './software-present';
 import {capsuleGeometry,crouchGeometry,crawlGeometry} from './player-geometry';
 import {naturalId,quaternion,worldPoint,destructionRule,sameSolidVolume,type SolidRecord} from '../shared/destruction';
 import {survivingFoliage} from './damaged-foliage';
@@ -107,6 +108,7 @@ export class IslandRenderer {
   drawCalls = 0; triangles = 0; frameNumber = 0;
   private device!: GPUDevice;
   private context!: GPUCanvasContext;
+  software?:SoftwarePresent;
   private format!: GPUTextureFormat;
   private uniform!: GPUBuffer;
   private postUniform!:GPUBuffer;
@@ -216,9 +218,14 @@ export class IslandRenderer {
     this.profiler.gpuSupported=timestamp;if(timestamp)this.gpuProfiler=new GpuProfiler(this.device,this.profiler);
     this.device.addEventListener('uncapturederror', event => { if(this.disposed)return;const message = event.error.message; this.errors.push(message); console.error('WebGPU:', message); this.onFatal(`Rendering failed: ${message}`); });
     void this.device.lost.then(info => { if (!this.disposed) this.onFatal(`Graphics device lost: ${info.message || info.reason}. Retry to rebuild the viewer.`); });
-    const context = this.canvas.getContext('webgpu'); if (!context) throw new Error('Cannot create a WebGPU canvas.');
-    this.context = context; this.format = navigator.gpu.getPreferredCanvasFormat();
-    this.context.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
+    if(adapter.info?.architecture==='swiftshader'){
+      this.software=new SoftwarePresent(this.device,this.canvas);
+      this.format='rgba8unorm';
+    }else{
+      const context = this.canvas.getContext('webgpu'); if (!context) throw new Error('Cannot create a WebGPU canvas.');
+      this.context = context; this.format = navigator.gpu.getPreferredCanvasFormat();
+      this.context.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
+    }
     this.uniform = this.device.createBuffer({ label: 'Frame', size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.lightingUniform=this.device.createBuffer({label:'Daylight and local lights',size:this.lightingValues.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     const uniformEntry: GPUBindGroupLayoutEntry = { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } };
@@ -609,6 +616,7 @@ export class IslandRenderer {
   }
   render(camera: PlayerCamera, stream: TerrainStream, time: number) {
     if (this.disposed) return;
+    if(this.software?.busy){this.ingest(stream);return;}
     this.perception??=new HeadInjuryPerception(this.config.seed,(x,z)=>this.buildScene?.terrain(x,z).height??0);
     const hp=camera.character.health.head.hp,blur=headBlur(hp);
     if(blur!==this.visionBlur){this.visionBlur=blur;this.canvas.style.filter=blur>0?`blur(${blur.toFixed(2)}px)`:'';}
@@ -918,14 +926,17 @@ export class IslandRenderer {
       const pass=encoder.beginRenderPass({label:'Building ghost',colorAttachments:[{view:this.composite.createView(),loadOp:'load',storeOp:'store'}],depthStencilAttachment:{view:this.depth.createView(),depthLoadOp:'load',depthStoreOp:'store'}});
       pass.setPipeline(this.previewPipeline);pass.setBindGroup(0,this.frameGroup);pass.setBindGroup(2,this.previewGroup);for(const mesh of parts)draw(pass,mesh,this.previewInstance);pass.end();
     }
-    const post = encoder.beginRenderPass({ timestampWrites:this.gpuProfiler?.pass(5),colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] });
+    const post = encoder.beginRenderPass({ timestampWrites:this.gpuProfiler?.pass(5),colorAttachments: [{ view: (this.software?.target(this.size[0],this.size[1])??this.context.getCurrentTexture()).createView(), loadOp: 'clear', storeOp: 'store' }] });
     post.setPipeline(this.postPipeline); post.setBindGroup(0, this.postGroup); post.draw(3); post.end();
+    this.software?.copy(encoder);
     const sampleGpuCounts=gpuMode?this.sampleGpuScenery(encoder,gpuDraws):undefined;
     this.gpuProfiler?.resolveInto(encoder);this.device.queue.submit([encoder.finish()]);this.gpuProfiler?.submitted();sampleGpuCounts?.();
+    void this.software?.present().catch(error=>this.onFatal(String(error)));
     this.profiler.endStage('encodeSubmit',stage);
   }
   dispose() {for(const label of this.labels.values())label.remove();this.labels.clear();
     this.disposed = true;
+    this.software?.dispose();
     this.gpuProfiler?.dispose();
     for(const draw of [...this.gpuNaturalDraws,...this.gpuBuiltDraws])draw.batch.dispose();this.gpuNaturalDraws=[];this.gpuBuiltDraws=[];this.gpuDraws=[];this.gpuBatches=[];this.gpuFrame?.destroy();this.gpuStatsBuffer?.destroy();this.gpuCuller?.dispose();
     this.impostors?.dispose();

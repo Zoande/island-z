@@ -112,12 +112,19 @@ async function start() {
     get('status').textContent='Preparing';progress('Preparing the shoreline…');
     const c=camera,s=stream,b=building;
     if(import.meta.env.DEV)(window as any).__island={renderer:r,camera:c,player:c.character,stream:s,world,descriptor,building:b,multiplayer,inventory,daylight,perf:r.profiler,get failed(){return failed;}};
-    let last=performance.now(),lastStream=-Infinity,lastUI=0,fps=0,respawns=0,noteUntil=0;
+    let last=performance.now(),lastDraw=last,lastStream=-Infinity,lastUI=0,fps=0,respawns=0,noteUntil=0;
     const frame=(now:number)=>{
       if(failed||currentAttempt!==attempt)return;
       try {
-        const interval=now-last,dt=interval/1000;last=now;r.profiler.begin(interval);
-        let stage=r.profiler.mark();multiplayer!.update();r.profiler.endStage('player',stage);stage=r.profiler.mark();fps=fps*.9+1/Math.max(dt,.001)*.1;
+        const interval=now-last,dt=interval/1000;last=now;
+        const drawing=!r.software?.busy;
+        if(drawing){
+          const elapsed=now-lastDraw;lastDraw=now;
+          r.profiler.begin(elapsed);
+          const rate=1000/Math.max(elapsed,1);
+          fps=fps&&!r.software?fps*.9+rate*.1:rate;
+        }
+        let stage=r.profiler.mark();multiplayer!.update();r.profiler.endStage('player',stage);stage=r.profiler.mark();
         b.update(dt);r.profiler.endStage('building',stage);stage=r.profiler.mark();
         inventory!.update(multiplayer!.inventory,c.character.health);
         if(now-lastStream>350) {s.update(c.position[0],c.position[2],r.distance);lastStream=now;}
@@ -133,16 +140,16 @@ async function start() {
         const staminaFill=String(player.stamina/100),stamina=player.stamina.toFixed(1);if(vitalsUI.stamina.style.getPropertyValue('--fill')!==staminaFill)vitalsUI.stamina.style.setProperty('--fill',staminaFill);if(vitalsUI.stamina.getAttribute('aria-valuenow')!==stamina)vitalsUI.stamina.setAttribute('aria-valuenow',stamina);const staminaDescription=`${Math.round(player.stamina)} percent`;if(vitalsUI.stamina.getAttribute('aria-valuetext')!==staminaDescription)vitalsUI.stamina.setAttribute('aria-valuetext',staminaDescription);
         const staminaState=player.exhausted?'Exhausted':player.swimming?'Swimming':'';if(vitalsUI.staminaState.textContent!==staminaState)vitalsUI.staminaState.textContent=staminaState;
         const lowOxygen=player.oxygen<player.oxygenCapacity*.25;if(vitalsUI.root.classList.contains('low-oxygen')!==lowOxygen)vitalsUI.root.classList.toggle('low-oxygen',lowOxygen);
-        if(c.character.ready&&!failed)overlay.classList.add('hidden');
+        if(c.character.ready&&!failed&&(!r.software||r.software.displayed))overlay.classList.add('hidden');
         if(now-lastUI>300) {
           daylightUI();
-          lastUI=now;const statusText=!multiplayer!.connected?'Reconnecting':c.character.ready?'Exploring':'Preparing';if(get('status').textContent!==statusText)get('status').textContent=statusText;get('fps').textContent=`${Math.round(fps)} fps`;
+          lastUI=now;const statusText=!multiplayer!.connected?'Reconnecting':c.character.ready?'Exploring':'Preparing';if(get('status').textContent!==statusText)get('status').textContent=statusText;get('fps').textContent=`${fps<1?fps.toFixed(1):Math.round(fps)} fps`;
           const net=multiplayer!.metrics;get('network-stats').textContent=`${Math.round(net.rtt)} ms / ${net.snapshotHz.toFixed(0)} Hz / ${net.correction.toFixed(2)} m`;
           const sample=world.sample(c.position[0],c.position[2]),water=world.water.sample(c.position[0],c.position[2]);
           get('biome').textContent=water&&water.bank>.6?water.kind==='lake'?'Inland lake':'Flowing stream'
             :sample.height<0?'Ocean shore':sample.height<7?'Sandy coast':sample.weights[3]>.45?'Rocky highlands':sample.forest>.5?'Temperate forest':'Open grassland';
         }
-        if(r.profiler.enabled)r.profiler.finish(r.resources);animation=requestAnimationFrame(frame);
+        if(drawing&&r.profiler.enabled)r.profiler.finish(r.resources);animation=requestAnimationFrame(frame);
       }catch(error){fail(error instanceof Error?error.message:String(error));}
     };
     animation=requestAnimationFrame(frame);
