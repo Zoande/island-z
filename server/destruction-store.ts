@@ -108,8 +108,12 @@ export class DestructionStore {
       const commitNow=a.actionTime??Date.now();if(this.antiCheatEnabled&&commitNow-(this.cadence.get(a.sessionId)??-Infinity)<DESTRUCTION.intervalMs-15)return fail('cadence','Wait for the next stroke');
       patch.revision=this.revision+1;const saved:SavedEdit={schema:1,worldKey:this.builds.worldKey,requestId:a.requestId,fingerprint,patch,analysis:a.action!=='repair'&&record.prop.kind!=='terrain'?a:undefined};
       const inventory=a.action==='repair'?undefined:inventoryFor?.(record,hit.point);
+      const saving=performance.now();
       try{await this.persistence.append({kind:'edit',patch,inventory,requestId:saved.requestId,fingerprint:saved.fingerprint,analysis:saved.analysis,result:{ok:true,patch,requestId:a.requestId}});}catch{return fail('save','The server could not save this change');}
+      this.measure('journal',saving);
+      const publishing=performance.now();
       this.cadence.set(a.sessionId,commitNow);for(const [id,time]of this.cadence)if(commitNow-time>60000)this.cadence.delete(id);this.remember(saved);await this.activate(()=>this.apply(patch,true));
+      this.measure('publish',publishing);
       if(a.action!=='repair'&&record.prop.kind!=='terrain'){this.supportRequests.set(a.targetId,a);setImmediate(()=>this.startSupport());}this.records++;return {ok:true,patch,requestId:a.requestId}as ActionResult;
     });this.queue=task.then(()=>{},()=>{});return task;
 

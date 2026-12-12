@@ -154,6 +154,7 @@ async function crowd(players:number,trust:boolean){
     await delay(1200);
     const after=await (await fetch(performanceURL)).json();
     const seconds=(performance.now()-start)/1000;
+    if(process.argv.includes('--stages'))console.table(after.stages);
     const {snapshotBytes,snapshots}=clients[0];
     for(const c of clients){
       const events=c.frames.filter(f=>f.message.excavation);
