@@ -1,6 +1,6 @@
 import {workTool,toolSpecs,swingInterval,terracePlane} from '../shared/tools';
 import {groundLayer} from '../shared/geology';
-import {backfillMaterial} from '../shared/inventory';
+import {backfillMaterial,resourceYield} from '../shared/inventory';
 import {groundInputs,terrainStroke,type TerrainStroke} from '../shared/terrain-stroke';
 import {terrainId} from '../shared/terrain-volume';
 import type {PreviewCell} from './ground-preview';
@@ -243,7 +243,9 @@ export class DestructionController {
     }
     this.targetContext=describeTargetAction({name,kind:solid.prop.kind==='terrain'?'terrain':solid.prop.kind==='rock'?'rock':isTree(solid.prop)?'tree':'solid',mode:rule?.mode,repairable:!!solid.object&&!!rule?.repairable,desk:solid.prop.kind==='crafting-desk'||solid.object?.definitionId==='crafting-desk',doorOpen:attachment==='door'?!!solid.object?.state?.open:undefined,interactionOutOfReach:hit!.distance>3&&(solid.object?.definitionId==='crafting-desk'||attachment==='door')},{repair:this.repair,rightArmUsable:effects.rightArmUsable,canBuild:effects.canBuild,worldIdentity:this.building.worldIdentity,connectionState:this.building.connectionState});
   }
-  update(){const now=performance.now();this.active=this.right||this.repair;this.updateTargetContext(now);
+  update(){
+    if(this.renderer.work)this.renderer.work.tool=this.building.menuOpen||!this.camera.character.effects.rightArmUsable?'hands':this.tool;
+    const now=performance.now();this.active=this.right||this.repair;this.updateTargetContext(now);
     if(!this.active&&now-this.lastWarm>500&&!this.workerBusy&&this.tasks.size===0){this.lastWarm=now;const preview=this.building.preview?.object;let warm:SolidRecord|undefined;try{if(preview){const solid=this.building.scene.solid(buildProp(preview),'warm');warm=recordFor('warm:'+this.building.definitionId,solid.prop,this.building.scene.rocks);}else{const hit=this.building.scene.raycast([...this.camera.position]as Point3,this.camera.forward,12,false,true);if(hit?.solid&&hit.solid.prop.kind!=='terrain'&&destructionRule(hit.solid.prop)?.mode==='voxel'&&!this.building.scene.edits.has(hit.solid.id))warm=recordFor('warm:'+hit.solid.prop.kind+':'+hit.solid.prop.variant,hit.solid.prop,this.building.scene.rocks);}if(warm&&!this.warmDone.has(warm.id)){this.warmDone.add(warm.id);this.tasks.set(warm.id,warm);this.dispatch();}}catch{}}
     for(const [id,entry]of this.poses){const t=Math.min(1,(now-entry.time)/100),from=entry.from.pose!,to=entry.to.pose!,a=from.rotation,b=[...to.rotation];if(a.reduce((s,n,i)=>s+n*b[i],0)<0)for(let i=0;i<4;i++)b[i]*=-1;const q=a.map((n,i)=>n+(b[i]-n)*t),length=Math.hypot(...q)||1,record={...entry.to,pose:{position:from.position.map((n,i)=>n+(to.position[i]-n)*t)as Point3,rotation:q.map(n=>n/length)as [number,number,number,number]}};this.building.scene.edits.set(id,record);if(this.boxes.has(id)&&t>=1&&(this.building.definitionId||!entry.from.fall?.settled&&record.fall?.settled))this.building.scene.setDamageCollision(record,this.boxes.get(id)!);this.renderer.updateDamagedPose(record);if(t>=1)this.poses.delete(id);}
     if(!this.active||document.pointerLockElement!==this.camera.canvas||now-this.lastStroke<(this.repair?DESTRUCTION.intervalMs:swingInterval(this.tool)))return;this.beginStroke();
@@ -257,6 +259,8 @@ export class DestructionController {
     this.terrace=tool==='hoe'&&!this.repair&&solid.prop.kind==='terrain'?terracePlane(hit.point[1],this.terrace):undefined;
     const request:WorldAction={slot:this.building.selected,tool,plane:this.terrace,action:fill?'fill':this.repair?'repair':whole?'dismantle':'cut',requestId:crypto.randomUUID(),sessionId:this.sessionId,worldKey:this.building.worldIdentity,targetId:solid.id,targetRevision:(this.authoritative.get(record.id)?.revision??record.revision)+[...this.pending.values()].filter(p=>p.request.targetId===record.id).length,eye,direction,feet:[...this.camera.character.feet]as Point3};
     const brush=whole?undefined:actionBrush(record,hit.point,direction,this.repair,brushSeed(request.requestId),tool,this.terrace);if(record.opening&&!scene.edits.has(record.id)){const volume=new SparseVolume(record.source,record.volume);volume.edit(openingBrush(record,record.opening));record={...record,volume:volume.state};this.authoritative.set(record.id,record);}
+    const material=resourceYield(record.prop,record.source,hit.point)?.item??(record.prop.kind.includes('stone')?'stone':'wood');
+    this.renderer.work?.strike(hit.point,direction,fill?this.fillMaterial!:material,brushSeed(request.requestId),this.repair);
     document.querySelector('.reticle')?.animate([{borderColor:this.repair?'#b9f3ce':'#ffda9b',transform:'scale(2)'},{borderColor:'#ffffffba',transform:'scale(1)'}],{duration:180});this.pending.set(request.requestId,{request,brush,ground:brush&&record.prop.kind==='terrain'?terrainStroke(brush,hit.point,fill):undefined});if(!this.predictionStartedAt.has(record.id))this.predictionStartedAt.set(record.id,inputStart);this.rebase();this.metric('input-to-prediction-queued',performance.now()-inputStart);const start=performance.now();
     void(async()=>{try{
 
