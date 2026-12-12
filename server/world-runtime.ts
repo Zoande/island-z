@@ -1,3 +1,4 @@
+import {groundDelta} from '../shared/terrain-stroke';
 import {SpatialIndex} from '../shared/spatial-index';
 import {randomUUID,createHash} from 'node:crypto';
 import {BuildStore} from './build-store';
@@ -42,6 +43,13 @@ export class WorldRuntime {
  private relevant(s:Session,r:any){return solidCells(r).some(k=>s.cells.has(k));}
  private publish(patch:WorldPatch){for(const s of this.sessions.values())for(const r of patch.solids){if(r.removed)s.environment.remove(r.id);else{const collision=this.edits.collision(r.id);if(collision)s.environment.install(r,collision.boxes);}}
    for(const [connection,s]of this.sessions){const solids=patch.solids.filter(r=>this.relevant(s,r)),ids=new Set(solids.map(r=>r.id)),removedLeveling=(patch.removedLeveling??[]).filter(id=>{const r=patch.solids.find(v=>v.id===id),o=r?.object??this.builds.scene.placed.get(id)?.prop;return !!o&&s.cells.has(buildCell('position'in o?o.position[0]:o.x,'position'in o?o.position[2]:o.z));});const filtered={...patch,solids,removedBuilds:patch.removedBuilds.filter(id=>ids.has(id)),leveling:patch.leveling.filter(o=>s.cells.has(buildCell(o.position[0],o.position[2]))),removedLeveling,openings:patch.openings.filter(o=>ids.has(o.id)||this.builds.scene.placed.get(o.id)&&s.cells.has(buildCell(this.builds.scene.placed.get(o.id)!.prop.x,this.builds.scene.placed.get(o.id)!.prop.z)))};
+   if(patch.ground&&solids.length){
+     // The binary event contains only the brush and per-cell revision/digest.
+     // Peers derive the visible and collision geometry on their own workers.
+     this.emit(connection,{type:'world',tick:this.tick,buildRevision:this.builds.revision,
+       patch:{...filtered,ground:undefined,solids:[]},excavation:groundDelta(patch.ground,solids)});
+     continue;
+   }
    const objects=(patch.objects??[]).filter(o=>s.cells.has(buildCell(o.position[0],o.position[2])));
    if(solids.length||objects.length||filtered.leveling.length||filtered.removedLeveling.length||filtered.openings.length)this.emit(connection,{type:'world',tick:this.tick,buildRevision:this.builds.revision,patch:filtered,objects,collisions:solids.filter(r=>!r.removed).map(r=>({id:r.id,revision:r.revision,boxes:this.edits.collision(r.id)?.boxes??[]}))});}
  }

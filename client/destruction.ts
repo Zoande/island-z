@@ -113,7 +113,7 @@ export class DestructionController {
   private rebase(){const scene=this.building.scene;
     for(const record of this.authoritative.values())if(scene.edits.get(record.id)!==record)scene.applyRecord(record);
     const grouped=new Map<string,typeof this.pending extends Map<any,infer V>?V[]:never>();for(const p of this.pending.values()){const a=grouped.get(p.request.targetId)??[];a.push(p);grouped.set(p.request.targetId,a);}
-    for(const [id,strokes]of grouped){const r=this.authoritative.get(id);if(!r)continue;
+    for(const [id,strokes]of grouped){const r=this.authoritative.get(id);if(!r||r.volume.soil)continue;
       const signature=r.revision+'/'+(this.predictionEpoch.get(id)??0)+'/'+strokes.map(p=>p.request.requestId).join(',');if(this.predictions.get(id)===signature)continue;this.predictions.set(id,signature);const regions=mergeVolumeRegions([...volumeBrickRegions(r.volume),...strokes.filter(p=>p.brush).map(p=>brushRegion(p.brush!))]);
       this.renderer.predictSolid(r,regions,[],true);
       this.predictor?.postMessage({record:r,strokes:strokes.map(p=>({action:p.request.action,brush:p.brush})),regions,signature});

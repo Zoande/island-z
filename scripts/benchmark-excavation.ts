@@ -1,3 +1,4 @@
+import {replayGround} from '../shared/terrain-stroke';
 /** Real loopback WebSockets and isolated durable saves. No GPU or running server needed. */
 import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, mkdirSync, writeFileSync} from 'node:fs';
@@ -100,7 +101,10 @@ async function run(trust:boolean, concurrent:boolean) {
       assert(receipt.message.result.ok,receipt.message.result.error);
       const [owner,peer]=await Promise.all([a.wait('world',id),b.wait('world',id)]);
       assert.deepEqual(owner.message.patch,peer.message.patch);
-      const records:SolidRecord[]=peer.message.patch.solids;
+      assert.deepEqual(owner.message.excavation,peer.message.excavation);
+      const records:SolidRecord[]|null=peer.message.excavation
+        ?replayGround(peer.message.excavation,p=>store.scene.terrainRecord(p)):peer.message.patch.solids;
+      assert(records?.length,'Peer did not converge');
       for(const r of records)store.scene.applyRecord(r);
       report.push({mode,stroke:i,bytesPerPeer:peer.bytes,ownerMs:Math.round(owner.at-start),
         peerMs:Math.round(peer.at-start),receiptMs:Math.round(receipt.at-start)});

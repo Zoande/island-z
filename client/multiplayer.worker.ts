@@ -1,3 +1,5 @@
+import {replayGround} from '../shared/terrain-stroke';
+import {collisionBoxes} from '../shared/volume-collision';
 import {WorldGenerator} from '../shared/world';
 import {BuildScene} from '../shared/build-scene';
 import {Character,CHARACTER,idleInput,type CharacterInput} from '../shared/character';
@@ -33,6 +35,19 @@ function reconcileOwn(state:CharacterState,time:number){
 function send(m:any){if(socket?.readyState!==WebSocket.OPEN)return false;if(socket.bufferedAmount>128*1024){closeForReconnect(socket,'Send queue full');return false;}const bytes=encodeMessage(m);metrics.sentBytes+=bytes.length;socket.send(bytes);return true;}
 function flushInputs(drain=false){if(!connected)return false;do{if(!outgoing.length)return true;const steps=outgoing.slice(0,24),drainsQueue=steps.length===outgoing.length;const sent=send({type:'inputs',steps,...(!antiCheatEnabled&&drainsQueue?{state:character.capture(),stateSeq:steps[steps.length-1].seq}:{})});if(!sent)return false;outgoing.splice(0,steps.length);}while(drain&&outgoing.length);return outgoing.length===0;}
 function applyWorld(m:any){
+ if(m.excavation){
+   const records=replayGround(m.excavation,p=>scene.terrainRecord(p));
+   if(!records){
+     // The event cannot safely be applied on a missing or divergent base.
+     // Reload a small authoritative neighbourhood while queuing later events.
+     const [x,,z]=m.excavation.brush.center;
+     const near=wanted.filter(k=>{const [cx,cz]=k.split(':').map(Number);return Math.abs(cx-Math.floor(x/512))<=1&&Math.abs(cz-Math.floor(z/512))<=1;});
+     if(near.length)void baseline(near).catch(()=>closeForReconnect(socket,'Ground resync needed'));
+     return;
+   }
+   m.patch.solids=records;
+   m.collisions=records.map(r=>({id:r.id,revision:r.revision,boxes:collisionBoxes(r.source,r.volume,.1)}));
+ }
  const patch=m.patch??m.edits as WorldPatch;for(const o of m.objects??[])scene.add(o);
  if(m.cells)for(const cell of m.cells){const incoming=new Set(cell.objects.map((o:any)=>o.id));for(const old of scene.placed.values())if(`${Math.floor(old.prop.x/512)}:${Math.floor(old.prop.z/512)}`===cell.key&&!incoming.has(old.id))scene.remove(old.id);for(const o of cell.objects)if(!scene.edits.get(o.id)?.removed)scene.add(o);}
  if(patch){for(const floor of patch.leveling??[])scene.keepLeveling(floor);for(const id of patch.removedLeveling??[])scene.forgetLeveling(id);for(const o of patch.openings??[])scene.setOpening(o.id,o.kind);for(const id of patch.removedBuilds??[])scene.remove(id,true);for(const r of patch.solids??[]){const old=scene.edits.get(r.id);if(!old||r.revision>old.revision||r.revision===old.revision&&!old.removed){scene.applyRecord(r);if(r.removed)environment.remove(r.id);}}}
@@ -53,7 +68,7 @@ function onMessage(m:any,bytes=0){
  if(m.type==='pong'){post('metrics',{rtt:performance.now()-m.sent,serverTick,pending:history.length});return;}
  if(m.type==='error')post('status',{connected:false,error:m.error});
 }
-function connect(){if(stopped)return;const s=new WebSocket(endpoint);s.binaryType='arraybuffer';socket=s;s.onmessage=e=>{if(socket!==s)return;try{metrics.receivedBytes+=e.data.byteLength;metrics.messages++;onMessage(decodeMessage(new Uint8Array(e.data),32*1024*1024),e.data.byteLength);}catch(error){post('status',{connected:false,error:String(error)});s.close(1008,'Invalid server message');}};s.onclose=e=>{if(socket!==s)return;connected=false;disconnectedAt??=performance.now();sessionEpoch++;generation++;loading=0;if(e.code===1008){stopped=true;post('fatal',{error:e.reason||'The server rejected this session; retry to join'});}subscribeReject(new Error('Disconnected'));buffered=[];bufferedBytes=0;latestPlayers=undefined;post('status',{connected:false});retry=performance.now()+backoff;backoff=Math.min(10000,backoff*2);};s.onerror=()=>{if(socket===s)s.close();};}
+function connect(){if(stopped)return;const s=new WebSocket(endpoint);s.binaryType='arraybuffer';socket=s;s.onmessage=e=>{if(socket!==s)return;try{metrics.receivedBytes+=e.data.byteLength;metrics.messages++;onMessage(decodeMessage(new Uint8Array(e.data),32*1024*1024),e.data.byteLength);}catch(error){post('status',{connected:false,error:String(error)});closeForReconnect(s,'Invalid server message');}};s.onclose=e=>{if(socket!==s)return;connected=false;disconnectedAt??=performance.now();sessionEpoch++;generation++;loading=0;if(e.code===1008){stopped=true;post('fatal',{error:e.reason||'The server rejected this session; retry to join'});}subscribeReject(new Error('Disconnected'));buffered=[];bufferedBytes=0;latestPlayers=undefined;post('status',{connected:false});retry=performance.now()+backoff;backoff=Math.min(10000,backoff*2);};s.onerror=()=>{if(socket===s)s.close();};}
 function evict(){const keep=(r:SolidRecord)=>solidCells(r).some(k=>wanted.includes(k))||[...commands.values()].some(c=>c.request.targetId===r.id);environment.retain(keep);for(const [id,r]of scene.edits)if(!keep(r)){scene.edits.delete(id);scene.damageCollision.delete(id);scene.editedCollisionReady.delete(id);}for(const s of scene.placed.values())if(!wanted.includes(`${Math.floor(s.prop.x/512)}:${Math.floor(s.prop.z/512)}`))scene.remove(s.id);for(const [id,f]of scene.leveling)if(!wanted.includes(`${Math.floor(f.position[0]/512)}:${Math.floor(f.position[2]/512)}`))scene.forgetLeveling(id);}
 function subscribe(cells:string[],force=false){if(!force&&cells.join(',')===wanted.join(','))return;subscribeResolve();wanted=cells;generation++;if(!connected)return;subscription=new Promise((resolve,reject)=>{subscribeResolve=resolve;subscribeReject=reject;});subscription.catch(()=>{});send({type:'subscribe',cells,generation});evict();}
 async function baseline(cells:string[]){const g=generation;await subscription;if(!connected||g!==generation)throw new Error('Obsolete region load');const epoch=sessionEpoch,cursor=serverTick;loading++;

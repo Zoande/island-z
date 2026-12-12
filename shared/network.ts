@@ -1,6 +1,9 @@
 import type {CharacterInput,CharacterState} from './character';
 import {validBodyHealth} from './health';
-export const PROTOCOL_VERSION=1;
+// The session protocol changes with replication semantics. The value codec
+// also frames existing world journals and has an independent version.
+export const PROTOCOL_VERSION=2;
+const CODEC_VERSION=1;
 export const INTEREST_CELL=128;
 export const WORLD_HZ=30, SNAPSHOT_HZ=20, INPUT_HZ=120;
 export interface PlayerState {id:string;nickname:string;state:CharacterState;ack:number}
@@ -44,7 +47,7 @@ export function encodeMessage(value:unknown):Uint8Array {
     if(Array.isArray(v)){byte(5);u32(v.length);for(const item of v)write(item,depth+1);return;}
     if(typeof v==='object'){byte(6);const entries=Object.entries(v).filter(([,n])=>n!==undefined);u32(entries.length);for(const [k,n]of entries){write(k,depth+1);write(n,depth+1);}return;}
     throw new Error('Unsupported message value');};
-  byte(PROTOCOL_VERSION);write(value,0);return bytes.slice(0,offset);
+  byte(CODEC_VERSION);write(value,0);return bytes.slice(0,offset);
 }
 export function decodeMessage(bytes:Uint8Array,maxBytes=8*1024*1024):any {
   if(bytes.byteLength>maxBytes)throw new Error('Message too large');let offset=0;const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
@@ -58,5 +61,5 @@ export function decodeMessage(bytes:Uint8Array,maxBytes=8*1024*1024):any {
     if(tag===5){const a=[];for(let i=0;i<size;i++)a.push(read(depth+1));return a;}
     if(tag===6){const o=Object.create(null);for(let i=0;i<size;i++){const key=read(depth+1);if(typeof key!=='string'||key==='__proto__'||key==='constructor'||key==='prototype'||Object.hasOwn(o,key))throw new Error('Invalid object key');o[key]=read(depth+1);}return o;}
     throw new Error('Unknown message tag');};
-  if(byte()!==PROTOCOL_VERSION)throw new Error('Protocol version mismatch');const result=read(0);if(offset!==bytes.length)throw new Error('Trailing message bytes');return result;
+  if(byte()!==CODEC_VERSION)throw new Error('Protocol version mismatch');const result=read(0);if(offset!==bytes.length)throw new Error('Trailing message bytes');return result;
 }

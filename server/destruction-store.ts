@@ -1,4 +1,4 @@
-import {terrainCutCells} from '../shared/terrain-volume';
+import {groundInputs, terrainStroke} from '../shared/terrain-stroke';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {BuildStore} from './build-store';
@@ -58,22 +58,33 @@ export class DestructionStore {
     const fail=(code:string,error:string):ActionResult=>({ok:false,code,error});if(!validAction(value))return fail('request','Invalid destruction request');const a=value as WorldAction,placementAtStart=this.placementEpoch;
     if(a.worldKey!==this.builds.worldKey)return fail('world','World changed · refresh the game');const fingerprint=createHash('sha256').update(JSON.stringify(a)).digest('hex'),receipt=this.receipts.get(a.requestId);if(receipt)return receipt.fingerprint===fingerprint?{ok:true,patch:receipt.patch,requestId:a.requestId}:fail('request-id','Action ID was reused');
     const now=a.actionTime??Date.now();if(this.antiCheatEnabled&&now-(this.cadence.get(a.sessionId)??-Infinity)<DESTRUCTION.intervalMs-15)return fail('cadence','Wait for the next stroke');
-    await this.hydrateNear(a.eye[0],a.eye[2]);const scene=this.builds.scene,hit=scene.raycast(a.eye,a.direction,DESTRUCTION.reach,a.action==='repair',true);if(!hit?.solid||hit.solid.id!==a.targetId)return fail('target','Target moved or is out of reach');
-    const solid=hit.solid,old=scene.edits.get(solid.id);if(this.antiCheatEnabled&&(old?.revision??0)!==a.targetRevision)return fail('revision','Target changed · aim again');const rule=destructionRule(solid.prop);if(!rule)return fail('target','This object cannot be destroyed');
+    await this.hydrateNear(a.eye[0],a.eye[2]);const scene=this.builds.scene,hit=scene.raycast(a.eye,a.direction,DESTRUCTION.reach,a.action==='repair',true);if(!hit?.solid||(hit.solid.id!==a.targetId&&!(hit.solid.prop.kind==='terrain'&&a.action==='cut'&&a.targetId.startsWith('terrain:'))))return fail('target','Target moved or is out of reach');
+    const solid=hit.solid,old=scene.edits.get(solid.id);if(this.antiCheatEnabled&&solid.prop.kind!=='terrain'&&(old?.revision??0)!==a.targetRevision)return fail('revision','Target changed · aim again');const rule=destructionRule(solid.prop);if(!rule)return fail('target','This object cannot be destroyed');
     if(a.action==='repair'&&(!solid.object||!rule.repairable||old?.fall))return fail('repair','Only surviving built walls, floors, and roofs can be repaired');
     if(a.action==='dismantle'&&rule.mode!=='whole'||a.action==='cut'&&rule.mode==='whole')return fail('mode','Wrong action for this object');
-    const patch:WorldPatch={revision:this.revision+1,actionId:a.requestId,solids:[],removedBuilds:[],leveling:[],openings:[]};let record=old??solid.record??recordFor(solid.id,solid.prop,scene.rocks,solid.object);const terrainReads=new Map<string,number>();
+    const patch:WorldPatch={revision:this.revision+1,actionId:a.requestId,solids:[],removedBuilds:[],leveling:[],openings:[]};let record=old??solid.record??recordFor(solid.id,solid.prop,scene.rocks,solid.object);let prepareTerrain:(()=>Promise<boolean>)|undefined;
     if(a.action==='dismantle'){
       record={...record,removed:true,revision:record.revision+1};patch.solids.push(record);patch.removedBuilds.push(record.id);
       if(solid.object&&objectDefinition(solid.object.definitionId).family==='floor')patch.removedLeveling=[solid.object.id];
       const o=solid.object;if(o?.support.kind==='wall'&&['door','window'].includes(objectDefinition(o.definitionId).attachment??'')){patch.openings.push({id:o.support.id,kind:objectDefinition(o.definitionId).attachment as 'door'|'window'});const parent=scene.placed.get(o.support.id);if(parent){let r=scene.edits.get(parent.id)??recordFor(parent.id,parent.prop,scene.rocks,parent.object),v=new SparseVolume(r.source,r.volume);v.edit(openingBrush(r,objectDefinition(o.definitionId).attachment as 'door'|'window'));patch.solids.push({...r,opening:objectDefinition(o.definitionId).attachment as 'door'|'window',volume:v.state,revision:r.revision+1});}}
     }else if(record.prop.kind==='terrain'){
       const brush=actionBrush(record,hit.point,a.direction,false,brushSeed(a.requestId));
-      const cells=terrainCutCells(record,brush).map(point=>scene.terrainRecord(point));
-      for(const r of cells)terrainReads.set(r.id,r.revision);
-      for(const r of cells){const b={...brush,center:hit.point.map((v,k)=>v-[r.prop.x,r.prop.y,r.prop.z][k])as Point3,noiseOrigin:[r.prop.x,r.prop.y,r.prop.z]as Point3},job=await this.jobs.run({task:'edit',source:r.source,state:r.volume,brush:b});if(job.result.changed)patch.solids.push({...r,volume:job.result.state,revision:r.revision+1});}
-      if(!patch.solids.length)return fail('unchanged','No ground material hit');
-      record=patch.solids.find(r=>r.id===record.id)??record;
+      const stroke=terrainStroke(brush,hit.point);
+      prepareTerrain=async()=>{
+        const cells=groundInputs(stroke,p=>scene.terrainRecord(p));
+        const byId=new Map(cells.map(r=>[r.id,r]));
+        const job=await this.jobs.excavate({task:'excavate',stroke,cells});
+        if(!job.removed)return false;
+        patch.solids=job.changes.map(({id,volume,boxes})=>{
+          const before=byId.get(id)!;
+          this.collisionData.set(volume,boxes);
+          return {...before,volume,revision:before.revision+1};
+        });
+        patch.ground=stroke;
+        record=patch.solids.find(r=>r.id===solid.id)??record;
+        return true;
+      };
+      if(!await prepareTerrain())return fail('unchanged','No ground material hit');
     }else{
       const start=performance.now(),volume=new SparseVolume(record.source,record.volume);if(!old&&record.opening)volume.edit(openingBrush(record,record.opening));
       const brush=actionBrush(record,hit.point,a.direction,a.action==='repair',brushSeed(a.requestId));
@@ -88,8 +99,12 @@ export class DestructionStore {
     if(a.action==='repair'){const start=performance.now();try{await this.support(patch,a);}catch(error){if(error instanceof Error&&error.message==='unsupported-repair')return fail('support','Repair from an edge connected to supported material');throw error;}this.measure('support',start);}
     await this.cookCollisions(patch.solids);
     const task=this.queue.then(async()=>{
-      if([...terrainReads].some(([id,revision])=>(scene.edits.get(id)?.revision??0)!==revision))return fail('revision','Ground changed; aim again');
-      const current=scene.edits.get(solid.id);if((current?.revision??0)!==(old?.revision??0)||this.antiCheatEnabled&&a.action==='repair'&&placementAtStart!==this.placementEpoch)return fail('revision','Target or its support changed; aim again');
+      // Other players can touch a shared seam while the job runs. Reapply
+      // against the committed field, granting resources only for fresh cuts.
+      if(prepareTerrain&&patch.solids.some(r=>(scene.edits.get(r.id)?.revision??0)!==r.revision-1)){
+        if(!await prepareTerrain())return fail('unchanged','No ground material hit');
+      }
+      const current=scene.edits.get(solid.id);if(!prepareTerrain&&(current?.revision??0)!==(old?.revision??0)||this.antiCheatEnabled&&a.action==='repair'&&placementAtStart!==this.placementEpoch)return fail('revision','Target or its support changed; aim again');
       const commitNow=a.actionTime??Date.now();if(this.antiCheatEnabled&&commitNow-(this.cadence.get(a.sessionId)??-Infinity)<DESTRUCTION.intervalMs-15)return fail('cadence','Wait for the next stroke');
       patch.revision=this.revision+1;const saved:SavedEdit={schema:1,worldKey:this.builds.worldKey,requestId:a.requestId,fingerprint,patch,analysis:a.action!=='repair'&&record.prop.kind!=='terrain'?a:undefined};
       const inventory=a.action==='repair'?undefined:inventoryFor?.(record,hit.point);
@@ -162,12 +177,12 @@ export class DestructionStore {
   async hydrateCells(keys:string[]){if(!this.persistence.loadCells)return;for(const r of await this.persistence.loadCells(keys,this.revision)){const old=this.builds.scene.edits.get(r.id);if(!old||old.revision<r.revision)this.builds.scene.applyRecord(r);}}
   async hydrateNear(x:number,z:number){const keys:string[]=[];for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)keys.push(buildCell(x+dx*512,z+dz*512));await this.hydrateCells(keys);}
   evictIdle(){this.pruneResident(true);}
-  private pruneResident(force=false){if(!this.persistence.loadCells||this.supportRunning)return;const scene=this.builds.scene,protectedPlayers=this.persistence.protected?.()??[];let bytes=[...scene.edits.values()].reduce((n,r)=>n+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0),0);for(const [id,r]of scene.edits){if(!force&&scene.edits.size<=128&&bytes<=32*1024*1024)break;const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];if(r.fall&&!r.fall.settled||this.supportRequests.has(id)||protectedPlayers.some(a=>Math.hypot(a[0]-p[0],a[2]-p[2])<128))continue;scene.edits.delete(id);scene.damageCollision.delete(id);for(const key of this.collisionCache.keys())if(key.startsWith(id+':'))this.collisionCache.delete(key);this.componentCache.delete(id);bytes-=Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0);}}
+  private pruneResident(force=false){if(!this.persistence.loadCells||this.supportRunning)return;const scene=this.builds.scene,protectedPlayers=this.persistence.protected?.()??[];let bytes=[...scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0),0);for(const [id,r]of scene.edits){if(!force&&scene.edits.size<=128&&bytes<=32*1024*1024)break;const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];if(r.fall&&!r.fall.settled||this.supportRequests.has(id)||protectedPlayers.some(a=>Math.hypot(a[0]-p[0],a[2]-p[2])<128))continue;scene.edits.delete(id);scene.damageCollision.delete(id);for(const key of this.collisionCache.keys())if(key.startsWith(id+':'))this.collisionCache.delete(key);this.componentCache.delete(id);bytes-=(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0);}}
 
   async compact(){await this.persistence.append({kind:'support'});}
   collision(id:string){const r=this.builds.scene.edits.get(id);if(!r)return;const boxes=this.collisionData.get(r.volume);return boxes?{revision:r.revision,boxes}:undefined;}
   async prepareNearby(x:number,z:number){await this.hydrateNear(x,z);await this.prepareCollisions([...this.builds.scene.edits.values()].filter(r=>!r.removed&&Math.hypot((r.pose?.position[0]??r.prop.x)-x,(r.pose?.position[2]??r.prop.z)-z)<96));}
-  performanceReport(){const stages=new Set([...this.timings,...this.jobs.metrics].map(s=>s.stage));return {revision:this.revision,residentSolids:this.builds.scene.edits.size,residentBytes:[...this.builds.scene.edits.values()].reduce((n,r)=>n+Object.values(r.volume.bricks).reduce((b,v)=>b+v.byteLength,0),0),stages:Object.fromEntries([...stages].map(stage=>{const times=[...this.timings,...this.jobs.metrics].filter(v=>v.stage===stage).map(v=>v.milliseconds).sort((a,b)=>a-b);return [stage,{samples:times.length,meanMs:times.reduce((n,v)=>n+v,0)/times.length,p95Ms:times[Math.max(0,Math.ceil(times.length*.95)-1)]}];}))};}
+  performanceReport(){const stages=new Set([...this.timings,...this.jobs.metrics].map(s=>s.stage));return {revision:this.revision,residentSolids:this.builds.scene.edits.size,residentBytes:[...this.builds.scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((b,v)=>b+v.byteLength,0),0),stages:Object.fromEntries([...stages].map(stage=>{const times=[...this.timings,...this.jobs.metrics].filter(v=>v.stage===stage).map(v=>v.milliseconds).sort((a,b)=>a-b);return [stage,{samples:times.length,meanMs:times.reduce((n,v)=>n+v,0)/times.length,p95Ms:times[Math.max(0,Math.ceil(times.length*.95)-1)]}];}))};}
   dispose(){this.stopped=true;this.supportRequests.clear();this.jobs.dispose();this.listeners.clear();}
 }
 function mergeMasks(masks:Record<string,number[]>[]){const result:Record<string,number[]>={};for(const mask of masks)for(const [key,values]of Object.entries(mask)){const v=result[key]??=new Array(16).fill(0);for(let i=0;i<16;i++)v[i]|=values[i];}return result;}

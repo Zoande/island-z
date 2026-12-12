@@ -115,3 +115,24 @@ export function replayGround(delta:GroundDelta,lookup:GroundLookup):SolidRecord[
   if(records.length!==expected.size||records.some(r=>expected.get(r.id)!==checksum(r)))return null;
   return records;
 }
+
+/** Prepare an immutable read set for a worker. Includes a neighbour if the
+ * first sample sits exactly on its upper face. */
+export function groundInputs(stroke:TerrainStroke,lookup:GroundLookup):SolidRecord[] {
+  const [a,b]=brushRegion(stroke.brush);
+  const lo=a.map(v=>Math.ceil((Math.floor(v*GRID)-1)/GRID)-1);
+  const hi=b.map(v=>Math.floor((Math.ceil(v*GRID)+1)/GRID));
+  if(!hi.every((v,k)=>Number.isSafeInteger(v)&&v>=lo[k]&&v-lo[k]<=4))throw Error('Oversized ground brush');
+  const records:SolidRecord[]=[];
+  for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++)records.push(lookup([x,y,z]));
+  return records;
+}
+
+export function groundLookup(cells:SolidRecord[]):GroundLookup {
+  const map=new Map(cells.map(r=>[r.id,r]));
+  return p=>{
+    const r=map.get(terrainId(p));
+    if(!r)throw Error('Incomplete excavation read set');
+    return r;
+  };
+}
