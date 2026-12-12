@@ -7,3 +7,11 @@ icons['resource-wood']='<path d="M10 8h22a4 4 0 0 1 0 8H10M10 24h22a4 4 0 0 1 0 
 icons.crutches='<path d="M5 5h12M7 5l2 13h4l2-13M9 18l2 18M8 14h6M23 5h12M25 5l2 13h4l2-13M27 18l2 18M26 14h6M9 36h4M27 36h4"/>';
 icons.bandage='<path d="m4 14 10-10 22 22-10 10ZM12 13l15 15M15 10l15 15M9 16l15 15M18 17h.1M22 21h.1M26 25h.1"/>';
 export function itemIcon(id:string):string {const key=id==='wood'?'resource-wood':id==='stone'?'rock':objectRegistry.get(id)?.icon??id;return `<svg viewBox="0 0 40 40" aria-hidden="true">${icons[key]??icons.wood}</svg>`;}
+Object.assign(icons,{
+  shovel:'<path d="M29 4l7 7-5 5h-5l-2-2V9ZM26 14 14 26M10 19l11 11c-4 4-10 6-16 5-1-6 1-12 5-16ZM25 12l3 3"/>',
+  pickaxe:'<path d="m6 31 18-21 4 4L10 35H6ZM9 5Q25 4 32 15q4 5 4 15-6-10-12-15T9 5ZM25 6l3-3 5 4-4 4"/>',
+  hatchet:'<path d="m7 31 19-25 5 4-19 25H7ZM20 12 9 10Q7 17 14 22l6-3M29 13l5 2 2-4-5-3"/>',
+  axe:'<path d="M6 33Q17 16 26 5l4 4L10 35H6ZM22 10 10 4Q4 10 4 19l13 1M9 5q-1 8 4 14M29 9l6 3-3 6-6-2"/>',
+  hammer:'<path d="m6 31 15-19 5 5-15 18H6ZM11 10l5-6 10 2 10 9-5 9-10-7ZM18 5l-5 6M30 11l-5 9"/>',
+  hoe:'<path d="M6 33 29 5l4 3L10 36ZM29 13l5 7-12 1-6 10 13 3 6-12M16 31l13 3"/>',
+});

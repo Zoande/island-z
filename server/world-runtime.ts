@@ -1,3 +1,4 @@
+import {workTool} from '../shared/tools';
 import {groundDelta,compactGround} from '../shared/terrain-stroke';
 import {SpatialIndex} from '../shared/spatial-index';
 import {randomUUID,createHash} from 'node:crypto';
@@ -12,7 +13,7 @@ import {worldSpawn,safeSpawn} from '../shared/spawn';
 import {separatePlayers} from '../shared/player-contact';
 import {PROTOCOL_VERSION,WORLD_HZ,SNAPSHOT_HZ,packPose,INTEREST_CELL,validInput,validCharacterState,validCell,type InputStep} from '../shared/network';
 import {buildCell,validBuildObject,type BuildObject} from '../shared/object-registry';
-import {INVENTORY_SLOTS,emptyInventory,validateInventory,normalizeInventory,collectResource,consumeItem,consumeFromSlot,craftRecipe,moveInventory,recipesList,resourceYield,type InventoryState} from '../shared/inventory';
+import {INVENTORY_SLOTS,emptyInventory,validateInventory,normalizeInventory,collectResource,consumeItem,consumeFromSlot,craftRecipe,moveInventory,recipesList,resourceYield,backfillMaterial,type InventoryState} from '../shared/inventory';
 import type {WorldConfig} from '../shared/config';
 import type {Point3} from '../shared/rocks';
 import type {WorldPatch} from '../shared/destruction';
@@ -110,7 +111,27 @@ export class WorldRuntime {
    this.pendingFingerprints.set(id,fingerprint);let result:any,nextInventory:InventoryState|undefined;
    if(m.kind==='action'){
     const effects=deriveHealthEffects(s.character.health,{right:s.inventory.slots[s.selectedSlot]?.item,left:s.inventory.offhand?.item});if(!effects.rightArmUsable)throw new Error('Your right arm is too injured to work');
-    result=await this.edits.action(request,(record,point)=>{if(request.action==='repair')return undefined;const yieldItem=resourceYield(record.prop,record.source,point);if(!yieldItem)return undefined;nextInventory=collectResource(s.inventory,yieldItem.item,yieldItem.count)??undefined;return nextInventory?{id:s.id,state:nextInventory}:undefined;});
+    // A hotbar selection can arrive before the next 120 Hz input sample.
+    // Accept that slot immediately, always looking up the actual owned stack.
+    const slot=Number.isInteger(request.slot)&&request.slot>=0&&request.slot<9?request.slot:s.selectedSlot;
+    const held=s.inventory.slots[slot]?.item;
+    request.tool=workTool(held);
+    if(request.action==='fill'){
+      const material=backfillMaterial(s.inventory,held);
+      if(!material)throw new Error('You need dirt or sand to fill a hole');
+      nextInventory=consumeItem(s.inventory,material,1)??undefined;
+      if(!nextInventory)throw new Error('No fill material available');
+    }
+    result=await this.edits.action(request,(record,point)=>{
+      if(request.action==='repair')return undefined;
+      if(request.action==='fill')return {id:s.id,state:nextInventory!};
+      const yieldItem=resourceYield(record.prop,record.source,point);
+      if(!yieldItem)return undefined;
+      const bonus=request.tool==='shovel'&&(yieldItem.item==='sand'||yieldItem.item==='dirt')||
+        request.tool==='pickaxe'&&yieldItem.item==='stone'||request.tool==='axe'&&yieldItem.item==='wood';
+      nextInventory=collectResource(s.inventory,yieldItem.item,yieldItem.count+(bonus?1:0))??undefined;
+      return nextInventory?{id:s.id,state:nextInventory}:undefined;
+    });
    }else if(m.kind==='build'){
     if(!deriveHealthEffects(s.character.health,{right:s.inventory.slots[s.selectedSlot]?.item,left:s.inventory.offhand?.item}).canBuild)throw new Error('Your injuries prevent building');
     const isDoor=request.action==='door',definitionId=request.definitionId as string|undefined;

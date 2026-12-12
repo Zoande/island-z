@@ -1,4 +1,5 @@
-import {groundInputs, terrainStroke} from '../shared/terrain-stroke';
+import {swingInterval} from '../shared/tools';
+import {fillsPlayer, groundInputs, terrainStroke} from '../shared/terrain-stroke';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {BuildStore} from './build-store';
@@ -57,9 +58,11 @@ export class DestructionStore {
   private async perform(value:unknown,inventoryFor?:(record:SolidRecord,point:Point3)=>import('./journal').WorldCommit['inventory']):Promise<ActionResult>{
     const fail=(code:string,error:string):ActionResult=>({ok:false,code,error});if(!validAction(value))return fail('request','Invalid destruction request');const a=value as WorldAction,placementAtStart=this.placementEpoch;
     if(a.worldKey!==this.builds.worldKey)return fail('world','World changed · refresh the game');const fingerprint=createHash('sha256').update(JSON.stringify(a)).digest('hex'),receipt=this.receipts.get(a.requestId);if(receipt)return receipt.fingerprint===fingerprint?{ok:true,patch:receipt.patch,requestId:a.requestId}:fail('request-id','Action ID was reused');
-    const now=a.actionTime??Date.now();if(this.antiCheatEnabled&&now-(this.cadence.get(a.sessionId)??-Infinity)<DESTRUCTION.intervalMs-15)return fail('cadence','Wait for the next stroke');
-    await this.hydrateNear(a.eye[0],a.eye[2]);const scene=this.builds.scene,hit=scene.raycast(a.eye,a.direction,DESTRUCTION.reach,a.action==='repair',true);if(!hit?.solid||(hit.solid.id!==a.targetId&&!(hit.solid.prop.kind==='terrain'&&a.action==='cut'&&a.targetId.startsWith('terrain:'))))return fail('target','Target moved or is out of reach');
+    const interval=a.action==='cut'?swingInterval(a.tool):DESTRUCTION.intervalMs;
+    const now=a.actionTime??Date.now();if(this.antiCheatEnabled&&now-(this.cadence.get(a.sessionId)??-Infinity)<interval-25)return fail('cadence','Wait for the next stroke');
+    await this.hydrateNear(a.eye[0],a.eye[2]);const scene=this.builds.scene,hit=scene.raycast(a.eye,a.direction,DESTRUCTION.reach,a.action==='repair',true);if(!hit?.solid||(hit.solid.id!==a.targetId&&!(hit.solid.prop.kind==='terrain'&&(a.action==='cut'||a.action==='fill')&&a.targetId.startsWith('terrain:'))))return fail('target','Target moved or is out of reach');
     const solid=hit.solid,old=scene.edits.get(solid.id);if(this.antiCheatEnabled&&solid.prop.kind!=='terrain'&&(old?.revision??0)!==a.targetRevision)return fail('revision','Target changed · aim again');const rule=destructionRule(solid.prop);if(!rule)return fail('target','This object cannot be destroyed');
+    if(a.action==='fill'&&solid.prop.kind!=='terrain')return fail('target','Aim at an excavated surface to backfill');
     if(a.action==='repair'&&(!solid.object||!rule.repairable||old?.fall))return fail('repair','Only surviving built walls, floors, and roofs can be repaired');
     if(a.action==='dismantle'&&rule.mode!=='whole'||a.action==='cut'&&rule.mode==='whole')return fail('mode','Wrong action for this object');
     const patch:WorldPatch={revision:this.revision+1,actionId:a.requestId,solids:[],removedBuilds:[],leveling:[],openings:[]};let record=old??solid.record??recordFor(solid.id,solid.prop,scene.rocks,solid.object);let prepareTerrain:(()=>Promise<boolean>)|undefined;
@@ -68,13 +71,14 @@ export class DestructionStore {
       if(solid.object&&objectDefinition(solid.object.definitionId).family==='floor')patch.removedLeveling=[solid.object.id];
       const o=solid.object;if(o?.support.kind==='wall'&&['door','window'].includes(objectDefinition(o.definitionId).attachment??'')){patch.openings.push({id:o.support.id,kind:objectDefinition(o.definitionId).attachment as 'door'|'window'});const parent=scene.placed.get(o.support.id);if(parent){let r=scene.edits.get(parent.id)??recordFor(parent.id,parent.prop,scene.rocks,parent.object),v=new SparseVolume(r.source,r.volume);v.edit(openingBrush(r,objectDefinition(o.definitionId).attachment as 'door'|'window'));patch.solids.push({...r,opening:objectDefinition(o.definitionId).attachment as 'door'|'window',volume:v.state,revision:r.revision+1});}}
     }else if(record.prop.kind==='terrain'){
-      const brush=actionBrush(record,hit.point,a.direction,false,brushSeed(a.requestId));
-      const stroke=terrainStroke(brush,hit.point);
+      const fill=a.action==='fill';
+      const brush=actionBrush(record,hit.point,a.direction,fill,brushSeed(a.requestId),a.tool??(fill?'hands':undefined),a.plane);
+      const stroke=terrainStroke(brush,hit.point,fill);
       prepareTerrain=async()=>{
         const cells=groundInputs(stroke,p=>scene.terrainRecord(p));
         const byId=new Map(cells.map(r=>[r.id,r]));
         const job=await this.jobs.excavate({task:'excavate',stroke,cells});
-        if(!job.removed)return false;
+        if(fill?!job.added:!job.removed)return false;
         patch.solids=job.changes.map(({id,volume,boxes})=>{
           const before=byId.get(id)!;
           this.collisionData.set(volume,boxes);
@@ -84,10 +88,10 @@ export class DestructionStore {
         record=patch.solids.find(r=>r.id===solid.id)??record;
         return true;
       };
-      if(!await prepareTerrain())return fail('unchanged','No ground material hit');
+      if(!await prepareTerrain())return fail('unchanged',a.action==='fill'?'Nothing to fill here':'No ground material hit');
     }else{
       const start=performance.now(),volume=new SparseVolume(record.source,record.volume);if(!old&&record.opening)volume.edit(openingBrush(record,record.opening));
-      const brush=actionBrush(record,hit.point,a.direction,a.action==='repair',brushSeed(a.requestId));
+      const brush=actionBrush(record,hit.point,a.direction,a.action==='repair',brushSeed(a.requestId),a.tool);
       const players=[a.feet,...[...this.actors].filter(([id,p])=>id!==a.sessionId&&Date.now()-p.touched<5000).map(([,p])=>p.feet)];
       const obstacles=a.action==='repair'?scene.nearby(hit.point[0],hit.point[2],1):[];
       const allowed=a.action==='repair'?(p:Point3)=>{const w=worldPoint(record,p);if(players.some(feet=>Math.hypot(w[0]-feet[0],w[2]-feet[2])<.39&&w[1]>feet[1]-.025&&w[1]<feet[1]+2.19))return false;for(const other of obstacles){if(other.id===record.id)continue;if(other.object?.support.kind==='wall'&&other.object.support.id===record.id&&['door','window'].includes(objectDefinition(other.object.definitionId).attachment??'')){const o=openingBrush(record,objectDefinition(other.object.definitionId).attachment as 'door'|'window');if(Math.abs(p[0])<o.box![0]+.025&&Math.abs(p[1]-o.center[1])<o.box![1]+.025)return false;}else if(pointInSolid(other,w))return false;}return true;}:undefined;
@@ -102,10 +106,14 @@ export class DestructionStore {
       // Other players can touch a shared seam while the job runs. Reapply
       // against the committed field, granting resources only for fresh cuts.
       if(prepareTerrain&&patch.solids.some(r=>(scene.edits.get(r.id)?.revision??0)!==r.revision-1)){
-        if(!await prepareTerrain())return fail('unchanged','No ground material hit');
+        if(!await prepareTerrain())return fail('unchanged',a.action==='fill'?'Nothing to fill here':'No ground material hit');
+      }
+      if(a.action==='fill'){
+        const feet=[a.feet,...[...this.actors.values()].map(v=>v.feet)];
+        if(fillsPlayer(patch.solids,p=>scene.terrainRecord(p),feet))return fail('occupied','Move clear of the hole before filling it');
       }
       const current=scene.edits.get(solid.id);if(!prepareTerrain&&(current?.revision??0)!==(old?.revision??0)||this.antiCheatEnabled&&a.action==='repair'&&placementAtStart!==this.placementEpoch)return fail('revision','Target or its support changed; aim again');
-      const commitNow=a.actionTime??Date.now();if(this.antiCheatEnabled&&commitNow-(this.cadence.get(a.sessionId)??-Infinity)<DESTRUCTION.intervalMs-15)return fail('cadence','Wait for the next stroke');
+      const commitNow=a.actionTime??Date.now();if(this.antiCheatEnabled&&commitNow-(this.cadence.get(a.sessionId)??-Infinity)<interval-25)return fail('cadence','Wait for the next stroke');
       patch.revision=this.revision+1;const saved:SavedEdit={schema:1,worldKey:this.builds.worldKey,requestId:a.requestId,fingerprint,patch,analysis:a.action!=='repair'&&record.prop.kind!=='terrain'?a:undefined};
       const inventory=a.action==='repair'?undefined:inventoryFor?.(record,hit.point);
       const saving=performance.now();

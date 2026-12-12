@@ -160,7 +160,7 @@ export class BuildScene {
     for(let t=0;t<=Math.min(limit,distance)+.0001;) {
       const d=terrainDistance(t);
       if(d<=0){let low=previous,high=t;for(let i=0;i<16;i++){const mid=(low+high)/2;if(terrainDistance(mid)>0)low=mid;else high=mid;}distance=(low+high)/2;closest=undefined;
-        if(volumetric&&!repair){const point=eye.map((v,k)=>v+direction[k]*Math.min(limit,distance+.002))as Point3,record=this.terrainRecord(point),p=record.prop,shape=boxShape([p.x+.5,p.y+.5,p.z+.5],[.5,.5,.5],0),collider:CharacterCollider={kind:'wall',x:p.x+.5,z:p.z+.5,bottom:p.y,top:p.y+1,radius:Math.SQRT1_2,wall:{halfWidth:.5,halfDepth:.5,yaw:0}};closest={id:record.id,prop:p,record,collider,shape,colliders:[],shapes:[]};}
+        if(volumetric){const point=eye.map((v,k)=>v+direction[k]*Math.min(limit,distance+.002))as Point3,record=this.terrainRecord(point),p=record.prop,shape=boxShape([p.x+.5,p.y+.5,p.z+.5],[.5,.5,.5],0),collider:CharacterCollider={kind:'wall',x:p.x+.5,z:p.z+.5,bottom:p.y,top:p.y+1,radius:Math.SQRT1_2,wall:{halfWidth:.5,halfDepth:.5,yaw:0}};closest={id:record.id,prop:p,record,collider,shape,colliders:[],shapes:[]};}
         break;}previous=t;t+=Math.max(.005,Math.min(.2,d*.75));
     }
     if(distance>limit)return null;

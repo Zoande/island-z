@@ -265,7 +265,7 @@ export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:Vol
   if(timing)timing.push(sampled-start,extracted-sampled,performance.now()-extracted);
   return [...groups].map(([material,g])=>({material,vertices:new Float32Array(g.vertices),indices:new Uint32Array(g.indices)}));
 }
-export function brushRegion(brush:EditBrush):VolumeRegion{const extent=brush.box??brush.axis.map(v=>Math.abs(v)*brush.depth*.55+Math.sqrt(Math.max(0,1-v*v))*brush.radius*1.03)as Point3,center=brush.box?brush.center:brush.center.map((v,k)=>v+brush.axis[k]*brush.depth*.45);return [center.map((v,k)=>Math.floor((v-extent[k])/VOXEL_SIZE)*VOXEL_SIZE-VOXEL_SIZE*2)as Point3,center.map((v,k)=>Math.ceil((v+extent[k])/VOXEL_SIZE)*VOXEL_SIZE+VOXEL_SIZE*2)as Point3];}
+export function brushRegion(brush:EditBrush):VolumeRegion{const extent=brush.box??brush.axis.map(v=>Math.abs(v)*brush.depth*.55+Math.sqrt(Math.max(0,1-v*v))*brush.radius*(brush.profile?1.1:1.03))as Point3,center=brush.box?brush.center:brush.center.map((v,k)=>v+brush.axis[k]*brush.depth*.45);return [center.map((v,k)=>Math.floor((v-extent[k])/VOXEL_SIZE)*VOXEL_SIZE-VOXEL_SIZE*2)as Point3,center.map((v,k)=>Math.ceil((v+extent[k])/VOXEL_SIZE)*VOXEL_SIZE+VOXEL_SIZE*2)as Point3];}
 /** Local surface regions touched by existing sparse bricks. Rebuilding them
  * alongside pending brushes preserves accepted cuts during later predictions. */
 export function volumeBrickRegions(state:VolumeState,padding=VOXEL_SIZE*2):VolumeRegion[]{return Object.keys(state.bricks).map(key=>{const b=key.split(':').map(Number),lo=b.map(v=>v*BRICK_SIZE*VOXEL_SIZE-padding)as Point3,hi=b.map(v=>(v*BRICK_SIZE+BRICK_SIZE)*VOXEL_SIZE+padding)as Point3;return [lo,hi];});}

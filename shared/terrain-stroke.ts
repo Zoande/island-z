@@ -158,3 +158,20 @@ export function restoreGround(cells:SavedGround[],lookup:GroundLookup):SolidReco
     return {...base,volume:{version:1,bricks:{},soil},revision};
   });
 }
+
+/** Recheck a fill under the commit lock. A player may have walked into the
+ * hole while its geometry job was running. Only added solid counts. */
+export function fillsPlayer(records:SolidRecord[],current:GroundLookup,feet:Point3[]):boolean{
+  for(const r of records){
+    const {x,y,z}=r.prop;
+    const actors=feet.filter(f=>f[0]>=x-.4&&f[0]<=x+1.4&&f[2]>=z-.4&&f[2]<=z+1.4&&f[1]<=y+1.08&&f[1]>=y-2.2);
+    if(!actors.length)continue;
+    const before=editableSamples(current([x,y,z])),after=groundSamples(r.source,r.volume);
+    for(let i=0;i<after.length;i++){
+      if(after[i]>=0||before[i]<0)continue;
+      const py=y+Math.floor(i/SIDE)%SIDE/GRID,px=x+i%SIDE/GRID,pz=z+Math.floor(i/LAYER)/GRID;
+      if(actors.some(([a,b,c])=>py>b-.03&&py<b+2.19&&(px-a)**2+(pz-c)**2<.39**2))return true;
+    }
+  }
+  return false;
+}

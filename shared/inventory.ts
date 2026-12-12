@@ -112,3 +112,9 @@ export function resourceYield(prop:{kind:string;x?:number;y?:number;z?:number},s
  }
  return null;
 }
+
+/** Prefer the material in the player's hand, then loose soil in the pack. */
+export function backfillMaterial(bag:InventoryState,selected?:string):'dirt'|'sand'|undefined {
+  if((selected==='sand'||selected==='dirt')&&countItem(bag,selected))return selected;
+  return countItem(bag,'dirt')?'dirt':countItem(bag,'sand')?'sand':undefined;
+}

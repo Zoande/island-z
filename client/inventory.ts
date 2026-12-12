@@ -1,6 +1,7 @@
 import type {PlayerCamera} from './camera';
 import {itemIcon} from './item-icons';
-import {objectRegistry} from '../shared/object-registry';
+import {toolSpecs,workTool} from '../shared/tools';
+import {objectRegistry,inventoryItem} from '../shared/object-registry';
 import {craftRecipe,recipes as inventoryRecipes,type InventoryState,type ItemStack,type Recipe} from '../shared/inventory';
 import {BODY_PARTS, deriveHealthEffects, healthyBody, type BodyHealth, type BodyPart} from '../shared/health';
 import {createBodyDiagram, createBodyHUD, type BodyDiagram, type BodyHUD} from './body-diagram';
@@ -19,7 +20,7 @@ export interface InventoryActions {
 }
 
 const itemNames:Record<string,string>={wood:'Wood',stone:'Stone',dirt:'Dirt',sand:'Sand',rock:'Rock',tree:'Tree'};
-const label=(id:string)=>itemNames[id]??objectRegistry.get(id)?.label??id.replace(/[-_]/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
+const label=(id:string)=>itemNames[id]??inventoryItem(id)?.label??objectRegistry.get(id)?.label??id.replace(/[-_]/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
 const icon=itemIcon;
 const stateOf=(slots:(InventorySlot|null)[],offhand:InventorySlot|null=null):InventoryState=>({revision:0,slots,offhand});
 
@@ -148,13 +149,15 @@ export class InventoryController {
     button.dataset.tooltipDetail=lines.join('\n');
   }
   private itemUseHints(item:string):string[]{
+    const tool=workTool(item);
+    if(tool!=='hands')return [toolSpecs[tool].hint];
     if(item==='bandage')return ['Select this stack, then choose a body region to stop bleeding and speed recovery.'];
     if(item==='crutches')return ['Helps walking when one leg is severely injured and the other is usable. Requires a usable head, chest, and both arms.'];
     if(item==='torch')return ['Place a torch in the world to light the nearby area.'];
     if(item==='crafting-desk')return ['Place this desk in the world to unlock workbench recipes.'];
     if(item==='wood')return ['Resource for crafting; cut trees to gather wood.'];
     if(item==='stone')return ['Resource for crafting; mine rocks to gather stone.'];
-    if(item==='dirt')return ['Resource for crafting; mine soft ground to gather dirt.'];
+    if(item==='dirt')return ['Gather from soft ground. Hold R over a hole to backfill it.'];
     if(item==='sand')return ['Resource for crafting; mine sandy ground to gather sand.'];
     return [];
   }
@@ -165,7 +168,7 @@ export class InventoryController {
   }
   private renderRecipes(side:HTMLElement,slots:(InventorySlot|null)[],offhand:InventorySlot|null){const recipes=inventoryRecipes;if(!recipes.length){side.innerHTML='<div class="recipe-empty"><span class="recipe-empty-icon">✳</span><h3>No recipes yet</h3><p>Gather materials to discover useful things to make.</p></div>';return;}
     const connected=this.actions.isConnected(),inventory=stateOf(slots,offhand),counts=new Map<string,number>();for(const slot of [...slots,offhand])if(slot)counts.set(slot.item,(counts.get(slot.item)??0)+slot.count);
-    side.innerHTML=`<div class="recipe-heading"><span class="section-kicker">${this.stationId?'WORKBENCH RECIPES':'QUICK CRAFT'}</span><span>${recipes.length} recipes</span></div><div class="recipe-grid">${recipes.map(r=>{const enough=Object.entries(r.cost).every(([id,n])=>(counts.get(id)??0)>=n),fits=!!craftRecipe(inventory,r.id),key=`${this.stationId??'hand'}:${r.id}`,busy=this.busy.has(key),stationMissing=r.station==='desk'&&!this.stationId,missing=Object.entries(r.cost).filter(([id,n])=>(counts.get(id)??0)<n).map(([id,n])=>`${label(id)}: ${counts.get(id)??0} owned, ${n} required`),reasons:string[]=[];if(stationMissing)reasons.push('Requires a crafting desk.');if(missing.length)reasons.push(`Missing materials: ${missing.join(', ')}.`);if(enough&&!fits)reasons.push('Pack full: make room for the crafted item.');if(!connected)reasons.push('Reconnect to craft.');if(busy)reasons.push('Crafting in progress.');const available=!reasons.length,cost=Object.entries(r.cost).map(([id,n])=>`<span class="recipe-cost${(counts.get(id)??0)<n?' short':''}">${icon(id)} ${label(id)} <b>${counts.get(id)??0}/${n}</b></span>`).join(''),tooltipLines=[`Produces ${r.output.count} ${label(r.output.item)}.`,...Object.entries(r.cost).map(([id,n])=>`${label(id)}: ${counts.get(id)??0} owned, ${n} required.`),...reasons];return `<article class="recipe-card"><div class="recipe-result"><span class="recipe-result-icon">${icon(r.output.item)}</span><div><h3>${r.label}</h3><p>× ${r.output.count}</p></div></div><div class="recipe-costs">${cost}</div>${reasons.length?`<p class="recipe-availability">${reasons.join(' ')}</p>`:''}<button type="button" class="craft-button" data-craft="${r.id}" aria-disabled="${String(!available)}" data-tooltip=" " data-tooltip-title="${r.label}" data-tooltip-detail="${tooltipLines.join('\n')}">${busy?'Making…':'Craft'}</button></article>`;}).join('')}</div>`;
+    side.innerHTML=`<div class="recipe-heading"><span class="section-kicker">${this.stationId?'WORKBENCH RECIPES':'QUICK CRAFT'}</span><span>${recipes.length} recipes</span></div><div class="recipe-grid">${recipes.map(r=>{const enough=Object.entries(r.cost).every(([id,n])=>(counts.get(id)??0)>=n),fits=!!craftRecipe(inventory,r.id),key=`${this.stationId??'hand'}:${r.id}`,busy=this.busy.has(key),stationMissing=r.station==='desk'&&!this.stationId,missing=Object.entries(r.cost).filter(([id,n])=>(counts.get(id)??0)<n).map(([id,n])=>`${label(id)}: ${counts.get(id)??0} owned, ${n} required`),reasons:string[]=[];if(stationMissing)reasons.push('Requires a crafting desk.');if(missing.length)reasons.push(`Missing materials: ${missing.join(', ')}.`);if(enough&&!fits)reasons.push('Pack full: make room for the crafted item.');if(!connected)reasons.push('Reconnect to craft.');if(busy)reasons.push('Crafting in progress.');const available=!reasons.length,cost=Object.entries(r.cost).map(([id,n])=>`<span class="recipe-cost${(counts.get(id)??0)<n?' short':''}">${icon(id)} ${label(id)} <b>${counts.get(id)??0}/${n}</b></span>`).join(''),tooltipLines=[...this.itemUseHints(r.output.item),`Produces ${r.output.count} ${label(r.output.item)}.`,...Object.entries(r.cost).map(([id,n])=>`${label(id)}: ${counts.get(id)??0} owned, ${n} required.`),...reasons];return `<article class="recipe-card"><div class="recipe-result"><span class="recipe-result-icon">${icon(r.output.item)}</span><div><h3>${r.label}</h3><p>× ${r.output.count}</p></div></div><div class="recipe-costs">${cost}</div>${reasons.length?`<p class="recipe-availability">${reasons.join(' ')}</p>`:''}<button type="button" class="craft-button" data-craft="${r.id}" aria-disabled="${String(!available)}" data-tooltip=" " data-tooltip-title="${r.label}" data-tooltip-detail="${tooltipLines.join('\n')}">${busy?'Making…':'Craft'}</button></article>`;}).join('')}</div>`;
   }
   private handleClick(event:MouseEvent){const target=event.target as HTMLElement;if(target.closest('.inventory-close')||target.classList.contains('inventory-scrim')){this.close();return;}const tab=target.closest<HTMLElement>('[data-tab]');if(tab){this.bandageSource=null;this.tab=tab.dataset.tab as 'health'|'craft';this.signature='';this.render();return;}const craft=target.closest<HTMLElement>('[data-craft]');if(craft){void this.craft(craft.dataset.craft!);return;}const part=target.closest<HTMLElement>('[data-part]');if(part&&this.opened){void this.applyBandage(part.dataset.part as BodyPart);return;}const slot=target.closest<HTMLElement>('[data-slot]');if(slot){event.preventDefault();void this.pick(Number(slot.dataset.slot));}}
   private async pick(index:number){if(!Number.isInteger(index)||index<0||index>29)return;const state=this.actions.getInventory();if(!state)return;const stack=index===29?state.offhand??null:state.slots[index]??null;if(this.moving===null){if(!stack){if(index<29)this.actions.select(index);return;}if(stack.item==='bandage'){this.bandageSource=index;this.signature='';this.render(state);return;}this.bandageSource=null;this.moving=index;this.signature='';this.render(state);return;}if(this.moving===index){this.moving=null;this.signature='';this.render(state);return;}const from=this.moving;this.moving=null;this.signature='';this.render(state);try{const result=await this.actions.move(from,index);this.reportResult(result);}catch(error){this.showNotice(error instanceof Error?error.message:'Move failed');}}
