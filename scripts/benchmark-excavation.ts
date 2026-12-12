@@ -1,0 +1,120 @@
+/** Real loopback WebSockets and isolated durable saves. No GPU or running server needed. */
+import assert from 'node:assert/strict';
+import {mkdtempSync, rmSync, mkdirSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import type {AddressInfo} from 'node:net';
+import {setTimeout as delay} from 'node:timers/promises';
+import {WebSocket} from 'ws';
+import {createWorldServer} from '../server/app';
+import {BuildStore} from '../server/build-store';
+import {encodeMessage, decodeMessage, PROTOCOL_VERSION} from '../shared/network';
+import {CHARACTER} from '../shared/character';
+import {buildCell} from '../shared/object-registry';
+import type {Point3} from '../shared/rocks';
+import type {SolidRecord, WorldAction} from '../shared/destruction';
+
+const config = {seed:'two-client-trust-check', islandSizeMeters:1024};
+const enforce = process.argv.includes('--check');
+const report: unknown[] = [];
+type Frame = {at:number; bytes:number; message:any};
+class Peer {
+  frames: Frame[] = [];
+  welcome!: {id:string; state:{feet:Point3}; antiCheatEnabled:boolean};
+  socket: WebSocket;
+  constructor(url:string) {
+    this.socket = new WebSocket(url);
+    this.socket.on('message', data => {
+      const bytes = new Uint8Array(data as Buffer);
+      const at = performance.now(), message = decodeMessage(bytes,32*1024*1024);
+      if (message.type !== 'players') this.frames.push({at,bytes:bytes.length,message});
+    });
+  }
+  send(m:unknown) { this.socket.send(encodeMessage(m)); }
+  async wait(type:string, id?:string) {
+    const end = performance.now()+20_000;
+    while (performance.now()<end) {
+      const result = this.frames.find(({message:m}) => m.type===type && (!id || (m.id??m.patch?.actionId)===id));
+      if (result) return result;
+      if (this.socket.readyState===WebSocket.CLOSED) throw Error('Socket closed waiting for '+type);
+      await delay(5);
+    }
+    throw Error('Timeout waiting for '+type+' '+id);
+  }
+  async enter(identity:string, trust:boolean) {
+    await this.wait('hello');
+    this.send({type:'join',version:PROTOCOL_VERSION,identity,nickname:identity});
+    this.welcome = (await this.wait('welcome')).message;
+    assert.equal(this.welcome.antiCheatEnabled,!trust);
+    const [x,,z] = this.welcome.state.feet;
+    this.send({type:'subscribe',cells:[buildCell(x,z)],generation:1});
+    await this.wait('subscribed');
+  }
+  aim(store:BuildStore,direction:Point3,requestId:string) {
+    const feet=this.welcome.state.feet, eye:Point3=[feet[0],feet[1]+CHARACTER.eyeHeight,feet[2]];
+    const hit=store.scene.raycast(eye,direction,4,false,true);
+    if (hit?.solid?.prop.kind!=='terrain') return;
+    const targetId=hit.solid.id;
+    const request:WorldAction={requestId,worldKey:store.worldKey,sessionId:this.welcome.id,targetId,
+      targetRevision:store.scene.edits.get(targetId)?.revision??0,action:'cut',eye,feet,direction};
+    return {point:hit.point,request};
+  }
+  strike(request:WorldAction) {
+    this.send({type:'command',kind:'action',inputSeq:0,request});
+    return this.wait('receipt',request.requestId);
+  }
+}
+
+async function run(trust:boolean, concurrent:boolean) {
+  const directory=mkdtempSync(join(tmpdir(),'island-excavation-'));
+  const server=createWorldServer(config,{saveDirectory:directory,antiCheatEnabled:!trust});
+  const clients:Peer[]=[];
+  try {
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const base='ws://127.0.0.1:'+(server.address() as AddressInfo).port+'/api/events';
+    for (const name of ['alpha','bravo']) {
+      const peer=new Peer(base);clients.push(peer);
+      await peer.enter('two-client-'+name+'-0001',trust);
+    }
+    const [a,b]=clients, store=new BuildStore(config),mode=trust?'trust':'strict';
+    if (concurrent) {
+      const [left,right]=clients.map((peer,p)=>Array.from({length:24},(_,i)=>{
+        const angle=i*Math.PI/12;
+        return peer.aim(store,[Math.sin(angle)*.6,-.8,Math.cos(angle)*.6],'paired-test-'+p);
+      }).filter(v=>v!==undefined));
+      const pairs=left.flatMap(x=>right.map(y=>({x,y,d:Math.hypot(...x.point.map((v,i)=>y.point[i]-v))})))
+        .filter(({x,y,d})=>x.request.targetId!==y.request.targetId&&d>.8).sort((a,b)=>a.d-b.d);
+      const {x,y,d}=pairs[0];
+      const results=await Promise.all([a.strike(x.request),b.strike(y.request)]);
+      const outcomes=results.map(r=>r.message.result.ok?'accepted':r.message.result.code);
+      report.push({mode,concurrent:true,separation:d,outcomes});
+      if(enforce)assert.deepEqual(outcomes,['accepted','accepted']);
+      return;
+    }
+    const directions:Point3[]=[[0,-.8,-.6],[.6,-.8,0],[0,-.8,.6],[-.6,-.8,0]];
+    for (const [i,direction] of directions.entries()) {
+      const id='test-ground-'+i,hit=a.aim(store,direction,id);
+      assert(hit,'Expected diggable ground for stroke '+i);
+      const start=performance.now();
+      const receipt=await a.strike(hit.request);
+      assert(receipt.message.result.ok,receipt.message.result.error);
+      const [owner,peer]=await Promise.all([a.wait('world',id),b.wait('world',id)]);
+      assert.deepEqual(owner.message.patch,peer.message.patch);
+      const records:SolidRecord[]=peer.message.patch.solids;
+      for(const r of records)store.scene.applyRecord(r);
+      report.push({mode,stroke:i,bytesPerPeer:peer.bytes,ownerMs:Math.round(owner.at-start),
+        peerMs:Math.round(peer.at-start),receiptMs:Math.round(receipt.at-start)});
+      if(enforce)assert(peer.bytes<=2048,'Expected a compact terrain operation');
+      await delay(300);
+    }
+  } finally {
+    for(const c of clients)c.socket.terminate();
+    server.closeAllConnections();
+    await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));
+    rmSync(directory,{recursive:true,force:true});
+  }
+}
+for(const trust of [false,true])for(const concurrent of [false,true])await run(trust,concurrent);
+console.table(report);
+mkdirSync('artifacts',{recursive:true});
+writeFileSync('artifacts/excavation.json',JSON.stringify(report,null,2));

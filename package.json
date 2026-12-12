@@ -27,7 +27,8 @@
     "check:multiplayer": "tsx scripts/check-multiplayer.ts",
     "check:network-worker": "tsx scripts/check-network-worker.ts",
     "check:inventory": "tsx scripts/check-inventory.ts",
-    "check:gpu-culling": "tsx scripts/check-gpu-culling.ts"
+    "check:gpu-culling": "tsx scripts/check-gpu-culling.ts",
+    "benchmark:excavation": "tsx scripts/benchmark-excavation.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
