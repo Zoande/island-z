@@ -20,6 +20,7 @@ const enforce = process.argv.includes('--check');
 const report: unknown[] = [];
 type Frame = {at:number; bytes:number; message:any};
 class Peer {
+  snapshotBytes=0; snapshots=0;
   frames: Frame[] = [];
   welcome!: {id:string; state:{feet:Point3}; antiCheatEnabled:boolean};
   socket: WebSocket;
@@ -28,7 +29,8 @@ class Peer {
     this.socket.on('message', data => {
       const bytes = new Uint8Array(data as Buffer);
       const at = performance.now(), message = decodeMessage(bytes,32*1024*1024);
-      if (message.type !== 'players') this.frames.push({at,bytes:bytes.length,message});
+      if(message.type==='players'){this.snapshotBytes+=bytes.length;this.snapshots++;}
+      else this.frames.push({at,bytes:bytes.length,message});
     });
   }
   send(m:unknown) { this.socket.send(encodeMessage(m)); }
@@ -118,7 +120,82 @@ async function run(trust:boolean, concurrent:boolean) {
     rmSync(directory,{recursive:true,force:true});
   }
 }
-for(const trust of [false,true])for(const concurrent of [false,true])await run(trust,concurrent);
+/** Many diggers, same streaming region. Measure delivered events on every
+ * connection and check a late joiner's baseline against replay. */
+async function crowd(players:number,trust:boolean){
+  assert(Number.isInteger(players)&&players>=2&&players<=40,'Use --players=2 through --players=40');
+  const directory=mkdtempSync(join(tmpdir(),'island-excavation-'));
+  const server=createWorldServer(config,{saveDirectory:directory,antiCheatEnabled:!trust});
+  const clients:Peer[]=[];
+  try{
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const host='127.0.0.1:'+(server.address() as AddressInfo).port;
+    const enter=async()=>{
+      const peer=new Peer('ws://'+host+'/api/events');clients.push(peer);
+      await peer.enter('digger-shore-'+String(clients.length).padStart(4,'0'),trust);
+      return peer;
+    };
+    for(let i=0;i<players;i++)await enter();
+    await delay(350);
+    const store=new BuildStore(config);
+    const strikes=clients.map((peer,i)=>{
+      const aim=peer.aim(store,[0,-.8,-.6],'simultaneous-dig-'+i);
+      assert(aim,'Missing ground at spawn '+i);
+      return aim.request;
+    });
+    const performanceURL='http://'+host+'/api/performance';
+    const before=await (await fetch(performanceURL)).json();
+    for(const c of clients){c.snapshotBytes=0;c.snapshots=0;}
+    const start=performance.now();
+    const replies=await Promise.all(clients.map((p,i)=>p.strike(strikes[i])));
+    const latency=replies.map(r=>Math.round(r.at-start)).sort((a,b)=>a-b);
+    const accepted=replies.filter(r=>r.message.result.ok);
+    assert.equal(accepted.length,players,JSON.stringify(replies.map(r=>r.message.result.error??'ok')));
+    await delay(1200);
+    const after=await (await fetch(performanceURL)).json();
+    const seconds=(performance.now()-start)/1000;
+    const {snapshotBytes,snapshots}=clients[0];
+    for(const c of clients){
+      const events=c.frames.filter(f=>f.message.excavation);
+      assert.equal(events.length,players,'Missed a dig');
+      assert.deepEqual(events.map(f=>f.message.patch.revision),Array.from({length:players},(_,i)=>before.revision+i+1));
+      assert(c.snapshots>0,'Movement snapshots stopped');
+    }
+    const events=clients[0].frames.filter(f=>f.message.excavation);
+    for(const e of events){
+      const records=replayGround(e.message.excavation,p=>store.scene.terrainRecord(p));
+      assert(records?.length,'Could not reconstruct an excavation');
+      for(const r of records)store.scene.applyRecord(r);
+    }
+    const [x,,z]=clients[0].welcome.state.feet;
+    const observer=await enter();
+    const connection=(await observer.wait('hello')).message.connection;
+    const cell=buildCell(x,z);
+    const response=await fetch('http://'+host+'/api/builds?'+new URLSearchParams({session:connection,cells:cell,generation:'1'}));
+    assert(response.ok,'Late-join region request failed');
+    const baseline=new Uint8Array(await response.arrayBuffer());
+    const snapshot=decodeMessage(baseline,32*1024*1024);
+    assert.equal(snapshot.edits.solids.length,store.scene.edits.size);
+    for(const r of snapshot.edits.solids){
+      const expected=store.scene.edits.get(r.id);
+      assert.equal(expected?.revision,r.revision);
+      assert.deepEqual(expected?.volume.soil,r.volume.soil);
+    }
+    report.push({players,mode:trust?'trust':'strict',accepted:accepted.length,
+      medianMs:latency[Math.floor(players/2)],p95Ms:latency[Math.ceil(players*.95)-1],
+      p95TickMs:+after.p95TickMs.toFixed(2),tickHz:+((after.tick-before.tick)/seconds).toFixed(1),
+      snapshotsHz:+(snapshots/seconds).toFixed(1),snapshotKBps:Math.round(snapshotBytes/seconds/1000),
+      meanBytes:Math.round(events.reduce((n,f)=>n+f.bytes,0)/players),lateJoinBytes:baseline.length});
+  }finally{
+    for(const c of clients)c.socket.terminate();
+    server.closeAllConnections();
+    await new Promise<void>((resolve,reject)=>server.close(e=>e?reject(e):resolve()));
+    rmSync(directory,{recursive:true,force:true});
+  }
+}
+const count=process.argv.find(v=>v.startsWith('--players='))?.split('=')[1];
+if(count)for(const trust of [false,true])await crowd(Number(count),trust);
+else for(const trust of [false,true])for(const concurrent of [false,true])await run(trust,concurrent);
 console.table(report);
 mkdirSync('artifacts',{recursive:true});
-writeFileSync('artifacts/excavation.json',JSON.stringify(report,null,2));
+writeFileSync(count?'artifacts/excavation-'+count+'.json':'artifacts/excavation.json',JSON.stringify(report,null,2));
