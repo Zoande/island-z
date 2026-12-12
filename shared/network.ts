@@ -35,14 +35,15 @@ export function validCharacterState(value:unknown):value is CharacterState {
 }
 /** Small, versioned binary value codec. Typed distance bricks stay packed on the wire.
  * Decoding has byte, depth and collection limits before allocating containers. */
+const textEncoder=new TextEncoder(), textDecoder=new TextDecoder('utf-8',{fatal:true});
 export function encodeMessage(value:unknown):Uint8Array {
-  let bytes=new Uint8Array(1024),offset=0;
-  const reserve=(n:number)=>{if(offset+n>bytes.length){const b=new Uint8Array(Math.max(offset+n,bytes.length*2));b.set(bytes);bytes=b;}const p=offset;offset+=n;return p;};
-  const byte=(n:number)=>{const p=reserve(1);bytes[p]=n;},u32=(n:number)=>{const p=reserve(4);new DataView(bytes.buffer).setUint32(p,n,true);};
+  let bytes=new Uint8Array(1024),view=new DataView(bytes.buffer),offset=0;
+  const reserve=(n:number)=>{if(offset+n>bytes.length){const b=new Uint8Array(Math.max(offset+n,bytes.length*2));b.set(bytes);bytes=b;view=new DataView(b.buffer);}const p=offset;offset+=n;return p;};
+  const byte=(n:number)=>{const p=reserve(1);bytes[p]=n;},u32=(n:number)=>{const p=reserve(4);view.setUint32(p,n,true);};
   const write=(v:any,depth:number)=>{if(depth>40)throw new Error('Message nesting exceeded');
     if(v===undefined||v===null){byte(0);return;}if(typeof v==='boolean'){byte(v?2:1);return;}
-    if(typeof v==='number'){if(!Number.isFinite(v))throw new Error('Nonfinite number');byte(3);const p=reserve(8);new DataView(bytes.buffer).setFloat64(p,v,true);return;}
-    if(typeof v==='string'){byte(4);const b=new TextEncoder().encode(v);u32(b.length);{const p=reserve(b.length);bytes.set(b,p);};return;}
+    if(typeof v==='number'){if(!Number.isFinite(v))throw new Error('Nonfinite number');byte(3);const p=reserve(8);view.setFloat64(p,v,true);return;}
+    if(typeof v==='string'){byte(4);const b=textEncoder.encode(v);u32(b.length);{const p=reserve(b.length);bytes.set(b,p);};return;}
     if(v instanceof Int16Array){byte(7);u32(v.length);const p=reserve(v.length*2),d=new DataView(bytes.buffer);for(let i=0;i<v.length;i++)d.setInt16(p+i*2,v[i],true);return;}
     if(Array.isArray(v)){byte(5);u32(v.length);for(const item of v)write(item,depth+1);return;}
     if(typeof v==='object'){byte(6);const entries=Object.entries(v).filter(([,n])=>n!==undefined);u32(entries.length);for(const [k,n]of entries){write(k,depth+1);write(n,depth+1);}return;}
@@ -56,10 +57,24 @@ export function decodeMessage(bytes:Uint8Array,maxBytes=8*1024*1024):any {
   const read=(depth:number):any=>{if(depth>40)throw new Error('Message nesting exceeded');const tag=byte();
     if(tag===0)return null;if(tag===1)return false;if(tag===2)return true;if(tag===3){const n=view.getFloat64(take(8),true);if(!Number.isFinite(n))throw new Error('Nonfinite number');return n;}
     const size=u32();if(size>1_000_000||size>bytes.length)throw new Error('Invalid collection size');
-    if(tag===4)return new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(offset,take(size)+size));
+    if(tag===4)return textDecoder.decode(bytes.subarray(offset,take(size)+size));
     if(tag===7){const p=take(size*2),a=new Int16Array(size);for(let i=0;i<size;i++)a[i]=view.getInt16(p+i*2,true);return a;}
     if(tag===5){const a=[];for(let i=0;i<size;i++)a.push(read(depth+1));return a;}
     if(tag===6){const o=Object.create(null);for(let i=0;i<size;i++){const key=read(depth+1);if(typeof key!=='string'||key==='__proto__'||key==='constructor'||key==='prototype'||Object.hasOwn(o,key))throw new Error('Invalid object key');o[key]=read(depth+1);}return o;}
     throw new Error('Unknown message tag');};
   if(byte()!==CODEC_VERSION)throw new Error('Protocol version mismatch');const result=read(0);if(offset!==bytes.length)throw new Error('Trailing message bytes');return result;
+}
+
+/** Only the local predictor needs health, inputs and water/ground integration.
+ * Keep world-space doubles intact for very large islands and player contact. */
+export type PoseState=Pick<CharacterState,'feet'|'velocity'|'grounded'|'posture'|'respawns'>;
+export type PosePlayer={id:string;nickname:string;state:PoseState};
+export type PlayerPose=[string,string,PoseState['feet'],PoseState['velocity'],number,number];
+export function packPose({id,nickname,state:s}:PosePlayer):PlayerPose {
+  const flags=(s.grounded?1:0)|(s.posture==='crawl'?4:s.posture==='crouch'?2:0);
+  return [id,nickname,s.feet,s.velocity,flags,s.respawns];
+}
+export function unpackPose([id,nickname,feet,velocity,flags,respawns]:PlayerPose):PosePlayer {
+  return {id,nickname,state:{feet,velocity,grounded:!!(flags&1),
+    posture:flags&4?'crawl':flags&2?'crouch':'stand',respawns}};
 }

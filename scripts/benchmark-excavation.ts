@@ -46,7 +46,7 @@ class Peer {
   }
   async enter(identity:string, trust:boolean) {
     await this.wait('hello');
-    this.send({type:'join',version:PROTOCOL_VERSION,identity,nickname:identity});
+    this.send({type:'join',compact:true,version:PROTOCOL_VERSION,identity,nickname:identity});
     this.welcome = (await this.wait('welcome')).message;
     assert.equal(this.welcome.antiCheatEnabled,!trust);
     const [x,,z] = this.welcome.state.feet;
