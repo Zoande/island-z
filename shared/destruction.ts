@@ -15,7 +15,7 @@ export type ActionReply=ActionResult|ActionAcknowledgement;
 /** A comparison hint only: authority still derives and validates the edit.
  * Canonical brick order makes the digest independent of generation order. */
 export function predictionDigest(record:SolidRecord):string{
-  const state=record.volume,text=JSON.stringify([record.revision,record.opening??null,!!record.removed,Object.keys(state.bricks).sort().map(k=>[k,Array.from(state.bricks[k])]),state.clips??[],state.mask?Object.keys(state.mask).sort().map(k=>[k,state.mask![k]]):null]);
+  const state=record.volume,text=JSON.stringify([record.revision,record.opening??null,!!record.removed,state.soil?Array.from(state.soil):null,Object.keys(state.bricks).sort().map(k=>[k,Array.from(state.bricks[k])]),state.clips??[],state.mask?Object.keys(state.mask).sort().map(k=>[k,state.mask![k]]):null]);
   let a=2166136261,b=2246822519;for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,3266489917);}return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0');
 }
 /** Compare replicated state without allocating a digest string proportional
@@ -23,6 +23,7 @@ export function predictionDigest(record:SolidRecord):string{
 export function sameSolidVolume(a:SolidRecord,b:SolidRecord):boolean{
   if(a.volume===b.volume)return true;
   const x=a.volume,y=b.volume,xk=Object.keys(x.bricks),yk=Object.keys(y.bricks);
+  if(x.soil!==y.soil&&(!x.soil||!y.soil||x.soil.length!==y.soil.length||x.soil.some((v,i)=>y.soil![i]!==v)))return false;
   if(xk.length!==yk.length||JSON.stringify(x.clips??[])!==JSON.stringify(y.clips??[]))return false;
   for(const key of xk){const p=x.bricks[key],q=y.bricks[key];if(!q||p.length!==q.length)return false;for(let i=0;i<p.length;i++)if(p[i]!==q[i])return false;}
   const xm=x.mask,ym=y.mask;if(!xm||!ym)return xm===ym;

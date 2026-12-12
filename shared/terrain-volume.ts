@@ -1,3 +1,4 @@
+import {groundMesh} from './terrain-mesh';
 import type {Point3} from './rocks';
 import type {MeshSurface} from './placement';
 import type {SolidRecord} from './destruction';
@@ -25,7 +26,7 @@ export function terrainCutCells(record:SolidRecord,brush:EditBrush):Point3[]{
   return cells;
 }
 export function terrainMeshes(source:SolidSource,state:SolidRecord['volume']):VolumeMesh[]{
-  return shadeTerrainMeshes(source,meshVolumeRegion(source,state,source.bounds));
+  return shadeTerrainMeshes(source,state.soil?groundMesh(source,state):meshVolumeRegion(source,state,source.bounds));
 }
 export function shadeTerrainMeshes(source:SolidSource,meshes:VolumeMesh[]):VolumeMesh[]{
   const field=source.primitives[0];if(field.type!=='heightfield'||!field.terrain)return meshes;

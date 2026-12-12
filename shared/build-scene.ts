@@ -29,7 +29,22 @@ export class BuildScene {
   private solidSources=new WeakMap<BuildSolid,SolidRecord>();private natural=new Map<string,BuildSolid[]>();private heights=new Map<string,number>();
   constructor(readonly world:WorldGenerator){this.rocks=Array.from({length:12},(_,i)=>rockPoints(world.config.seed,i));}
   private terrainVolumes=new WeakMap<SolidRecord,SparseVolume>();
-  terrainRecord(point:Point3):SolidRecord {return this.edits.get(terrainId(point))??terrainRecord(point,(x,z)=>this.world.sample(x,z),(x,z)=>this.world.sample(x,z).weights);}
+  private surfaceCache=new Map<string,ReturnType<WorldGenerator['sample']>>();
+  terrainRecord(point:Point3):SolidRecord {
+    const old=this.edits.get(terrainId(point));
+    if(old)return old;
+    const sample=(x:number,z:number)=>{
+      const key=x+':'+z;
+      let value=this.surfaceCache.get(key);
+      if(!value){
+        value=this.world.sample(x,z);
+        if(this.surfaceCache.size>=4096)this.surfaceCache.delete(this.surfaceCache.keys().next().value!);
+        this.surfaceCache.set(key,value);
+      }
+      return value;
+    };
+    return terrainRecord(point,sample,(x,z)=>sample(x,z).weights);
+  }
   groundDistance(point:Point3):number {
     const record=this.edits.get(terrainId(point));if(record){let volume=this.terrainVolumes.get(record);if(!volume){volume=new SparseVolume(record.source,record.volume,true);this.terrainVolumes.set(record,volume);}return volume.distance([point[0]-record.prop.x,point[1]-record.prop.y,point[2]-record.prop.z]);}
     const surface=this.terrain(point[0],point[2]);return (point[1]-surface.height)*surface.normal[1];
