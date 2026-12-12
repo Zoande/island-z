@@ -1,4 +1,4 @@
-import {replayGround} from '../shared/terrain-stroke';
+import {replayGround,restoreGround} from '../shared/terrain-stroke';
 import {collisionBoxes} from '../shared/volume-collision';
 import {WorldGenerator} from '../shared/world';
 import {BuildScene} from '../shared/build-scene';
@@ -35,6 +35,14 @@ function reconcileOwn(state:CharacterState,time:number){
 function send(m:any){if(socket?.readyState!==WebSocket.OPEN)return false;if(socket.bufferedAmount>128*1024){closeForReconnect(socket,'Send queue full');return false;}const bytes=encodeMessage(m);metrics.sentBytes+=bytes.length;socket.send(bytes);return true;}
 function flushInputs(drain=false){if(!connected)return false;do{if(!outgoing.length)return true;const steps=outgoing.slice(0,24),drainsQueue=steps.length===outgoing.length;const sent=send({type:'inputs',steps,...(!antiCheatEnabled&&drainsQueue?{state:character.capture(),stateSeq:steps[steps.length-1].seq}:{})});if(!sent)return false;outgoing.splice(0,steps.length);}while(drain&&outgoing.length);return outgoing.length===0;}
 function applyWorld(m:any){
+ if(m.edits?.ground?.length){
+   const records=restoreGround(m.edits.ground,p=>scene.terrainRecord(p));
+   for(const r of records){
+     m.edits.solids.push(r);
+     m.collisions.push({id:r.id,revision:r.revision,boxes:collisionBoxes(r.source,r.volume,.1)});
+   }
+   delete m.edits.ground;
+ }
  if(m.excavation){
    const records=replayGround(m.excavation,p=>scene.terrainRecord(p));
    if(!records){

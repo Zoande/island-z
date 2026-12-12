@@ -136,3 +136,24 @@ export function groundLookup(cells:SolidRecord[]):GroundLookup {
     return r;
   };
 }
+
+/** Loading a neighbourhood needs the latest changed samples, regardless of how
+ * many strokes were recorded. Base fields come from the versioned world seed.
+ * Legacy object-brick terrain is sent in full until its first new edit. */
+export type SavedGround=[number,number,number,number,Int16Array];
+export function compactGround(records:SolidRecord[]){
+  const ground:SavedGround[]=[],solids:SolidRecord[]=[];
+  for(const record of records){
+    const {prop,revision,volume}=record;
+    if(prop.kind==='terrain'&&volume.soil&&!record.removed)
+      ground.push([prop.x,prop.y,prop.z,revision,volume.soil]);
+    else solids.push(record);
+  }
+  return {ground,solids};
+}
+export function restoreGround(cells:SavedGround[],lookup:GroundLookup):SolidRecord[]{
+  return cells.map(([x,y,z,revision,soil])=>{
+    const base=lookup([x,y,z]);
+    return {...base,volume:{version:1,bricks:{},soil},revision};
+  });
+}

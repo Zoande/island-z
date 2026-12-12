@@ -1,4 +1,4 @@
-import {replayGround} from '../shared/terrain-stroke';
+import {replayGround,restoreGround} from '../shared/terrain-stroke';
 /** Real loopback WebSockets and isolated durable saves. No GPU or running server needed. */
 import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, mkdirSync, writeFileSync} from 'node:fs';
@@ -175,10 +175,13 @@ async function crowd(players:number,trust:boolean){
     assert(response.ok,'Late-join region request failed');
     const baseline=new Uint8Array(await response.arrayBuffer());
     const snapshot=decodeMessage(baseline,32*1024*1024);
+    const pristine=new BuildStore(config);
+    snapshot.edits.solids.push(...restoreGround(snapshot.edits.ground,p=>pristine.scene.terrainRecord(p)));
     assert.equal(snapshot.edits.solids.length,store.scene.edits.size);
     for(const r of snapshot.edits.solids){
       const expected=store.scene.edits.get(r.id);
       assert.equal(expected?.revision,r.revision);
+      assert.deepEqual(expected?.source,r.source);
       assert.deepEqual(expected?.volume.soil,r.volume.soil);
     }
     report.push({players,mode:trust?'trust':'strict',accepted:accepted.length,

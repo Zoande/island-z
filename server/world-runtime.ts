@@ -1,4 +1,4 @@
-import {groundDelta} from '../shared/terrain-stroke';
+import {groundDelta,compactGround} from '../shared/terrain-stroke';
 import {SpatialIndex} from '../shared/spatial-index';
 import {randomUUID,createHash} from 'node:crypto';
 import {BuildStore} from './build-store';
@@ -92,7 +92,17 @@ export class WorldRuntime {
   s.lastInput=this.tick;s.lastInputReceivedAt=performance.now();
  }
  subscribe(connection:string,cells:unknown,generation:number){const s=this.sessions.get(connection);if(!s||!Array.isArray(cells)||cells.length>512||cells.some(c=>!validCell(c))||!Number.isSafeInteger(generation)||generation<=s.generation)throw new Error('Invalid subscription');const [x,,z]=s.character.feet;for(const cell of cells){const [cx,cz]=cell.split(':').map(Number);if(Math.hypot((cx+.5)*512-x,(cz+.5)*512-z)>5500)throw new Error('Subscription is too distant');}s.cells=new Set(cells);s.generation=generation;return {generation,tick:this.tick};}
- async baseline(connection:string,cells:string[],generation:number){const s=this.sessions.get(connection);const current=()=>s&&this.sessions.get(connection)===s&&generation===s.generation&&!cells.some(c=>!s.cells.has(c));if(!current())throw new Error('Obsolete region request');await this.edits.hydrateCells(cells);await this.edits.prepareNearby(s!.character.feet[0],s!.character.feet[2]);if(!current())throw new Error('Obsolete region request');const patch=this.edits.snapshot(cells);const collisions=patch.solids.filter(r=>!r.removed).flatMap(r=>{const c=this.edits.collision(r.id);if(!c)return [];s!.environment.install(r,c.boxes);return [{id:r.id,revision:r.revision,boxes:c.boxes}];});return {...this.builds.snapshot(cells),generation,tick:this.tick,edits:patch,collisions};}
+ async baseline(connection:string,cells:string[],generation:number){const s=this.sessions.get(connection);const current=()=>s&&this.sessions.get(connection)===s&&generation===s.generation&&!cells.some(c=>!s.cells.has(c));if(!current())throw new Error('Obsolete region request');await this.edits.hydrateCells(cells);await this.edits.prepareNearby(s!.character.feet[0],s!.character.feet[2]);if(!current())throw new Error('Obsolete region request');const patch=this.edits.snapshot(cells);
+  const collisions=patch.solids.filter(r=>!r.removed).flatMap(r=>{
+    const c=this.edits.collision(r.id);
+    if(!c)return [];
+    s!.environment.install(r,c.boxes);
+    if(s!.compact&&r.volume.soil)return [];
+    return [{id:r.id,revision:r.revision,boxes:c.boxes}];
+  });
+  const edits=s!.compact?{...patch,...compactGround(patch.solids)}:patch;
+  return {...this.builds.snapshot(cells),generation,tick:this.tick,edits,collisions};
+ }
  command(connection:string,m:any){const receivedAt=performance.now();const s=this.sessions.get(connection);if(!s||s.leaving||s.pending>=32||!Number.isSafeInteger(m.inputSeq)||m.inputSeq<0||m.inputSeq>s.received||!['action','build','craft','move','bandage'].includes(m.kind)||!m.request||typeof m.request.requestId!=='string'||!/^[a-zA-Z0-9-]{8,100}$/.test(m.request.requestId))throw new Error('Invalid command');s.pending++;
   s.commands=s.commands.then(async()=>{const id=m.request.requestId;try{const fingerprint=createHash('sha256').update(JSON.stringify([s.id,m.kind,m.request])).digest('hex'),old=this.receipts.get(id);if(old){if(old.fingerprint!==fingerprint)throw new Error('Request ID was reused');this.emit(connection,{type:'inventory',requestId:id,inventory:s.inventory});if(m.kind==='bandage'&&old.result?.health)this.emit(connection,{type:'health',requestId:id,health:s.character.health,state:s.character.capture(),ack:s.ack,time:this.time(),tick:this.tick});this.emit(connection,{type:'receipt',id,result:old.result&&typeof old.result==='object'&&old.result.ok?{...old.result,inventory:s.inventory,health:m.kind==='bandage'?s.character.health:old.result.health}:old.result});return;}
    while(!this.closing&&!s.leaving&&this.sessions.get(connection)===s&&s.ack<m.inputSeq)await new Promise(r=>setTimeout(r,5));if(this.closing||this.sessions.get(connection)!==s||s.leaving)throw new Error('Connection closed');
