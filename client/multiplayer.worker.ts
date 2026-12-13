@@ -1,3 +1,4 @@
+import {unpackFragment} from '../shared/fragment-pack';
 import {replaySolid} from '../shared/solid-stroke';
 import {replayGround,restoreGround} from '../shared/terrain-stroke';
 import {collisionBoxes} from '../shared/volume-collision';
@@ -43,6 +44,8 @@ function repairRegion(x:number,z:number){
   if(near.length)void baseline(near).catch(()=>closeForReconnect(socket,'World resync needed'));
 }
 function applyWorld(m:any){
+ const incoming=m.patch??m.edits;
+ if(incoming?.solids?.length)incoming.solids=incoming.solids.map(unpackFragment);
  if(m.cut){
    const record=replaySolid(m.cut,scene);
    if(!record){repairRegion(m.cut.prop.x,m.cut.prop.z);return;}

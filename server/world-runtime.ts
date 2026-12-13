@@ -1,3 +1,4 @@
+import {packFragment} from '../shared/fragment-pack';
 import {solidStroke} from '../shared/solid-stroke';
 import {workTool} from '../shared/tools';
 import {groundDelta,compactGround} from '../shared/terrain-stroke';
@@ -62,7 +63,7 @@ export class WorldRuntime {
      continue;
    }
    const objects=(patch.objects??[]).filter(o=>s.cells.has(buildCell(o.position[0],o.position[2])));
-   if(solids.length||objects.length||filtered.leveling.length||filtered.removedLeveling.length||filtered.openings.length)this.emit(connection,{type:'world',tick:this.tick,buildRevision:this.builds.revision,patch:filtered,objects,collisions:solids.filter(r=>!r.removed).map(r=>({id:r.id,revision:r.revision,boxes:this.edits.collision(r.id)?.boxes??[]}))});}
+   if(solids.length||objects.length||filtered.leveling.length||filtered.removedLeveling.length||filtered.openings.length)this.emit(connection,{type:'world',tick:this.tick,buildRevision:this.builds.revision,patch:s.compact?{...filtered,solids:solids.map(packFragment)}:filtered,objects,collisions:solids.filter(r=>!r.removed).map(r=>({id:r.id,revision:r.revision,boxes:this.edits.collision(r.id)?.boxes??[]}))});}
  }
  async join(connection:string,m:any){
   if(this.closing)throw new Error('Server shutting down');if(m.version!==PROTOCOL_VERSION)throw new Error('Update required: protocol mismatch');if(typeof m.identity!=='string'||!/^[-a-zA-Z0-9]{16,100}$/.test(m.identity)||typeof m.nickname!=='string'||!m.nickname.trim()||m.nickname.length>24)throw new Error('Choose a nickname of 1–24 characters');
@@ -108,7 +109,8 @@ export class WorldRuntime {
     if(s!.compact&&r.volume.soil)return [];
     return [{id:r.id,revision:r.revision,boxes:c.boxes}];
   });
-  const edits=s!.compact?{...patch,...compactGround(patch.solids)}:patch;
+  const compact=s!.compact?compactGround(patch.solids):undefined;
+  const edits=compact?{...patch,ground:compact.ground,solids:compact.solids.map(packFragment)}:patch;
   return {...this.builds.snapshot(cells),generation,tick:this.tick,edits,collisions};
  }
  command(connection:string,m:any){const receivedAt=performance.now();const s=this.sessions.get(connection);if(!s||s.leaving||s.pending>=32||!Number.isSafeInteger(m.inputSeq)||m.inputSeq<0||m.inputSeq>s.received||!['action','build','craft','move','bandage'].includes(m.kind)||!m.request||typeof m.request.requestId!=='string'||!/^[a-zA-Z0-9-]{8,100}$/.test(m.request.requestId))throw new Error('Invalid command');s.pending++;
