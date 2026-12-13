@@ -32,7 +32,7 @@ import { playerCollider } from './player-colliders';
 import { grassMesh, oceanMesh, rockMesh,compactVertices,compactIndices, type GeometryData } from './geometry';
 import { loadGLB } from './glb';
 import { sceneShader,minedSceneShader,sceneryShader,predictedSceneryShader,impostorBakeShader, skyShader, waterShader, postShader,buildPreviewShader } from './shaders';
-import {wallGeometry} from './wall-geometry';
+import {cladWall} from './wall-geometry';
 import {torchGeometry} from './torch-geometry';
 import {mergeGeometry,slabGeometry,wallTorchGeometry,campfireFlames} from './catalogue-geometry';
 import {daylightLighting,shadowDirection} from '../shared/daylight';
@@ -387,7 +387,7 @@ export class IslandRenderer {
     }
     for(let lod=0;lod<3;lod++)this.meshes.set(`algae-0-lod${lod}`,[this.mesh({...grassMesh(0,lod),material:'algae'})]);
     for(const definition of objectRegistry.values()){
-      if(definition.wall&&definition.asset!=='blender')for(const opening of [undefined,'door','window']as const){const stem=`${definition.id}${opening?'-'+opening:''}-0-lod0`,data=[wallGeometry(definition.id,opening)];this.meshes.set(stem,data.map(d=>this.mesh(d)));this.modelBounds.set(stem,modelBounds(data));}
+      if(definition.wall&&definition.asset!=='blender')for(const opening of [undefined,'door','window']as const){const stem=`${definition.id}${opening?'-'+opening:''}-0-lod0`,data=cladWall(definition.id,opening);this.meshes.set(stem,data.map(d=>this.mesh(d)));this.modelBounds.set(stem,modelBounds(data));}
       if(definition.slab){const data=slabGeometry(definition.id);this.meshes.set(`${definition.id}-0-lod0`,data.map(d=>this.mesh(d)));this.modelBounds.set(`${definition.id}-0-lod0`,modelBounds(data));}
       if(definition.family==='furniture'){
         const data=mergeGeometry(kitGeometry(definition.id)),id=definition.id+'-0-lod0';
@@ -532,6 +532,9 @@ export class IslandRenderer {
     add('dirt-chip',terrain,terrainNormal,[2,0,1,1],[3,1,0,0]);
     add('iron',terrain,terrainNormal,[3,3,1,1],[3,.45,0,0],[.29,.34,.37,1]);
     add('ember',wood,flat,[0,0,1,1],[1,1,0,0],[.22,.06,.02,1]);
+    add('brick-smoked',terrain,terrainNormal,[3,0,1,1],[3,1,0,0],[.57,.23,.17,1]);
+    add('limestone',terrain,terrainNormal,[3,0,1,1],[3,1,0,0],[1.24,1.14,.91,1]);
+    add('mortar',terrain,terrainNormal,[3,0,1,1],[3,1,0,0],[.36,.37,.38,1]);
     add('brick',terrain,terrainNormal,[3,0,1,1],[3,1,0,0],[.85,.43,.29,1]);
   }
   private updateShadows() {
