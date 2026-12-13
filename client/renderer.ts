@@ -1,3 +1,4 @@
+import {GroundBatches,groundBatchRadius} from './ground-batches';
 import {MiningMask} from './mining-mask';
 import {windfalls} from '../shared/windfall';
 import {boxColliders} from '../shared/build-parts';
@@ -126,6 +127,7 @@ export class IslandRenderer {
   private impostors!:TreeImpostors;
   private impostorPipeline!:GPURenderPipeline;
   private frameLayout!:GPUBindGroupLayout;
+  private readonly groundBatches=new GroundBatches();
   private readonly groundMask=new MiningMask();
   private damaged=new Map<string,DamageDraw>();private treeGeometry=new Map<string,GeometryData[]>();private damageVisibility='';private damageVisibilityRevision='';private damageGeometryRevision=0;
   private scenerySignature='';
@@ -220,7 +222,7 @@ export class IslandRenderer {
     result.push(...this.buildScene?.colliders(x,z)??[]);
     return result;
   }
-  get resources() { return { miningProbes:this.groundMask.probes,maskBytes:this.groundMask.gpuBytes, coverRefreshes:this.coverRefreshes,chunks: this.chunks.size, textures: this.textures.length + this.targets.length + 4+(this.impostors?2:0), instanceBatches: this.viewBatchGroups.reduce((n,m)=>n+m.size,0)+this.shadowBatches.size+this.crewBatches.size+this.detailBatches.size+this.farBatches.size+this.gpuNaturalDraws.length+this.gpuBuiltDraws.length, drawCalls: this.drawCalls, triangles: this.triangles,
+  get resources() { return { groundCells:this.groundBatches.visible.length,groundDraws:this.groundBatches.draws.length,groundBytes:this.groundBatches.gpuBytes,miningProbes:this.groundMask.probes,maskBytes:this.groundMask.gpuBytes, coverRefreshes:this.coverRefreshes,chunks: this.chunks.size, textures: this.textures.length + this.targets.length + 4+(this.impostors?2:0), instanceBatches: this.viewBatchGroups.reduce((n,m)=>n+m.size,0)+this.shadowBatches.size+this.crewBatches.size+this.detailBatches.size+this.farBatches.size+this.gpuNaturalDraws.length+this.gpuBuiltDraws.length, drawCalls: this.drawCalls, triangles: this.triangles,
     sceneryInstances:this.visibleBatches.reduce((n,b)=>n+b.count,0)+(this.gpuActive?this.gpuStats.view:0),distantTreeInstances:[...this.farBatches.values()].reduce((n,b)=>n+b.count,0),shadowInstances:this.casterBatches.reduce((n,b)=>n+b.count,0)+(this.gpuActive?this.gpuStats.shadow:0),
     sceneSceneryTriangles:this.visibleBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.viewTriangles:0),shadowSceneryTriangles:this.casterBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.shadowTriangles:0),pointLights:this.activePointLights,damagedObjects:this.damaged.size,gpuCulling:Number(this.gpuActive),gpuSceneryBatches:this.gpuNaturalDraws.length+this.gpuBuiltDraws.length,gpuSceneryRebuilds:this.gpuRebuilds,gpuCountSampleAge:this.gpuStats.frame<0?-1:this.frameNumber-this.gpuStats.frame }; }
   get estimatedGpuBytes() {
@@ -229,7 +231,7 @@ export class IslandRenderer {
     this.chunks.forEach(c=>{add(c.mesh);add(c.water);buffers.add(c.instance);});this.meshes.forEach(parts=>parts.forEach(add));this.damaged.forEach(d=>{[d.meshes,...d.lods].flat().forEach(add);if(d.terrainInstance)buffers.add(d.terrainInstance);if(d.skinBuffer)buffers.add(d.skinBuffer);if(d.prediction)buffers.add(d.prediction.buffer);});add(this.waterMesh);
     [...this.viewBatchGroups.flatMap(m=>[...m.values()]),...this.shadowBatches.values(),...this.detailBatches.values(),...this.coverBatches.values(),...this.crewBatches.values(),...this.farBatches.values()].forEach(b=>buffers.add(b.buffer));
     const textures=[...this.textures,...this.targets,this.shadowTexture,this.staticShadowTexture,this.detailShadow,this.shelterMap,this.impostors?.texture,this.impostors?.surfaceTexture].filter(Boolean);
-    let bytes=this.groundMask.gpuBytes+[...buffers].reduce((n,b)=>n+b.size,0);
+    let bytes=this.groundBatches.gpuBytes+this.groundMask.gpuBytes+[...buffers].reduce((n,b)=>n+b.size,0);
     for(const t of textures)for(let level=0;level<t.mipLevelCount;level++)bytes+=Math.max(1,t.width>>level)*Math.max(1,t.height>>level)*t.depthOrArrayLayers*(t.format==='rgba16float'?8:4);
     return bytes+(this.gpuCuller?.estimatedBytes??0)+(this.gpuFrame?.size??0);
   }
@@ -724,6 +726,11 @@ export class IslandRenderer {
    * predictions stay visible while the accepted full mesh is rebuilt. */
   reconcileDamagedPrediction(record:SolidRecord){const d=this.damaged.get(record.id);if(!d?.prediction||sameSolidVolume(d.record,record)&&d.record.opening===record.opening&&!!d.record.removed===!!record.removed)return;const base=d.prediction.base;this.disposeDamage(d,false);if(base)this.damaged.set(record.id,base);else this.damaged.delete(record.id);this.damageGeometryRevision++;this.scenerySignature='';}
   setDamagedMesh(record:SolidRecord,geometry:VolumeMesh[],geometryLods:VolumeMesh[][]=[]){
+    if(record.volume.soil&&record.prop.kind==='terrain'&&!record.removed){
+      if(this.damaged.has(record.id))this.removeDamagedMesh(record.id);
+      this.groundBatches.set(record,geometry);
+      return;
+    }
     this.removeDamagedMesh(record.id);const owns=toolMode(record.prop,'hatchet')!=='whole';
     const timber=isTimber(record.source);
     const clip=timber||carvedSurface(record)?this.cutGroup(timberRegions(record.source,record.volume)):undefined;
@@ -742,7 +749,9 @@ export class IslandRenderer {
     this.damageGeometryRevision++;this.scenerySignature='';
   }
   updateDamagedPose(record:SolidRecord){const d=this.damaged.get(record.id);if(d){d.record=record;this.scenerySignature='';this.shadowPoseRevision++;}}
-  removeDamagedMesh(id:string){const d=this.damaged.get(id);if(!d)return;this.disposeDamage(d);this.damaged.delete(id);this.damageGeometryRevision++;this.scenerySignature='';}
+  removeDamagedMesh(id:string){
+    if(this.groundBatches.remove(id))return;
+    const d=this.damaged.get(id);if(!d)return;this.disposeDamage(d);this.damaged.delete(id);this.damageGeometryRevision++;this.scenerySignature='';}
   /** Profiling-only asynchronous count sampling; rendering never waits for it. */
   private sampleGpuScenery(encoder:GPUCommandEncoder,draws:GpuSceneryDraw[]):(()=>void)|undefined {
     if(!this.profiler.enabled||this.gpuStatsBusy||this.frameNumber%30!==0||!draws.length)return;
@@ -1154,7 +1163,10 @@ export class IslandRenderer {
 
     const mines=[...this.damaged.values()].filter(d=>d.terrainInstance&&!d.record.removed);
     for(const d of mines){const p=d.record.prop;this.instanceValues.set([p.x-camera.position[0],p.y-camera.position[1],p.z-camera.position[2],1,0,0,0,1]);this.write(d.terrainInstance!,this.instanceValues);}
-    this.groundMask.update(this.device,this.editLayout,this.damageGeometryRevision,mines,camera.position);
+    const ground=this.groundBatches;
+    ground.prepare(this.device,camera.position,this.distance,data=>this.mesh(data));
+    const maskCells=mines.length?[...ground.visible,...mines]:ground.visible;
+    this.groundMask.update(this.device,this.editLayout,this.damageGeometryRevision+ground.revision,maskCells,camera.position);
     const draw = (pass: GPURenderPassEncoder, mesh: Mesh, instances: GPUBuffer, count = 1,mode?:'shade'|'equal'|'depth'|'shadow') => {
       const material = this.materials.get(mesh.material); if (!material) throw new Error(`Unknown model material ${mesh.material}`);
       if(mesh.clipGroup&&mode){pass.setPipeline(this.editPipelines[mode]);pass.setBindGroup(2,mesh.clipGroup);}
@@ -1172,8 +1184,19 @@ export class IslandRenderer {
       if(mask)pass.setBindGroup(2,mask);
       draw(pass,chunk.mesh,chunk.instance);
     };
-    const drawMines=(pass:GPURenderPassEncoder,shadow:boolean,planes?:Float32Array[])=>{pass.setPipeline(shadow?this.shadowPipeline:this.scenePipeline);for(const d of mines){const p=d.record.prop;if(planes&&!sphereInFrustum(planes,p.x+.5-camera.position[0],p.y+.5-camera.position[1],p.z+.5-camera.position[2],1))continue;if(Math.hypot(p.x-camera.position[0],p.z-camera.position[2])>this.distance+2)continue;for(const mesh of d.meshes)draw(pass,mesh,d.terrainInstance!);}};
-    const geometryKey=`${signature}/${this.quality}/${this.buildScene?.revision??0}/${this.damageGeometryRevision}/${this.shadowPoseRevision}`;
+    const drawMines=(pass:GPURenderPassEncoder,shadow:boolean,planes:Float32Array[])=>{
+      pass.setPipeline(shadow?this.shadowPipeline:this.scenePipeline);
+      for(const block of ground.draws){
+        if(sphereInFrustum(planes,block.x,block.y,block.z,groundBatchRadius))draw(pass,block.mesh,block.instance);
+      }
+      // An unconverted journal entry can still use the old fine brick mesh.
+      for(const d of mines){
+        const p=d.record.prop,x=p.x-camera.position[0],y=p.y-camera.position[1],z=p.z-camera.position[2];
+        if(!sphereInFrustum(planes,x+.5,y+.5,z+.5,1)||Math.hypot(x,z)>this.distance+2)continue;
+        for(const mesh of d.meshes)draw(pass,mesh,d.terrainInstance!);
+      }
+    };
+    const geometryKey=`${signature}/${this.quality}/${this.buildScene?.revision??0}/${this.damageGeometryRevision}/${ground.revision}/${this.shadowPoseRevision}`;
     // Vertical cover is independent of sun angle, wind and camera rotation.
     // Rebuild only on neighbourhood changes, not for individual rain drops.
     const coverKey=geometryKey+'/'+cover.key;
@@ -1331,7 +1354,7 @@ export class IslandRenderer {
     for(const draw of [...this.gpuNaturalDraws,...this.gpuBuiltDraws])draw.batch.dispose();this.gpuNaturalDraws=[];this.gpuBuiltDraws=[];this.gpuDraws=[];this.gpuBatches=[];this.gpuFrame?.destroy();this.gpuStatsBuffer?.destroy();this.gpuCuller?.dispose();
     this.impostors?.dispose();
     this.collisionTiles.clear();
-    this.groundMask.dispose();
+    this.groundBatches.dispose();this.groundMask.dispose();
     for(const id of this.damaged.keys())this.removeDamagedMesh(id);this.treeGeometry.clear();
     this.chunks.forEach(c => this.destroyChunk(c)); this.chunks.clear();
     this.meshes.forEach(parts => parts.forEach(m => { m.vertex.destroy(); m.index.destroy(); }));
