@@ -14,7 +14,7 @@ interface LocalSolid {record:SolidRecord;boxes:CollisionBox[];center:Point3;radi
 export class SimulationEnvironment implements CharacterEnvironment {
   private physics?:SolidPhysics;
   private origin='';
-  private neighbourhood='';
+  private neighbourhood?:{x:number;z:number;radius:number;bottom:number;top:number};
   private spatial=new SpatialIndex<LocalSolid>(8);
   constructor(readonly scene:BuildScene,readonly self:string,readonly players:()=>Iterable<{id:string;feet:ArrayLike<number>}>,readonly clock:()=>number){}
   // The rounded capsule tests the centre and four shoulders. Reuse those
@@ -45,7 +45,7 @@ export class SimulationEnvironment implements CharacterEnvironment {
     const center=worldPoint(record,a.map((v,k)=>(v+b[k])/2) as Point3);
     const radius=Math.hypot(...b.map((v,k)=>(v-a[k])/2))*record.prop.scale;
     this.spatial.insert(record.id,{record,boxes,center,radius},center[0],center[2],radius);
-    this.neighbourhood='';
+    this.neighbourhood=undefined;
   }
   install(record:SolidRecord,boxes:CollisionBox[]){
     if(record.removed){this.remove(record.id);return;}
@@ -64,28 +64,35 @@ export class SimulationEnvironment implements CharacterEnvironment {
   }
   solidMovement(feet:Point3,desired:Point3,radius:number,height:number,step:number,snap:number){
     if(!this.spatial.size)return null;
-    const origin:Point3=[Math.floor(feet[0]/512)*512,Math.floor(feet[1]/256)*256,Math.floor(feet[2]/512)*512],key=origin.join(':');
+    const [x,y,z]=feet,origin:Point3=[Math.floor(x/512)*512,Math.floor(y/256)*256,Math.floor(z/512)*512];
+    const key=origin.join(':');
     if(key!==this.origin){
-      this.physics?.dispose();
-      this.physics=new SolidPhysics(origin);
-      this.origin=key;
-      this.neighbourhood='';
+      this.physics?.dispose();this.physics=undefined;
+      this.origin=key;this.neighbourhood=undefined;
     }
-    const physics=this.physics!;
-    // Two-metre buckets and a 5 m margin cover the full swept capsule, the
-    // maximum movement in one fixed step, and crouch/stand transitions.
-    const sector=Math.floor(feet[0]/2)+':'+Math.floor(feet[1]/2)+':'+Math.floor(feet[2]/2);
-    if(this.neighbourhood!==sector){
-      this.neighbourhood=sector;
+    // A movement can slide along an edge or slope. Allow its full length in
+    // every direction plus controller skin and the automatic step's tread.
+    // Reuse the broad phase until the *whole* swept volume leaves the window.
+    const reach=Math.hypot(...desired)+.025;
+    const extent=radius+reach+(step>0?.15:0),bottom=y-snap-reach,top=y+height+step+reach;
+    const old=this.neighbourhood;
+    if(!old||Math.abs(x-old.x)+extent>old.radius||Math.abs(z-old.z)+extent>old.radius||bottom<old.bottom||top>old.top){
+      const region=this.neighbourhood={x,z,radius:extent+.22,bottom:bottom-.22,top:top+.22};
       const keep=new Set<string>();
-      for(const {record,boxes,center,radius:bound}of this.spatial.query(feet[0],feet[2],5)){
-        if(!boxes.length||Math.hypot(center[0]-feet[0],center[2]-feet[2])>5+bound||Math.abs(center[1]-feet[1])>6+bound)continue;
+      for(const {record,boxes,center,radius:bound}of this.spatial.query(x,z,region.radius)){
+        if(!boxes.length)continue;
+        // Ground cells are unrotated unit cubes. A 5 m radius here creates
+        // thousands of unreachable Rapier shapes for each nearby player.
+        const margin=record.prop.kind==='terrain'?.5:bound;
+        if(Math.abs(center[0]-x)>region.radius+margin||Math.abs(center[2]-z)>region.radius+margin||
+          center[1]+margin<region.bottom||center[1]-margin>region.top)continue;
         keep.add(record.id);
+        const physics=this.physics??=new SolidPhysics(origin);
         if(!physics.solids.has(record.id))physics.add(record,boxes,undefined,false);
       }
-      for(const id of physics.solids.keys())if(!keep.has(id))physics.remove(id);
+      if(this.physics)for(const id of this.physics.solids.keys())if(!keep.has(id))this.physics.remove(id);
     }
-    return physics.solids.size?physics.movement(feet,desired,radius,height,step,snap):null;
+    return this.physics?.solids.size?this.physics.movement(feet,desired,radius,height,step,snap):null;
   }
   retain(keep:(record:SolidRecord)=>boolean){for(const {record}of this.spatial.values())if(!keep(record))this.remove(record.id);}
   dispose(){this.physics?.dispose();this.spatial.clear();}
