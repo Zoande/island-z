@@ -74,7 +74,7 @@ export class BuildingController {
     const cells=this.wantedCells().join(',');if(this.network&&!this.network.connected)this.connection='Disconnected';if(!this.polling&&!this.worldChanged&&(cells!==this.lastCellSignature||this.connection!=='Connected'&&now-this.lastPoll>2000))void this.sync();
   }
   private updateHud(now:number) {
-    const id=this.definitionId,notice=now<this.noticeUntil?this.notice:'',desk=this.interaction?.definitionId==='crafting-desk'?'E use crafting desk':'',door=this.interaction&&!desk?`F ${this.interaction.state?.open?'close':'open'} ${objectDefinition(this.interaction.definitionId).label.toLowerCase()}`:'',interaction=desk||door,reason=notice||this.preview?.reason||(!this.worldKey?'Connecting building service':'');
+    const id=this.definitionId,notice=now<this.noticeUntil?this.notice:'',desk=this.interaction?.definitionId==='crafting-desk'?'E use crafting desk':'',door=this.interaction?.definitionId==='lantern'?`F ${this.interaction.state?.open?'extinguish':'light'} lantern`:this.interaction&&!desk?`F ${this.interaction.state?.open?'close':'open'} ${objectDefinition(this.interaction.definitionId).label.toLowerCase()}`:'',interaction=desk||door,reason=notice||this.preview?.reason||(!this.worldKey?'Connecting building service':'');
     const target=this.destruction.targetContext,signature=`${this.selected}/${this.selectedStack?.item}/${id}/${reason}/${interaction}/${target}/${this.preview?.valid}/${this.pending.size}/${this.menuOpen}`;if(signature===this.hudSignature)return;this.hudSignature=signature;
     const controls=document.getElementById('build-controls')!;
     let buildControls:string|undefined;

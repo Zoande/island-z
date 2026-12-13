@@ -29,11 +29,17 @@ export function lodge():BuildObject[]{
       place('shutters',x,1.5,1.05,0,opening(wall));
       place('porch-rail',x,4.5,0,0,{kind:'floor',id:porch,socket:'front'});
       place('chair',-2.16,2.69,0,.91,{kind:'floor',id:porch,socket:'top'});
-      place('table',-1.11,3.55,0,.04,{kind:'floor',id:porch,socket:'top'});
+      const table=place('table',-1.11,3.55,0,.04,{kind:'floor',id:porch,socket:'top'});
+      place('lantern',-1.44,3.53,.82,0,{kind:'furniture',id:table,socket:'top'});
+      objects.at(-1)!.state={open:true};
     }
   }
   place('bed',-2.172,0);
-  place('crafting-desk',-.27,-.82);
+  const desk=place('crafting-desk',-.27,-.82);
+  place('lantern',.163,-.69,.99,0,{kind:'furniture',id:desk,socket:'top'});
+  objects.at(-1)!.state={open:true};
+  place('shelves',1.494,-1.099);
+  place('sea-chest',-1.02,1.00,0,Math.PI);
   place('chair',-.092,.24,0,-2.61);
   return objects;
 }

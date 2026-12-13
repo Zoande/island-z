@@ -247,7 +247,7 @@ export class DestructionController {
         layer+' · Right-click '+verb.toLowerCase()+(fill?' · R backfill':'');
       return;
     }
-    this.targetContext=describeTargetAction({name,kind:solid.prop.kind==='terrain'?'terrain':solid.prop.kind==='rock'?'rock':isTree(solid.prop)?'tree':'solid',mode:toolMode(solid.prop,this.tool),repairable:!!solid.object&&!!rule?.repairable,desk:solid.prop.kind==='crafting-desk'||solid.object?.definitionId==='crafting-desk',doorOpen:toggle?!!solid.object?.state?.open:undefined,interactionOutOfReach:hit!.distance>3&&(solid.object?.definitionId==='crafting-desk'||toggle)},{repair:this.repair,rightArmUsable:effects.rightArmUsable,canBuild:effects.canBuild,worldIdentity:this.building.worldIdentity,connectionState:this.building.connectionState});
+    this.targetContext=describeTargetAction({name,kind:solid.prop.kind==='terrain'?'terrain':solid.prop.kind==='rock'?'rock':isTree(solid.prop)?'tree':'solid',mode:toolMode(solid.prop,this.tool),repairable:!!solid.object&&!!rule?.repairable,desk:solid.prop.kind==='crafting-desk'||solid.object?.definitionId==='crafting-desk',lamp:solid.prop.kind==='lantern',doorOpen:toggle?!!solid.object?.state?.open:undefined,interactionOutOfReach:hit!.distance>3&&(solid.object?.definitionId==='crafting-desk'||toggle)},{repair:this.repair,rightArmUsable:effects.rightArmUsable,canBuild:effects.canBuild,worldIdentity:this.building.worldIdentity,connectionState:this.building.connectionState});
   }
   update(){
     if(this.renderer.work)this.renderer.work.tool=this.building.menuOpen||!this.camera.character.effects.rightArmUsable?'hands':this.tool;

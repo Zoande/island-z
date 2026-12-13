@@ -128,3 +128,23 @@ describe('walkable stair flights',()=>{
     expect(solvePlacement(s,aim('stairs',[0,.84,1.46],[0,.84,0])).code).toBe('support');
   });
 });
+
+describe('cabin furniture',()=>{
+  it.each(['sea-chest','shelves','bench','lantern','lantern-open'])('fastens every part of %s',id=>{
+    const groups=solidComponents(kitSource(id)!,emptyVolume());
+    expect(groups.map(g=>g.bounds)).toHaveLength(1);
+    expect(mergeGeometry(kitGeometry(id)).length).toBeLessThanOrEqual(7);
+  });
+  it('sets lit lanterns on work surfaces without leaving their feet over the edge',()=>{
+    const s=plain();
+    const table=place(s,'table');
+    const y=table.position[1]+.82;
+    expect(solvePlacement(s,aim('lantern',[.764,y,0],[.70,0,1.3])).valid).toBe(false);
+    const lamp=place(s,'lantern',[.21,y,0],[0,0,1.4]);
+    expect(lamp.support).toEqual({kind:'furniture',socket:'top',id:table.id});
+    expect(lamp.position[1]).toBeCloseTo(y);
+    expect(s.placed.get(lamp.id)?.prop.variant).toBe(1);
+    s.add({...lamp,state:{open:false}});
+    expect(s.placed.get(lamp.id)?.prop.variant).toBe(0);
+  });
+});

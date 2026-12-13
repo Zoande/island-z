@@ -35,3 +35,9 @@ Object.assign(icons,{
   'loft-hatch':'<path d="M3 19 20 9l17 10-17 11ZM3 19v4l17 11 17-11v-4M11 19l9-5 9 5-9 5ZM16 16l9 5"/>',
 });
 icons.ladder='<path d="M7 36 13 4h3l-6 32Zm17 0 6-32h3l-6 32ZM15 9h14M14 15h14M13 21h14M12 27h14M11 33h14"/>';
+Object.assign(icons,{
+  'sea-chest':'<path d="M4 16q0-7 6-7h20q6 0 6 7v15H4zM4 18h32M10 9v22M30 9v22M17 16h6v7h-6zM20 20v1"/>',
+  bench:'<path d="M3 19 27 9l10 5-24 10ZM3 19v4l10 5 24-10v-4M7 25v8h4v-6m19-6v8h4V19M11 31l19-8"/>',
+  shelves:'<path d="M7 4h26v32H7zM7 14h26M7 24h26M12 14V8h4v6m6 0 3-6 4 2-2 4M13 24v-6h6v6m5 0v-5h4v5M9 33h22"/>',
+  lantern:'<path d="M9 34h22v-5H9zM12 29l-2-15 5-5h10l5 5-2 15M10 14h20M16 9V7a4 4 0 0 1 8 0v2M19 18c0 3-4 4-2 8q3 4 6 0c2-3-1-6-4-8Z"/>',
+});

@@ -1,3 +1,4 @@
+import {registerCabinetry} from './cabinetry';
 import {registerAccess} from './access';
 import {registerFrames} from './framing';
 import {boxSource,type Box} from './inclined-box';
@@ -152,3 +153,4 @@ const sides=[-1,1];
 export type JoineryKit=ReturnType<typeof kit>;
 registerFrames(kit);
 registerAccess(kit);
+registerCabinetry(kit);

@@ -58,7 +58,21 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
   const object:BuildObject={id:r.requestId,definitionId:r.definitionId,variant:r.variant,position:[p[0],scene.groundSurface(p[0],p[2],p[1]).height,p[2]],rotation:r.rotation%(Math.PI*2),normal:[0,1,0],support:{kind:'terrain'}};
   const fail=(code:string,reason:string):Placement=>({object,valid:false,code,reason});if(!hit)return fail('reach','Look at a surface within 10 meters');
   let anchor:BuildSolid|undefined;
-  if(d.attachment){
+  if(d.id==='lantern')object.state={open:true};
+  if(d.id==='lantern'&&hit.solid?.object&&['table','crafting-desk','shelves','bench'].includes(hit.solid.object.definitionId)){
+    anchor=hit.solid;
+    const support=anchor.colliders.find(c=>Math.abs(p[1]-c.top)<.012&&c.wall&&c.wall.halfWidth>.4);
+    if(!support)return fail('support','Aim at a worktop or shelf');
+    // Require a continuous footprint, even across seams or a partial cut.
+    const bottom=support.top;
+    for(const [dx,dz] of [[0,0],[.124,0],[-.124,0],[0,.124],[0,-.124]]){
+      const below=scene.raycast([p[0]+dx,bottom+.025,p[2]+dz],[0,-1,0],.04);
+      if(below?.solid?.id!==anchor.id)return fail('support','Keep the lamp base on solid wood');
+    }
+    object.support={kind:'furniture',id:anchor.id,socket:'top'};
+    object.position=[p[0],bottom,p[2]];
+    anchor=undefined; // Test the whole lamp against the shelf above.
+  }else if(d.attachment){
     anchor=hit.solid;if(anchor?.object&&objectDefinition(anchor.object.definitionId).attachment&&anchor.object.support.kind==='wall')anchor=scene.placed.get(anchor.object.support.id);
     if(!anchor?.object||!objectDefinition(anchor.object.definitionId).wall)return fail('support','Aim at a placed wall');
     const parent=anchor.object,w=objectDefinition(parent.definitionId).wall!,c=Math.cos(parent.rotation),s=Math.sin(parent.rotation);

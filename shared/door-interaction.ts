@@ -23,6 +23,7 @@ export function doorChange(scene:BuildScene,r:DoorRequest,occupants:readonly Poi
   const neighbours=scene.nearby(object.position[0],object.position[2],2.5);
   if(objectDefinition(object.definitionId).openBoxes){
     const changed={...object,state:{open:r.open}};
+    if(object.definitionId==='lantern')return {ok:true,object:changed};
     const next=scene.solid(buildProp(changed),object.id,changed);
     for(const shape of next.shapes){
       if(occupied(shape))return {ok:false,code:'blocked',error:'Step clear of the opening'};

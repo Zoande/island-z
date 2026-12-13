@@ -512,6 +512,8 @@ export class IslandRenderer {
     }
     add('algae',grass,flat,[0,0,1,1],[4,1,1.1,.36],[.42,.70,.34,1]);
     add('wood-interior',wood,woodNormal,[0,2,1,1],[1,1,0,0],[1.42,.84,.387,1]);
+    add('lamp-glass',wood,flat,[0,0,1,1],[7,1,0,0],[1,.74,.38,1]);
+    add('lamp-off',linen,flat,[0,0,1,1],[1,.4,0,0],[.195,.252,.24,1]);
     add('paint-sea',wood,woodNormal,[0,1,1,1],[1,.81,0,0],[.098,.486,.466,1]);
     add('wood-shake',wood,woodNormal,[0,1,1,1],[1,.93,0,0],[.345,.256,.238,1]);
     add('wood-shake-light',wood,woodNormal,[0,1,1,1],[1,.91,0,0],[.475,.339,.28,1]);
@@ -831,7 +833,7 @@ export class IslandRenderer {
     const waterDepth=Math.max(0,(camera.character.waterLevel??camera.position[1])-camera.position[1]);
     this.uniformValues.set([camera.position[0], camera.position[1], camera.position[2], waterDepth], 48);
     this.postValues.set([waterDepth,time,daylight.exposure,quality.contactSamples]);this.write(this.postUniform,this.postValues);
-    this.activePointLights=packLighting(this.lightingValues,daylight,camera.position,this.buildScene?[...this.buildScene.placed.query(camera.position[0],camera.position[2],128),...[...this.buildScene.edits.values()].filter(r=>r.fall&&!r.removed&&['torch','torch-wall','campfire'].includes(r.prop.kind)).map(r=>this.buildScene!.solid(r.prop,r.id))]:[],quality.pointLights,time);
+    this.activePointLights=packLighting(this.lightingValues,daylight,camera.position,this.buildScene?[...this.buildScene.placed.query(camera.position[0],camera.position[2],128),...[...this.buildScene.edits.values()].filter(r=>r.fall&&!r.removed&&objectRegistry.get(r.prop.kind)?.light).map(r=>this.buildScene!.solid(r.prop,r.id))]:[],quality.pointLights,time);
     if(this.world.relief){
       const {x,z,scale}=this.world.relief.cove;
       this.lightingValues.set([x,z,scale,this.world.relief.shelf],LIGHTING_FLOATS-12);

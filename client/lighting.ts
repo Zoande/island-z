@@ -18,7 +18,7 @@ export function packLighting(values:Float32Array,sky:DaylightLighting,camera:Arr
   const lights:{solid:BuildSolid;distance:number;definition:ReturnType<typeof objectRegistry.get>}[]=[];
   for(const solid of solids) {
     const definition=objectRegistry.get(solid.prop.kind);
-    if(!definition?.light)continue;
+    if(!definition?.light||solid.prop.kind==='lantern'&&!solid.prop.variant)continue;
     const d=distance(solid);
     if(d<128)lights.push({solid,distance:d,definition});
   }

@@ -346,6 +346,10 @@ fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, 
     let steel=mix(reflection,vec3f(dot(reflection,vec3f(.22,.67,.11))),.7);
     light=light*.76+(steel*(.32+edge*.65)+highlight*.35)*material.tint.rgb;
   }
+  if(material.flags.x==7.0){
+    let core=pow(max(0.0,dot(normal,normalize(-v.position))),1.3);
+    light=mix(vec3f(2.5,.76,.14),vec3f(5.5,2.95,.95),core);
+  }
   if(material.flags.x==6.0) {
     let phase=frame.time.x*5.0+v.world.x*.71+v.world.z*.37;
     let bend=sin(phase-v.uv.y*8.0)*.10*v.uv.y;

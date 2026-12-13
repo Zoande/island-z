@@ -7,7 +7,7 @@ import type {Prop} from './world';
 import type {Point3} from './rocks';
 
 export const OBJECT_SCHEMA_VERSION=1;
-export type BuiltKind=BuildModule|'shutters'|'loft-hatch'|'wall-wood'|'wall-stone'|'wall-log'|'wall-brick'|'floor-wood'|'floor-stone'|'roof-wood'|'roof-stone'|'torch'|'torch-wall'|'campfire'|'bed'|'table'|'crafting-desk'|'chair'|'door-wood'|'door-reinforced'|'window';
+export type BuiltKind=BuildModule|'sea-chest'|'lantern'|'shelves'|'bench'|'shutters'|'loft-hatch'|'wall-wood'|'wall-stone'|'wall-log'|'wall-brick'|'floor-wood'|'floor-stone'|'roof-wood'|'roof-stone'|'torch'|'torch-wall'|'campfire'|'bed'|'table'|'crafting-desk'|'chair'|'door-wood'|'door-reinforced'|'window';
 /** Inventory-only items are not world objects and cannot be placed as props. */
 export interface InventoryItemDefinition {readonly id:'crutches'|'bandage'|ToolId;readonly label:string;readonly icon:string;readonly stackLimit:number;readonly offhand:boolean}
 const inventoryItemDefinitions:readonly InventoryItemDefinition[]=Object.freeze([
@@ -59,6 +59,12 @@ function kitBoxes(id:string){
   return partsFor(id)!.filter(p=>!p.detail).map(({center,size,incline})=>({center,size,incline}));
 }
 definitions.push(
+  ...(['sea-chest','shelves','bench','lantern']as const).map(id=>({
+    id,label:({'sea-chest':'Ironbound chest',shelves:'Cupboard',bench:'Timber bench',lantern:'Storm lantern'})[id],
+    icon:id,family:'furniture' as const,variants:one(id),material:'wall-wood',boxes:kitBoxes(id),
+    ...(id==='lantern'?{openBoxes:kitBoxes('lantern-open'),
+      light:{height:.213,radius:10,color:[1,.61,.255]as const,power:33}}:{}),
+  })),
   {id:'shutters',label:'Folding shutters',icon:'shutters',family:'attachment',attachment:'window',
     variants:one('shutters'),boxes:kitBoxes('shutters'),openBoxes:kitBoxes('shutters-open'),
     supportSamples:[[-.65,.17,0],[-.65,.89,0],[.65,.17,0],[.65,.89,0]]},
@@ -89,12 +95,12 @@ export const objectRegistry:ReadonlyMap<string,ObjectDefinition>=new Map(definit
 })]));
 export function canToggle(d:ObjectDefinition){return d.attachment==='door'||!!d.openBoxes;}
 export const hotbarSlots:readonly(readonly string[]|null)[]=Object.freeze([
-  ['rock'],['tree'],['wall-wood','wall-stone','wall-log','wall-brick'],['floor-wood','floor-stone','loft-hatch',...construction.filter(d=>!['ridge','shed','gable'].includes(d.fit)).map(d=>d.id)],['roof-wood','roof-stone','roof-cedar','roof-lean','gable-vent'],['torch','torch-wall','campfire'],['bed','table','crafting-desk','chair'],['door-wood','door-reinforced','window','shutters'],null,
+  ['rock'],['tree'],['wall-wood','wall-stone','wall-log','wall-brick'],['floor-wood','floor-stone','loft-hatch',...construction.filter(d=>!['ridge','shed','gable'].includes(d.fit)).map(d=>d.id)],['roof-wood','roof-stone','roof-cedar','roof-lean','gable-vent'],['torch','torch-wall','campfire'],['bed','table','crafting-desk','chair','sea-chest','lantern','shelves','bench'],['door-wood','door-reinforced','window','shutters'],null,
 ].map(group=>group&&Object.freeze(group)));
 export function catalogueChoices(slot:number):{definitionId:string;variant:number}[]{return (hotbarSlots[slot]??[]).flatMap(definitionId=>objectDefinition(definitionId).variants.map((_,variant)=>({definitionId,variant})));}
 export function objectDefinition(id:string):ObjectDefinition {const definition=objectRegistry.get(id);if(!definition)throw new Error(`Unknown object type: ${id}`);return definition;}
 export type SnapSocket='left'|'right'|'top'|'front'|'back'|'opening'|'mount';
-export type BuildSupport={kind:'terrain'}|{kind:'rock';id:string}|{kind:'wall'|'floor'|'roof';id:string;socket:SnapSocket};
+export type BuildSupport={kind:'terrain'}|{kind:'rock';id:string}|{kind:'wall'|'floor'|'roof'|'furniture';id:string;socket:SnapSocket};
 export interface BuildObject {
   id:string;definitionId:string;variant:number;position:Point3;rotation:number;normal:Point3;support:BuildSupport;
   state?:{open:boolean};
@@ -125,6 +131,6 @@ export function validBuildObject(value:unknown):value is BuildObject {
     &&Math.abs(Math.hypot(...o.normal)-1)<.001&&Number.isFinite(o.rotation)&&!!o.support
     &&(definition.family!=='floor'||o.normal[1]>=(definition.frame?.99999:.5))
     &&(o.state===undefined||!!o.state&&typeof o.state.open==='boolean'&&canToggle(definition))
-    &&(o.support.kind==='terrain'||o.support.kind==='rock'&&typeof o.support.id==='string'||['wall','floor','roof'].includes(o.support.kind)&&'id'in o.support&&typeof o.support.id==='string'&&'socket'in o.support&&['left','right','top','front','back','opening','mount'].includes(o.support.socket));
+    &&(o.support.kind==='terrain'||o.support.kind==='rock'&&typeof o.support.id==='string'||['wall','floor','roof','furniture'].includes(o.support.kind)&&'id'in o.support&&typeof o.support.id==='string'&&'socket'in o.support&&['left','right','top','front','back','opening','mount'].includes(o.support.socket));
 }
 export interface DoorRequest {action:'door';requestId:string;worldKey?:string;objectId:string;open:boolean;eye:Point3;direction:Point3}

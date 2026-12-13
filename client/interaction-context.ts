@@ -36,6 +36,7 @@ export interface TargetDescription {
   repairable?: boolean;
   desk?: boolean;
   doorOpen?: boolean;
+  lamp?: boolean;
   interactionOutOfReach?: boolean;
 }
 
@@ -48,7 +49,7 @@ export interface TargetActionState {
 }
 
 export function describeTargetAction(target: TargetDescription, state: TargetActionState): string {
-  const primary = state.repair ? 'Hold R repair' : target.desk ? 'E use' : target.doorOpen !== undefined ? `F ${target.doorOpen ? 'close' : 'open'}` : !target.mode ? 'No gathering action' : target.kind === 'terrain' || target.kind === 'rock' ? 'Right-click mine' : target.kind === 'tree' ? 'Right-click cut' : target.mode === 'whole' ? 'Right-click dismantle' : 'Right-click cut';
+  const primary = state.repair ? 'Hold R repair' : target.desk ? 'E use' : target.doorOpen !== undefined ? `F ${target.lamp ? (target.doorOpen ? 'extinguish' : 'light') : target.doorOpen ? 'close' : 'open'}` : !target.mode ? 'No gathering action' : target.kind === 'terrain' || target.kind === 'rock' ? 'Right-click mine' : target.kind === 'tree' ? 'Right-click cut' : target.mode === 'whole' ? 'Right-click dismantle' : 'Right-click cut';
   const secondary = !state.repair && (target.desk || target.doorOpen !== undefined) && target.mode ? ` · Right-click ${target.mode === 'whole' ? 'dismantle' : 'cut'}` : '';
   let blocked = '';
   if (state.repair && !target.repairable) blocked = 'Repair built walls and roofs';
