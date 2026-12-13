@@ -1,3 +1,4 @@
+import {galleryFloor} from './vaults';
 import {clamp,fbm,hash,lerp,noise,smooth} from './noise';
 
 export interface Cove {x:number;z:number;scale:number}
@@ -38,6 +39,14 @@ export class IslandRelief {
       w:330+hash(i,3,seed+2313)*240,h:360+hash(i,4,seed+2314)*260,
       depth:530+hash(i,5,seed+2315)*326
     }));
+  }
+  /** Unobstructed passage for the flooded arch and gallery. */
+  nearVault(x:number,z:number,margin=0){
+    const c=this.cove;
+    if(c.scale<=.7||Math.abs(x-c.x)>110+margin)return false;
+    const u=(x-c.x)/c.scale,v=(c.z-z)/c.scale;
+    return Math.max(Math.abs(u-82)-17,Math.abs(v-187)-7)<margin||
+      Math.max(Math.abs(u+10)-14,Math.abs(v-157)-7)<margin;
   }
   /** A worn trail follows the rim of the cove from the landing. Coordinates
    * are independent of tile residency and shared by planting and rendering. */
@@ -129,6 +138,7 @@ export class IslandRelief {
         const pillar=smooth(4,11,stacks)*smooth(0,8,Math.abs(seam)-4.5);
         coveland=(stacks*peak+shoulder+pillar*5)*(seam<0?1:.79);
       }
+      if(c.scale>.7&&u>52&&u<100&&Math.abs(v-187)<10)coveland=galleryFloor(u,v,coveland);
       h=lerp(coveland*c.scale,h,smooth(320,500,local));
       if(c.scale>=.16){
         const radius=4.9+2.35*c.scale;

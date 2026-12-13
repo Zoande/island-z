@@ -16,7 +16,7 @@ const quality=option('quality','low');
 const hour=Number(option('hour','9')),age=Number(option('age','60'));
 const size=Number(option('size','4096')),width=Number(option('width','1200')),height=Number(option('height','690'));
 const seed=option('seed','island-z');
-if(!['crew','lodge','workshop','shore','summit','beach','meadow','overlook'].includes(view)||!['low','medium','high'].includes(quality)
+if(!['arch','grotto','gallery','crew','lodge','workshop','shore','summit','beach','meadow','overlook'].includes(view)||!['low','medium','high'].includes(quality)
   ||![hour,age,size,width,height].every(Number.isFinite))throw Error('Invalid landscape fixture');
 const name='artifacts/'+view+'-'+quality+'-'+hour+'-'+age;
 const saves=mkdtempSync(join(tmpdir(),'island-landscape-'));
@@ -50,7 +50,9 @@ try{
     game.building.update=()=>{};
     document.getElementById('app')!.style.display='none';
     const [x,z]=world.landing(),s=world.relief.cove.scale;
-    const poses:Record<string,number[]>={crew:[1.065,6.69,2.38,-.15,-.119],lodge:[5.6,10.96,3.07,-.575,-.034],
+    const poses:Record<string,number[]>={
+      arch:[-2.45,-68,5.4,-.23,.14],grotto:[56,-123.1,2.1,1.56,.318],gallery:[86.43,-123.78,1.635,-1.62,-.064],
+      crew:[1.065,6.69,2.38,-.15,-.119],lodge:[5.6,10.96,3.07,-.575,-.034],
       workshop:[2.17,.728,2.52,-1.189,-.298],shore:[0,0,1.968,0,-.04],
       overlook:[60,-39,14,-.59,-.22],beach:[-10,-24,1.65,-.35,.03],
       summit:[182,-980,65,-.52,-.04],meadow:[93,-314,1.67,-.10,.12]};

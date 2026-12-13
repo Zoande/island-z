@@ -57,7 +57,7 @@ export function generateChunk(world: WorldGenerator, request: ChunkRequest,profi
   }
   const meshTime=profile?performance.now():0;
   const gridSample=patches?(x:number,z:number)=>patches[(z-request.z)/step*(GRID+1)+(x-request.x)/step]:undefined;
-  const props=request.level<=2?world.props(request.x,request.z,extent,request.level===0,gridSample):request.level<=4?world.treeProps(request.x,request.z,extent):[];
+  const props=request.level<=2?world.props(request.x,request.z,extent,request.level===0,gridSample):request.level<=4?[...world.treeProps(request.x,request.z,extent),...world.strata(request.x,request.z,extent)]:[];
   const propTime=profile?performance.now():0,water=waterGeometry(world.water,request);
   const result:ChunkData={...request,vertices,indices,props,minHeight,maxHeight,water};
   if(profile)result.timings={terrain:meshTime-started,props:propTime-meshTime,water:performance.now()-propTime,total:performance.now()-started};

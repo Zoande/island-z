@@ -1,3 +1,4 @@
+import {vaults} from './vaults';
 import {CLASSIC_GENERATOR_VERSION,type WorldConfig} from './config';
 import {treeSpecies,isForestSpecies,type TreeKind} from './species';
 import {habitat,forestTree,landingGrove} from './ecology';
@@ -20,6 +21,7 @@ export class WorldGenerator {
   private readonly featureScale: number;
   private readonly rockRadii: number[];
   readonly water: WaterNetwork;
+  private readonly beds:Prop[];
   private readonly welcome=new Map<string,Prop>();
   private treeCache=new Map<string,Prop|null>();
   constructor(readonly config: WorldConfig) {
@@ -39,6 +41,7 @@ export class WorldGenerator {
     if(config.generatorVersion!==CLASSIC_GENERATOR_VERSION){
       this.relief=new IslandRelief(this.seed,config.islandSizeMeters,(x,z)=>this.outerCoast(x,z));
     }
+    this.beds=this.relief?vaults(this.relief.cove):[];
     this.water = new WaterNetwork(this.seed, config.islandSizeMeters, (x,z)=>this.terrainHeight(x,z), (x,z)=>this.coastDistance(x,z),this.relief?.cove);
     if(this.relief&&this.relief.cove.scale>.70){
       const [lx,lz]=this.relief.landing;
@@ -187,6 +190,7 @@ export class WorldGenerator {
     if(water&&water.bank>.6)return water.kind==='lake'?'Inland lake':'Flowing stream';
     if(this.relief){
       const c=this.relief.cove;
+      if(this.relief.nearVault(x,z,2))return x>c.x+40?'Echo Grotto':'Keyhole Arch';
       if(Math.hypot(x-c.x,z-c.z+127*c.scale)<235*c.scale)return 'Split Rock Cove';
       return habitat(x,z,this.seed,this.config.islandSizeMeters,s,this.coastDistance(x,z)).region;
     }
@@ -209,7 +213,7 @@ export class WorldGenerator {
       const landmark=this.welcome.get(cx+':'+cz);
       if(landmark)return landmark;
       const chance=hash(cx,cz,s+104);
-      if(inland<4||chance>.875||this.relief.trailDistance(x,z)<2.05)return null;
+      if(inland<4||chance>.875||this.relief.trailDistance(x,z)<2.05||this.relief.nearVault(x,z,4))return null;
       const [lx,lz]=this.relief.landing;
       if(Math.abs(x-lx)<5&&z>lz-30&&z<lz+5)return null;
       if(this.welcome.size&&Math.abs(x-lx)<40&&Math.abs(z-lz)<52){
@@ -235,6 +239,10 @@ export class WorldGenerator {
     const kind = hash(cx, cz, s + 105) < 0.68 ? 'oak' : 'birch';
     return { kind, x, y: surface.height - 0.18, z, scale: 0.75 + hash(cx, cz, s + 106) * 0.65,
       rotation: hash(cx, cz, s + 107) * Math.PI * 2, variant: Math.floor(hash(cx, cz, s + 108) * 6) };
+  }
+  strata(x0:number,z0:number,extent:number){
+    const x1=x0+extent,z1=z0+extent;
+    return this.beds.filter(p=>p.x>=x0&&p.x<x1&&p.z>=z0&&p.z<z1);
   }
   treeProps(x0:number,z0:number,extent:number):Prop[] {
     const props:Prop[]=[],endX=x0+extent,endZ=z0+extent;
@@ -293,6 +301,7 @@ export class WorldGenerator {
         const z = (cz + 0.1 + hash(cx, cz, this.seed + salt + 1) * 0.8) * spacing;
         if (x < x0 || x >= endX || z < z0 || z >= endZ) continue;
         if(this.relief&&this.relief.trailDistance(x,z)<(kind==='grass'?1.04:kind==='bush'?1.95:3.5))continue;
+        if(this.relief?.nearVault(x,z,kind==='rock'?6:kind==='grass'?-1:1))continue;
         const surface = kind==='grass'&&this.relief?groundPatch(x,z):this.sample(x,z);
         const chance = hash(cx, cz, this.seed + salt + 2);
         const water = this.water.sample(x,z);
@@ -352,6 +361,7 @@ export class WorldGenerator {
           props.push({kind:'rock',x,y:s.height-.28,z,normal:s.normal,variant,scale,rotation});
       }
     }
+    props.push(...this.strata(x0,z0,extent));
     addCandidates('rock', 16, 201);
     addCandidates('bush', 9, 451);
     if (includeGrass) {
