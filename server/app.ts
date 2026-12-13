@@ -2,11 +2,11 @@ import {gzip} from 'node:zlib';
 import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {WebSocketServer,WebSocket} from 'ws';
-import {GENERATOR_VERSION,parseWorldConfig} from '../shared/config';
+import {resolveWorld} from './world-version';
 import {encodeMessage,decodeMessage,validCell,PROTOCOL_VERSION} from '../shared/network';
 import {WorldService} from './world-service';
 export function createWorldServer(configuration:unknown,options:{saveDirectory?:string;origins?:string[];antiCheatEnabled?:boolean}={}){
- const world=Object.freeze({...parseWorldConfig(configuration),generatorVersion:GENERATOR_VERSION});
+ const world=resolveWorld(configuration,options.saveDirectory);
  const peers=new Map<string,WebSocket>(),connections=new Map<WebSocket,string>(),alive=new Set<WebSocket>();let service:WorldService|undefined;
  const send=(id:string,m:any)=>{const peer=peers.get(id);if(!peer||peer.readyState!==WebSocket.OPEN)return;if(peer.bufferedAmount>256*1024){if(m.type==='players'||m.type==='motion')return;if(peer.bufferedAmount>8*1024*1024){peer.close(1013,'Slow connection; reconnect to resync');return;}}const bytes=encodeMessage(m);
    // Limit compressor work to infrequent heavy geometry. Input, movement
@@ -17,7 +17,7 @@ export function createWorldServer(configuration:unknown,options:{saveDirectory?:
  const allowed=(origin:string|undefined,host:string|undefined)=>{if(!origin)return !options.origins?.length;try{const u=new URL(origin);return options.origins?.length?options.origins.includes(u.origin):u.host===host;}catch{return false;}};
  const server=createServer((req,res)=>{const origin=req.headers.origin;if(!allowed(origin,req.headers.host)){res.writeHead(403);res.end('Origin not allowed');return;}if(origin){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');}res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json; charset=utf-8');
    const url=new URL(req.url??'/','http://localhost'),path=url.pathname;if(req.method==='OPTIONS'){res.writeHead(204,{'Access-Control-Allow-Methods':'GET, OPTIONS'});res.end();return;}if(req.method!=='GET'){res.writeHead(405,{Allow:'GET'});res.end(JSON.stringify({error:'World commands require a joined WebSocket session'}));return;}
-   if(path==='/api/world'){res.end(JSON.stringify(world));return;}if(path==='/api/health'){void authority().request('performance').then(()=>res.end(JSON.stringify({status:'ok',generatorVersion:GENERATOR_VERSION}))).catch(()=>{res.writeHead(503);res.end(JSON.stringify({status:'unavailable'}));});return;}
+   if(path==='/api/world'){res.end(JSON.stringify(world));return;}if(path==='/api/health'){void authority().request('performance').then(()=>res.end(JSON.stringify({status:'ok',generatorVersion:world.generatorVersion}))).catch(()=>{res.writeHead(503);res.end(JSON.stringify({status:'unavailable'}));});return;}
    if(path==='/api/performance'){void authority().request('performance').then(v=>res.end(JSON.stringify(v))).catch(()=>{res.writeHead(503);res.end('{}');});return;}
    if(path==='/api/builds'){const session=url.searchParams.get('session')??'',generation=Number(url.searchParams.get('generation')),cells=(url.searchParams.get('cells')??'').split(',').filter(Boolean);if(peers.get(session)?.readyState!==WebSocket.OPEN||!Number.isSafeInteger(generation)||generation<1||cells.length>16||cells.some(c=>!validCell(c))){res.writeHead(400);res.end(JSON.stringify({error:'Invalid or expired region request'}));return;}
      void authority().request('baseline',session,{cells,generation}).then(v=>{const bytes=encodeMessage(v);if(bytes.length>32*1024*1024)throw new Error('Region too large');res.setHeader('Content-Type','application/octet-stream');

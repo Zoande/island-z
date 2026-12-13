@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import type {WorldConfig} from '../shared/config';
-import {GENERATOR_VERSION} from '../shared/config';
+import {worldKey} from './world-version';
 import {BuildScene} from '../shared/build-scene';
 import {WorldGenerator} from '../shared/world';
 import {buildCell,type BuildObject,type BuildResult} from '../shared/object-registry';
@@ -11,7 +11,7 @@ import type {WorldPatch} from '../shared/destruction';
 export class BuildStore {
  readonly worldKey:string;readonly scene:BuildScene;revision=0;
  private receipts=new Map<string,{fingerprint:string;result:BuildResult}>();
- constructor(config:WorldConfig){this.worldKey=createHash('sha256').update(JSON.stringify([config.seed,config.islandSizeMeters,GENERATOR_VERSION])).digest('hex').slice(0,24);this.scene=new BuildScene(new WorldGenerator(config));}
+ constructor(config:WorldConfig){this.worldKey=worldKey(config);this.scene=new BuildScene(new WorldGenerator(config));}
  prepare(value:unknown):{result:BuildResult;fingerprint?:string;fresh?:boolean}{
    if(!validBuildRequest(value)&&!validDoorRequest(value))return {result:{ok:false,code:'request',error:'Invalid building command'}};
    if(value.worldKey!==this.worldKey)return {result:{ok:false,code:'world',error:'The server world changed; refresh the game'}};

@@ -2,7 +2,7 @@ import {IslandAudio} from './soundscape';
 import {apiURL} from './api';
 import {MultiplayerClient} from './multiplayer';
 import './style.css';
-import { GENERATOR_VERSION, parseWorldConfig, type WorldDescriptor } from '../shared/config';
+import { parseWorldConfig, type WorldDescriptor } from '../shared/config';
 import { WorldGenerator } from '../shared/world';
 import { CHARACTER } from '../shared/character';
 import {rockPoints} from '../shared/rocks';
@@ -89,7 +89,7 @@ async function start() {
     catch {throw new Error('Cannot reach the world server. Start npm run server in another terminal, then retry.');}
     if(!response.ok)throw new Error('The world server did not return a world. Start npm run server and check its terminal output.');
     const descriptor=await response.json()as WorldDescriptor,config=parseWorldConfig(descriptor);
-    if(descriptor.generatorVersion!==GENERATOR_VERSION)throw new Error('Client and server generator versions differ. Restart both development processes and refresh.');
+    if(!config.generatorVersion)throw new Error('Client and server generator versions differ. Restart both development processes and refresh.');
     const world=new WorldGenerator(config);
     renderer=new IslandRenderer(canvas,config,world);renderer.onFatal=fail;
     const r=renderer;
