@@ -406,6 +406,50 @@ ${common}
 @group(1) @binding(0) var opaqueColor: texture_2d<f32>;
 @group(1) @binding(1) var opaqueDepth: texture_depth_2d;
 @group(1) @binding(2) var waterSampler: sampler;
+@group(0) @binding(1) var shadowMap:texture_depth_2d;
+@group(0) @binding(2) var shadowSampler:sampler_comparison;
+${lightingFunctions}
+// March a reflected ray through opaque depth. The budget scales with quality,
+// with the sky as a continuous fallback off-screen or beyond the draw range.
+fn reflectedShore(origin:vec3f,ray:vec3f,sky:vec3f)->vec3f {
+  let distance=length(origin);
+  if(ray.y<.008||distance>760.0){return sky;}
+  let size=vec2f(textureDimensions(opaqueDepth));
+  let steps=i32(lighting.climate.y)+1;
+  let growth=select(1.59,2.01,steps<=8);
+  var travel=max(.28,distance*.052);
+  var last=0.0;
+  for(var i=0;i<steps;i++){
+    let clip=frame.vp*vec4f(origin+ray*travel,1.0);
+    let at=clip.xy/clip.w*vec2f(.5,-.5)+vec2f(.5);
+    if(clip.w<=0.0||any(at<=vec2f(.001))||any(at>=vec2f(.999))){break;}
+    let depth=textureLoad(opaqueDepth,vec2i(at*size),0);
+    if(depth<clip.z/clip.w && depth<1.0){
+      var low=last;var high=travel;var uv=at;
+      let iterations=select(4,3,steps<=8);
+      for(var j=0;j<iterations;j++){
+        let mid=(low+high)*.5;
+        let q=frame.vp*vec4f(origin+ray*mid,1.0);
+        let sampleAt=q.xy/q.w*vec2f(.5,-.5)+vec2f(.5);
+        let d=textureLoad(opaqueDepth,vec2i(sampleAt*size),0);
+        if(d<q.z/q.w){uv=sampleAt;high=mid;}else{low=mid;}
+      }
+      let hitDepth=textureLoad(opaqueDepth,vec2i(uv*size),0);
+      let h=frame.inverse*vec4f((uv-.5)*vec2f(2.0,-2.0),hitDepth,1.0);
+      let point=h.xyz/h.w;
+      let edge=min(uv,vec2f(1.0)-uv);
+      let blend=smoothstep(.0,.075,min(edge.x,edge.y))*
+        smoothstep(-.05,.32,point.y-origin.y)*(1.0-smoothstep(460.0,760.0,distance));
+      let reflected=textureSampleLevel(opaqueColor,waterSampler,uv,0.0).rgb;
+      return mix(sky,reflected,blend*.84);
+    }
+    last=travel;
+    travel=travel*growth+.32;
+    if(travel>1900.0){break;}
+  }
+  return sky;
+}
+
 struct Vertex { @location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, @location(3) water: vec4f,
   @location(4) instance: vec4f, @location(6) transitions: vec4f };
 struct Out { @builtin(position) clip: vec4f, @location(0) position: vec3f, @location(1) waveNormal: vec3f,
@@ -456,7 +500,8 @@ fn waveAt(xz: vec2f) -> vec3f {
   let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
   let hit = frame.inverse * vec4f(ndc, depth, 1.0);
   let ground = hit.xyz / hit.w;
-  let thickness = clamp(v.position.y - ground.y, 0.0, 50.0);
+  let path=length(ground-v.position);
+  let thickness=select(clamp(max(path*.085,v.position.y-ground.y),0.0,80.0),80.0,depth>=1.0);
   let world = v.position.xz + frame.camera.xz;
   let ocean = v.water.z < .5; let river = v.water.z > .5 && v.water.z < 1.5;
   let oceanAmount = clamp(v.transitions.x,0.0,1.0); let lakeAmount = clamp(v.transitions.y,0.0,1.0);
@@ -474,8 +519,12 @@ fn waveAt(xz: vec2f) -> vec3f {
   var flowNormal = vec2f(fineWave.y,fineWave.z);
   if(river) {flowNormal=v.water.xy*fineWave.y+vec2f(-v.water.y,v.water.x)*fineWave.z;}
   let rippleNormal = mix(vec2f(stillWave.y,stillWave.z),flowNormal,riverAmount);
-  let n = normalize(v.waveNormal+vec3f(-rippleNormal.x,0.0,-rippleNormal.y)*mix(.18,.52,oceanAmount));
-  let view = normalize(-v.position); let fresnel = 0.025 + 0.975 * pow(1.0 - max(dot(n, view), 0.0), 5.0);
+  let chop=lighting.weather.z;
+  let capillary=vec2f(worldNoise(rippleUV*vec2f(3.1,8.2)+frame.time.x*.47,222u),
+    worldNoise(rippleUV*vec2f(1.7,6.1)-frame.time.x*.53,225u))-.5;
+  let disturbance=(rippleNormal*mix(.18,.49,oceanAmount)+capillary*.051)*chop;
+  let n=normalize(v.waveNormal-vec3f(disturbance.x,0.0,disturbance.y));
+  let view=normalize(-v.position);let fresnel=.035+.765*pow(1.0-clamp(dot(n,view),.0,1.0),4.6);
   if(frame.camera.w > .04) {
     let upward=max(dot(-n,view),0.0);
     let window=smoothstep(.62,.78,upward);
@@ -483,20 +532,29 @@ fn waveAt(xz: vec2f) -> vec3f {
     let transmittedSky=skyColor(normalize(vec3f(-view.x*.75,upward,-view.z*.75)))*vec3f(.65,.88,.92);
     return vec4f(fog(mix(reflection,transmittedSky,window),v.position),1.0);
   }
-  let shallow = mix(vec3f(.09,.24,.19),vec3f(.045,.40,.36),oceanAmount);
-  let deep = mix(vec3f(.035,.095,.10),vec3f(.012,.085,.16),oceanAmount);
-  let water = mix(shallow,deep,1.0-exp(-thickness*.10))*environmentBrightness();
-  let refractedUV = clamp(uv+n.xz*.0015*min(thickness,3.0),vec2f(.001),vec2f(.999));
-  let terrainColor = textureSampleLevel(opaqueColor, waterSampler, refractedUV, 0.0).rgb;
-  let transmitted = mix(terrainColor * vec3f(0.78, 0.92, 0.86), water, 1.0 - exp(-thickness * 0.16));
-  var color = mix(transmitted, skyColor(reflect(-view, n)), fresnel);
-  let h = normalize(view + frame.sun.xyz);
-  color += primaryRadiance()*.80*pow(max(dot(n,h),0.0),mix(650.0,240.0,oceanAmount));
+  let sun=shadow(v.position,vec3f(0.0,1.0,0.0));
+  let transmission=exp(-vec3f(.413,.167,.119)*min(48.0,path));
+  let shallow=mix(vec3f(.061,.208,.151),vec3f(.024,.396,.314),oceanAmount);
+  let deep=mix(vec3f(.022,.072,.077),vec3f(.005,.063,.133),oceanAmount);
+  let water=mix(shallow,deep,1.0-exp(-thickness*.30))*environmentBrightness()*(.56+.44*sun);
+  let refractedUV=clamp(uv+n.xz*.011*min(thickness,1.7),vec2f(.001),vec2f(.999));
+  let refraction=select(uv,refractedUV,textureLoad(opaqueDepth,vec2i(refractedUV*dimensions),0)>v.clip.z);
+  let terrainColor=textureSampleLevel(opaqueColor,waterSampler,refraction,0.0).rgb;
+  let transmitted=mix(water,terrainColor*vec3f(.70,.91,.87),transmission);
+  let ray=reflect(-view,n);
+  let above=normalize(vec3f(ray.x,max(.08,ray.y),ray.z));
+  let sky=skyColor(above)*vec3f(.53,.76,.87);
+  let mirror=reflectedShore(v.position,above,sky);
+  var color=mix(transmitted,mirror*vec3f(.74,.87,.94),fresnel);
+  let h=normalize(view+frame.sun.xyz);
+  color+=primaryRadiance()*.96*pow(max(dot(n,h),0.0),mix(780.0,420.0,oceanAmount))*sun;
   let flowFoam = worldNoise(rippleUV*1.8,41u)*.65+worldNoise(rippleUV*5.3,71u)*.35;
   let stillFoam = worldNoise(world*1.8,41u)*.65+worldNoise(world*5.3,71u)*.35;
   let foamNoise = mix(stillFoam,flowFoam,riverAmount);
   let wash = sin(thickness*3.5-frame.time.x*1.45+worldNoise(world*.12,83u)*4.0)*.5+.5;
-  var foam = (1.0-smoothstep(.10,2.1,thickness))*smoothstep(.32,.68,foamNoise+wash*.25)*mix(.16,.85,oceanAmount);
+  let line=1.0-smoothstep(.024,.29,abs(thickness-.32-wash*.28));
+  var foam=(1.0-smoothstep(.12,1.63,thickness))*smoothstep(.43,.75,foamNoise+wash*.22+line*.11)*mix(.14,.81,oceanAmount);
+  foam=max(foam,line*oceanAmount*smoothstep(.32,.79,foamNoise)*.67);
   if(river) {
     let streak = smoothstep(.52,.77,foamNoise+sin(v.flowUV.x*.38-frame.time.x*(2.0+v.water.w)*2.3)*.15);
     foam=max(foam,streak*smoothstep(.75,2.5,v.water.w)*.85*riverAmount*(1.0-v.transitions.z*.5));
@@ -505,7 +563,7 @@ fn waveAt(xz: vec2f) -> vec3f {
   foam=max(foam,smoothstep(.14,.23,length(n.xz))*smoothstep(.63,.82,foamNoise)*.20*oceanAmount);
   let caustic = pow(max(0.0,sin(world.x*2.1+sin(world.y*1.9+frame.time.x)) * sin(world.y*2.3-world.x*.3)),10.0);
   color += vec3f(.12,.15,.11)*caustic*exp(-thickness*.7)*(1.0-fresnel)*lighting.ambientSky.w;
-  color=mix(color,vec3f(.88,.93,.90)*environmentBrightness(),foam);
+  color=mix(color,vec3f(.86,.95,.94)*environmentBrightness()*(.47+.53*sun),foam);
   color+=localLighting(water,.3,n,v.position,0.0)*.35;
   return vec4f(fog(color, v.position), 0.0);
 }

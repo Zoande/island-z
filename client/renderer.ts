@@ -333,7 +333,7 @@ export class IslandRenderer {
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
     ] });
     const water = await createModule(waterShader, 'Ocean WGSL');
-    this.waterPipeline = await this.device.createRenderPipelineAsync({ layout: this.device.createPipelineLayout({ bindGroupLayouts: [frameOnlyLayout, this.waterLayout] }),
+    this.waterPipeline = await this.device.createRenderPipelineAsync({ layout: this.device.createPipelineLayout({ bindGroupLayouts: [frameLayout, this.waterLayout] }),
       vertex: { module: water, entryPoint: 'vertexMain', buffers: [vertexLayout, instanceLayout] },
       fragment: { module: water, entryPoint: 'fragmentMain', targets: [{ format: 'rgba16float' }] },
       depthStencil: {format:'depth32float',depthWriteEnabled:true,depthCompare:'less'},
@@ -1091,7 +1091,7 @@ export class IslandRenderer {
     // Manual depth rejection avoids sampling a simultaneously attached depth texture.
     const water = encoder.beginRenderPass({ label: 'Ocean, lakes and rivers', timestampWrites:this.gpuProfiler?.pass(4),colorAttachments: [{ view: this.composite.createView(), loadOp: 'load', storeOp: 'store' }],
       depthStencilAttachment:{view:this.waterDepth.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'} });
-    water.setPipeline(this.waterPipeline); water.setBindGroup(0, this.frameOnly); water.setBindGroup(1, this.waterGroup);
+    water.setPipeline(this.waterPipeline); water.setBindGroup(0, this.frameGroup); water.setBindGroup(1, this.waterGroup);
     water.setVertexBuffer(0, this.waterMesh.vertex); water.setVertexBuffer(1,this.oceanInstance); water.setIndexBuffer(this.waterMesh.index, this.waterMesh.indexFormat); water.drawIndexed(this.waterMesh.count);
     for(const chunk of visible) if(chunk.water) {
       water.setVertexBuffer(0,chunk.water.vertex);water.setVertexBuffer(1,chunk.instance);water.setIndexBuffer(chunk.water.index,chunk.water.indexFormat);water.drawIndexed(chunk.water.count);
