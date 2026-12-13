@@ -9,15 +9,18 @@ export interface DaylightSnapshot {phase:number;anchorSeconds:number;automatic:b
 /** Pure real-time clock. Unequal day/night durations do not distort solar motion
  * within either half of the cycle. Snapshots preserve time across reloads. */
 export class DaylightClock {
+  private sharedAge?:(()=>number);
+  get shared(){return !!this.sharedAge;}
+  followIsland(age:()=>number){this.sharedAge=age;this.automatic=true;}
   private anchorPhase:number;private anchorSeconds:number;automatic:boolean;
   constructor(now:number,saved?:unknown) {
     const s=saved as DaylightSnapshot|undefined,valid=s&&Number.isFinite(s.phase)&&s.phase>=0&&s.phase<1&&Number.isFinite(s.anchorSeconds)&&typeof s.automatic==='boolean';
     this.anchorPhase=valid?s.phase:hourPhase(DAYLIGHT.startHour);this.anchorSeconds=valid?s.anchorSeconds:now;this.automatic=valid?s.automatic:true;
   }
-  phase(now:number){return wrap(this.anchorPhase+(this.automatic?Math.max(0,now-this.anchorSeconds)/(DAYLIGHT.daySeconds+DAYLIGHT.nightSeconds):0),1);}
+  phase(now:number){if(this.sharedAge)return wrap(hourPhase(DAYLIGHT.startHour)+this.sharedAge()/(DAYLIGHT.daySeconds+DAYLIGHT.nightSeconds),1);return wrap(this.anchorPhase+(this.automatic?Math.max(0,now-this.anchorSeconds)/(DAYLIGHT.daySeconds+DAYLIGHT.nightSeconds):0),1);}
   hour(now:number){return phaseHour(this.phase(now));}
-  setHour(hour:number,now:number){if(!Number.isFinite(hour)||!Number.isFinite(now))return;this.anchorPhase=hourPhase(hour);this.anchorSeconds=now;}
-  setAutomatic(enabled:boolean,now:number){this.anchorPhase=this.phase(now);this.anchorSeconds=now;this.automatic=enabled;}
+  setHour(hour:number,now:number){if(!Number.isFinite(hour)||!Number.isFinite(now))return;this.sharedAge=undefined;this.anchorPhase=hourPhase(hour);this.anchorSeconds=now;}
+  setAutomatic(enabled:boolean,now:number){this.anchorPhase=this.phase(now);this.sharedAge=undefined;this.anchorSeconds=now;this.automatic=enabled;}
   snapshot(now:number):DaylightSnapshot{return {phase:this.phase(now),anchorSeconds:now,automatic:this.automatic};}
 }
 export function hourPhase(hour:number) {

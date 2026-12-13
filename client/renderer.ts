@@ -10,6 +10,7 @@ import {stemSkin,survivingFoliage} from './damaged-foliage';
 import {headBlur,HeadInjuryPerception} from './head-injury';
 import {wallContains} from '../shared/wall-collision';
 import {meshVolumeRegion,mergeVolumeRegions,type VolumeMesh,type VolumeRegion} from '../shared/volume';
+import {weather} from '../shared/climate';
 import {sunCascade} from './sun-cascade';
 import {CHARACTER} from '../shared/character';
 import type { WorldConfig } from '../shared/config';
@@ -117,7 +118,7 @@ export class IslandRenderer {
   private chipInstances=new Map<Resource,GPUBuffer>();
   private previewInstance!:GPUBuffer;private previewUniform!:GPUBuffer;private previewGroup!:GPUBindGroup;
   private casterBatches:Batch[]=[];
-  quality: Quality = 'low'; daylightHour = 9;
+  quality: Quality = 'low'; daylightHour = 9;islandAge=0;conditions=weather(0,0);
   private lightingUniform!:GPUBuffer;private lightingValues=new Float32Array(LIGHTING_FLOATS);
   activePointLights=0;
   drawCalls = 0; triangles = 0; frameNumber = 0;
@@ -762,6 +763,7 @@ export class IslandRenderer {
     this.frameNumber++; this.resize(); this.updateShadows(); this.ingest(stream); this.drawCalls = 0; this.triangles = 0;
     this.profiler.endStage('ingest',stage);stage=this.profiler.mark();
     const matrices = camera.matrices(this.size[0] / this.size[1], Math.max(this.distance * 1.5, 5500));
+    this.conditions=weather(this.world.seed,this.islandAge);
     const daylight=daylightLighting(this.daylightHour),sun=shadowDirection(daylight.primary);
     const quality=qualities[this.quality];
     const distant=sunCascade(camera.position,sun,quality.shadowRadius,quality.shadowSize);

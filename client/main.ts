@@ -28,7 +28,9 @@ app.innerHTML=`
     <div class="field"><label for="daylight-time">Time of day <span id="daylight-value">09:00</span></label><input id="daylight-time" type="range" min="0" max="23.983333" step="0.016666667" value="9" aria-label="Time of day" aria-describedby="daylight-help" data-tooltip=" " data-tooltip-title="Set the island time" data-tooltip-detail="Choose any time from midnight to 11:59 PM. Turn off the natural cycle to hold the selected lighting."/></div>
     <label class="cycle-toggle" data-tooltip=" " data-tooltip-title="Natural day/night cycle" data-tooltip-detail="The island completes a full day and night on its own. Turn this off to keep your chosen time."><input id="daylight-auto" type="checkbox" checked/> Natural day/night cycle</label>
     <div class="daylight-presets" aria-label="Time presets"><button type="button" data-hour="6.5" aria-label="Set time to dawn" data-tooltip=" " data-tooltip-title="Dawn" data-tooltip-detail="Set the island to 6:30 AM.">Dawn</button><button type="button" data-hour="12" aria-label="Set time to noon" data-tooltip=" " data-tooltip-title="Noon" data-tooltip-detail="Set the island to 12:00 PM.">Noon</button><button type="button" data-hour="0" aria-label="Set time to night" data-tooltip=" " data-tooltip-title="Night" data-tooltip-detail="Set the island to 12:00 AM.">Night</button></div>
-    <p id="daylight-help" class="setting-note">3-hour day · 1½-hour night. Set a time or pause the cycle.</p>
+    <div class="meta-row"><label>Conditions</label><span id="weather" class="value"></span></div>
+    <div class="daylight-presets"><button id="shared-clock" type="button">Follow island time</button></div>
+    <p id="daylight-help" class="setting-note">3-hour day · 1½-hour night. Changing the time only affects your view.</p>
     <div class="meta-row field"><label for="quality">Render quality</label><select id="quality" data-tooltip=" " data-tooltip-title="Render quality" data-tooltip-detail="${qualityDescriptions.low}"><option value="low" selected>Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
     <p id="quality-description" class="setting-note">${qualityDescriptions.low}</p>
     <div class="controls"><span><kbd>W A S D</kbd>Move / swim</span><span><kbd>SPACE</kbd>Jump / swim up</span><span><kbd>SHIFT</kbd>Sprint / dive</span><span><kbd>MOUSE</kbd>Look / steer</span><span><kbd>C</kbd>Tap crouch / stand · Hold crawl</span><span><kbd>ESC</kbd>Release mouse</span></div>
@@ -47,13 +49,16 @@ const clockNow=()=>Date.now()/1000;
 const daylightStorage='island-z-daylight-v1';
 let savedDaylight:unknown;try{savedDaylight=JSON.parse(localStorage.getItem(daylightStorage)??'null');}catch{}
 const daylight=new DaylightClock(clockNow(),savedDaylight);
-function saveDaylight(){try{localStorage.setItem(daylightStorage,JSON.stringify(daylight.snapshot(clockNow())));}catch{}}
+let useIslandClock=(savedDaylight as {shared?:boolean}|null)?.shared??daylight.automatic;
+function saveDaylight(){useIslandClock=daylight.shared;try{localStorage.setItem(daylightStorage,JSON.stringify({...daylight.snapshot(clockNow()),shared:useIslandClock}));}catch{}}
 function daylightUI() {
+  get('shared-clock').textContent=daylight.shared?'Following island time':'Follow island time';
+  (get('shared-clock')as HTMLButtonElement).disabled=daylight.shared;
   const hour=daylight.hour(clockNow()),minutes=Math.floor(hour*60)%1440;
   get('daylight-value').textContent=`${String(Math.floor(minutes/60)).padStart(2,'0')}:${String(minutes%60).padStart(2,'0')} · ${daylightLighting(hour).label}`;
   (get('daylight-time')as HTMLInputElement).value=String(hour);(get('daylight-auto')as HTMLInputElement).checked=daylight.automatic;
 }
-saveDaylight();daylightUI();
+daylightUI();
 let renderer:IslandRenderer|undefined,stream:TerrainStream|undefined,camera:PlayerCamera|undefined,building:BuildingController|undefined;
 let multiplayer:MultiplayerClient|undefined,inventory:InventoryController|undefined;
 let animation=0,attempt=0,failed=false;
@@ -112,6 +117,7 @@ async function start() {
     r.quality=(get('quality')as HTMLSelectElement).value as 'low'|'medium'|'high';r.daylightHour=daylight.hour(clockNow());
     multiplayer=new MultiplayerClient(config,camera,r);progress('Joining the world');await multiplayer.ready;building=new BuildingController(camera,world,r,multiplayer.transport);building.network=multiplayer;multiplayer.attach(building);progress('Loading saved builds');await building.initialize();if(currentAttempt!==attempt||failed)return;
     const network=multiplayer,controller=building;
+    if(useIslandClock)daylight.followIsland(()=>network.islandAge);
     controller.select(network.selectedSlot);
     inventory=new InventoryController(camera,{getInventory:()=>network.inventory,getSelected:()=>controller.selected,select:slot=>controller.select(slot),isConnected:()=>network.connected,
       craft:async(recipeId,stationId)=>{const result=await network.command('craft',{requestId:crypto.randomUUID(),recipeId,stationId});if(!result.ok)throw new Error(result.error??'Crafting could not be completed');return result;},
@@ -142,7 +148,7 @@ async function start() {
         if(now-lastStream>350) {s.update(c.position[0],c.position[2],r.distance);lastStream=now;}
         r.profiler.endStage('streaming',stage);
         if(s.error)throw new Error(s.error);
-        r.daylightHour=daylight.hour(clockNow());r.render(c,s,multiplayer!.worldTime);
+        r.islandAge=network.islandAge;r.daylightHour=daylight.hour(clockNow());r.render(c,s,multiplayer!.worldTime);
         const player=c.character;
         sound.update(player,dt,document.pointerLockElement===canvas&&!document.hidden,
           Math.max(0,1-Math.abs(world.coastDistance(c.position[0],c.position[2]))/70));
@@ -156,7 +162,7 @@ async function start() {
         const lowOxygen=player.oxygen<player.oxygenCapacity*.25;if(vitalsUI.root.classList.contains('low-oxygen')!==lowOxygen)vitalsUI.root.classList.toggle('low-oxygen',lowOxygen);
         if(c.character.ready&&!failed&&(!r.software||r.software.displayed))overlay.classList.add('hidden');
         if(now-lastUI>300) {
-          daylightUI();
+          daylightUI();get('weather').textContent=r.conditions.label;
           lastUI=now;const statusText=!multiplayer!.connected?'Reconnecting':c.character.ready?'Exploring':'Preparing';if(get('status').textContent!==statusText)get('status').textContent=statusText;get('fps').textContent=`${fps<1?fps.toFixed(1):Math.round(fps)} fps`;
           const net=multiplayer!.metrics;get('network-stats').textContent=`${Math.round(net.rtt)} ms / ${net.snapshotHz.toFixed(0)} Hz / ${net.correction.toFixed(2)} m`;
           const sample=world.sample(c.position[0],c.position[2]),water=world.water.sample(c.position[0],c.position[2]);
@@ -175,6 +181,7 @@ document.querySelector('.panel-head')!.addEventListener('click',()=>{
   const collapsed=document.querySelector('.panel')!.classList.toggle('collapsed');
   document.querySelector('.panel-head')!.setAttribute('aria-expanded',String(!collapsed));get('collapse').textContent=collapsed?'+':'−';
 },{signal:events.signal});
+get('shared-clock').addEventListener('click',()=>{daylight.followIsland(()=>multiplayer?.islandAge??0);saveDaylight();daylightUI();},{signal:events.signal});
 get('daylight-time').addEventListener('input',e=>{daylight.setHour(Number((e.target as HTMLInputElement).value),clockNow());saveDaylight();daylightUI();},{signal:events.signal});
 get('daylight-auto').addEventListener('change',e=>{daylight.setAutomatic((e.target as HTMLInputElement).checked,clockNow());saveDaylight();daylightUI();},{signal:events.signal});
 document.querySelectorAll<HTMLButtonElement>('[data-hour]').forEach(button=>button.addEventListener('click',()=>{daylight.setHour(Number(button.dataset.hour),clockNow());saveDaylight();daylightUI();},{signal:events.signal}));
