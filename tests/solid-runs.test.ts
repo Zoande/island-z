@@ -61,3 +61,23 @@ describe('solid runs',()=>{
     expect(solidComponents(diagonal,emptyVolume())).toHaveLength(3);
   });
 });
+
+it('matches centred collision cells through freshly cut and masked material',async()=>{
+  const {collisionBoxes}=await import('../shared/volume-collision');
+  const source=solidSource([
+    {type:'box',center:[-.21,.4,-.23],half:[.32,.4,.06],material:'wall-wood'},
+    {type:'cylinder',a:[-.49,.4,-.18],b:[.16,.5,.08],r0:.08,r1:.04,material:'oak-bark'}
+  ]);
+  const v=new SparseVolume(source),step=.05;
+  v.edit({center:[-.2,.4,0],axis:[0,0,-1],radius:.12,depth:.4,seed:1});
+  for(const state of [v.state,{...v.state,mask:solidComponents(source,v.state)[0].mask}]){
+    const sample=new SparseVolume(source,state),result=collisionBoxes(source,state);
+    const bad:Point3[]=[];
+    for(let i=-13;i<6;i++)for(let j=-1;j<17;j++)for(let k=-8;k<4;k++){
+      const p:Point3=[(i+.5)*step,(j+.5)*step,(k+.5)*step];
+      const covered=result.some(b=>p.every((a,d)=>Math.abs(a-b.center[d])<b.half[d]));
+      if(covered!==(sample.sample(2*i+1,2*j+1,2*k+1)<0))bad.push(p);
+    }
+    expect(bad).toEqual([]);
+  }
+});

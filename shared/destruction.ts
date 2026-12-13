@@ -62,15 +62,20 @@ export function solidCells(r:Pick<SolidRecord,'prop'|'pose'|'source'>):string[]{
  return [...keys];
 }
 export function localDirection(r:Pick<SolidRecord,'prop'|'pose'>,p:Point3):Point3{const q=quaternion(r);return rotate(p,[-q[0],-q[1],-q[2],q[3]]);}
+// All copies of a boulder variant use the same local hull, including its
+// fracture planes. Computing it once per world also keeps aim queries cheap.
+const rockSources=new WeakMap<Point3[],SolidSource>();
 export function sourceFor(prop:Prop,rocks:Point3[][]):SolidSource {
   const d=objectRegistry.get(prop.kind),w=d?.wall,s=d?.slab;
   if(w){if(prop.kind==='wall-log'){const primitives:SolidPrimitive[]=[{type:'box',center:[0,w.height/2,0],half:[w.width/2,w.height/2,.02],material:'oak-bark'}];for(let y=.12;y<w.height;y+=.24)primitives.push({type:'cylinder',a:[-1.5,y,0],b:[1.5,y,0],r0:.15,r1:.15,material:'oak-bark'});return solidSource(primitives);}return solidSource([{type:'box',center:[0,w.height/2,0],half:[w.width/2,w.height/2,w.depth/2],material:d.material??prop.kind}]);}
   if(s)return solidSource([{type:'box',center:[0,s.height/2,0],half:[s.width/2,s.height/2,s.depth/2],material:d!.material!}]);
   if(isTree(prop)){const asset=treeSolidAssets.get(`${prop.kind}-${prop.variant}`);if(!asset)throw new Error(`Missing solid asset ${prop.kind}-${prop.variant}`);return solidSource(asset.primitives);}
   if(prop.kind==='rock'){
-    const points=rocks[prop.variant],planes:number[][]=[];
+    const points=rocks[prop.variant],planes:number[][]=[],cached=rockSources.get(points);
+    if(cached)return cached;
     for(let r=0;r<ROCK_RINGS;r++)for(let j=0;j<ROCK_SEGMENTS;j++){const a=r*(ROCK_SEGMENTS+1)+j,b=a+1,c=a+ROCK_SEGMENTS+1;for(const ids of [[a,b,c],[b,c+1,c]]){const p=points[ids[0]],u=points[ids[1]].map((v,k)=>v-p[k]),v=points[ids[2]].map((v,k)=>v-p[k]),n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]],l=Math.hypot(...n);if(l<1e-8)continue;let normal=n.map(v=>v/l);if(normal.reduce((s,v,i)=>s+v*p[i],0)<0)normal=normal.map(v=>-v);const offset=Math.max(...points.map(p=>normal.reduce((s,v,i)=>s+v*p[i],0)));if(!planes.some(v=>normal.reduce((s,n,i)=>s+n*v[i],0)>.9999))planes.push([...normal,offset]);}}
-    return solidSource([{type:'planes',planes,bounds:[[0,1,2].map(i=>Math.min(...points.map(p=>p[i])))as Point3,[0,1,2].map(i=>Math.max(...points.map(p=>p[i])))as Point3],material:'rock'}]);
+    const rock=solidSource([{type:'planes',planes,bounds:[[0,1,2].map(i=>Math.min(...points.map(p=>p[i])))as Point3,[0,1,2].map(i=>Math.max(...points.map(p=>p[i])))as Point3],material:'rock'}]);
+    rockSources.set(points,rock);return rock;
   }
   if(d?.boxes)return solidSource(d.boxes.map(b=>({type:'box',center:b.center,half:b.size.map(v=>v/2)as Point3,material:d.material??'wall-wood'})));
   const f=d?.fixture;if(f)return solidSource([{type:'box',center:[0,f.height/2,0],half:[f.radius,f.height/2,f.radius],material:'wall-wood'}]);
