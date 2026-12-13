@@ -10,7 +10,7 @@ import {stemSkin,survivingFoliage} from './damaged-foliage';
 import {headBlur,HeadInjuryPerception} from './head-injury';
 import {wallContains} from '../shared/wall-collision';
 import {meshVolumeRegion,mergeVolumeRegions,type VolumeMesh,type VolumeRegion} from '../shared/volume';
-import { mat4 } from 'gl-matrix';
+import {sunCascade} from './sun-cascade';
 import {CHARACTER} from '../shared/character';
 import type { WorldConfig } from '../shared/config';
 import { BASE_CHUNK, VERTEX_FLOATS, type ChunkData } from '../shared/mesh';
@@ -89,6 +89,13 @@ export class IslandRenderer {
   private farOrigin=[0,0];
   private farUniform!:GPUBuffer;
   private farGroup!:GPUBindGroup;
+  private detailBatches=new Map<Mesh,Batch>();
+  private detailUniform!:GPUBuffer;
+  private detailFrame!:GPUBindGroup;
+  private detailShadow!:GPUTexture;
+  private detailSignature='';
+  private detailTime=-Infinity;
+  private shadowPoseRevision=0;
   private shadowBatches=new Map<Mesh,Batch>();
   private propInstances=new WeakMap<Prop,Float32Array>();
   private propRenderInfo=new WeakMap<Prop,PropRenderInfo>();
@@ -186,15 +193,15 @@ export class IslandRenderer {
     result.push(...this.buildScene?.colliders(x,z)??[]);
     return result;
   }
-  get resources() { return { chunks: this.chunks.size, textures: this.textures.length + this.targets.length + 2+(this.impostors?2:0), instanceBatches: this.viewBatchGroups.reduce((n,m)=>n+m.size,0)+this.shadowBatches.size+this.farBatches.size+this.gpuNaturalDraws.length+this.gpuBuiltDraws.length, drawCalls: this.drawCalls, triangles: this.triangles,
+  get resources() { return { chunks: this.chunks.size, textures: this.textures.length + this.targets.length + 3+(this.impostors?2:0), instanceBatches: this.viewBatchGroups.reduce((n,m)=>n+m.size,0)+this.shadowBatches.size+this.detailBatches.size+this.farBatches.size+this.gpuNaturalDraws.length+this.gpuBuiltDraws.length, drawCalls: this.drawCalls, triangles: this.triangles,
     sceneryInstances:this.visibleBatches.reduce((n,b)=>n+b.count,0)+(this.gpuActive?this.gpuStats.view:0),distantTreeInstances:[...this.farBatches.values()].reduce((n,b)=>n+b.count,0),shadowInstances:this.casterBatches.reduce((n,b)=>n+b.count,0)+(this.gpuActive?this.gpuStats.shadow:0),
     sceneSceneryTriangles:this.visibleBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.viewTriangles:0),shadowSceneryTriangles:this.casterBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.shadowTriangles:0),pointLights:this.activePointLights,damagedObjects:this.damaged.size,gpuCulling:Number(this.gpuActive),gpuSceneryBatches:this.gpuNaturalDraws.length+this.gpuBuiltDraws.length,gpuSceneryRebuilds:this.gpuRebuilds,gpuCountSampleAge:this.gpuStats.frame<0?-1:this.frameNumber-this.gpuStats.frame }; }
   get estimatedGpuBytes() {
-    const buffers=new Set<GPUBuffer>([this.uniform,this.lightingUniform,this.postUniform,this.farUniform,this.oceanInstance,this.toolInstance,...this.chipInstances.values(),this.previewInstance,this.previewUniform,...this.materialUniforms].filter(Boolean));
+    const buffers=new Set<GPUBuffer>([this.uniform,this.detailUniform,this.lightingUniform,this.postUniform,this.farUniform,this.oceanInstance,this.toolInstance,...this.chipInstances.values(),this.previewInstance,this.previewUniform,...this.materialUniforms].filter(Boolean));
     const add=(mesh?:Mesh)=>{if(mesh){buffers.add(mesh.vertex);buffers.add(mesh.index);}};
     this.chunks.forEach(c=>{add(c.mesh);add(c.water);buffers.add(c.instance);if(c.mining)buffers.add(c.mining.buffer);});this.meshes.forEach(parts=>parts.forEach(add));this.damaged.forEach(d=>{[d.meshes,...d.lods].flat().forEach(add);if(d.terrainInstance)buffers.add(d.terrainInstance);if(d.skinBuffer)buffers.add(d.skinBuffer);if(d.prediction)buffers.add(d.prediction.buffer);});add(this.waterMesh);
-    [...this.viewBatchGroups.flatMap(m=>[...m.values()]),...this.shadowBatches.values(),...this.farBatches.values()].forEach(b=>buffers.add(b.buffer));
-    const textures=[...this.textures,...this.targets,this.shadowTexture,this.staticShadowTexture,this.impostors?.texture,this.impostors?.surfaceTexture].filter(Boolean);
+    [...this.viewBatchGroups.flatMap(m=>[...m.values()]),...this.shadowBatches.values(),...this.detailBatches.values(),...this.farBatches.values()].forEach(b=>buffers.add(b.buffer));
+    const textures=[...this.textures,...this.targets,this.shadowTexture,this.staticShadowTexture,this.detailShadow,this.impostors?.texture,this.impostors?.surfaceTexture].filter(Boolean);
     let bytes=[...buffers].reduce((n,b)=>n+b.size,0);
     for(const t of textures)for(let level=0;level<t.mipLevelCount;level++)bytes+=Math.max(1,t.width>>level)*Math.max(1,t.height>>level)*t.depthOrArrayLayers*(t.format==='rgba16float'?8:4);
     return bytes+(this.gpuCuller?.estimatedBytes??0)+(this.gpuFrame?.size??0);
@@ -235,6 +242,7 @@ export class IslandRenderer {
       this.context.configure({ device: this.device, format: this.format, alphaMode: 'opaque' });
     }
     this.uniform = this.device.createBuffer({ label: 'Frame', size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.detailUniform=this.device.createBuffer({label:'Close sun cascade',size:256,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.lightingUniform=this.device.createBuffer({label:'Daylight and local lights',size:this.lightingValues.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     const uniformEntry: GPUBindGroupLayoutEntry = { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } };
     const lightingEntry:GPUBindGroupLayoutEntry={binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'uniform'}};
@@ -242,6 +250,8 @@ export class IslandRenderer {
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
       lightingEntry,
+      {binding:4,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:'depth'}},
+      {binding:5,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'uniform'}},
     ] });
     const frameOnlyLayout = this.device.createBindGroupLayout({ entries: [uniformEntry,lightingEntry] });
     this.frameLayout=frameLayout;
@@ -254,6 +264,7 @@ export class IslandRenderer {
       { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '2d-array' } },
     ] });
     this.updateShadows();
+    this.detailFrame=this.device.createBindGroup({layout:frameOnlyLayout,entries:[{binding:0,resource:{buffer:this.detailUniform}},{binding:3,resource:{buffer:this.lightingUniform}}]});
     this.frameOnly = this.device.createBindGroup({ layout: frameOnlyLayout, entries: [{ binding: 0, resource: { buffer: this.uniform } },{binding:3,resource:{buffer:this.lightingUniform}}] });
     progress('Compiling WebGPU pipelines');
     const createModule = async (code: string, label: string) => {
@@ -281,9 +292,9 @@ export class IslandRenderer {
     this.editLayout=this.device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'read-only-storage'}}]});
     const minedModule=await createModule(minedSceneShader,'Mined terrain surface WGSL');
     this.minedPipeline=await this.device.createRenderPipelineAsync({label:'Mined terrain skin',layout:this.device.createPipelineLayout({bindGroupLayouts:[frameLayout,this.materialLayout,this.editLayout]}),vertex:{module:minedModule,entryPoint:'vertexMain',buffers:[vertexLayout,instanceLayout]},fragment:{module:minedModule,entryPoint:'fragmentMain',targets:[{format:'rgba16float'}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil});
-    this.minedShadowPipeline=await this.device.createRenderPipelineAsync({label:'Mined terrain shadows',layout:this.device.createPipelineLayout({bindGroupLayouts:[frameOnlyLayout,this.materialLayout,this.editLayout]}),vertex:{module:minedModule,entryPoint:'shadowVertex',buffers:[vertexLayout,instanceLayout]},fragment:{module:minedModule,entryPoint:'shadowFragment',targets:[]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{...depthStencil,depthBias:2,depthBiasSlopeScale:2}});
+    this.minedShadowPipeline=await this.device.createRenderPipelineAsync({label:'Mined terrain shadows',layout:this.device.createPipelineLayout({bindGroupLayouts:[frameOnlyLayout,this.materialLayout,this.editLayout]}),vertex:{module:minedModule,entryPoint:'shadowVertex',buffers:[vertexLayout,instanceLayout]},fragment:{module:minedModule,entryPoint:'shadowFragment',targets:[]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{...depthStencil,depthBias:2,depthBiasSlopeScale:1.15}});
     const editModule=await createModule(predictedSceneryShader,'Immediate local destruction WGSL'),editLayout=this.device.createPipelineLayout({bindGroupLayouts:[frameLayout,this.materialLayout,this.editLayout]}),editShadowLayout=this.device.createPipelineLayout({bindGroupLayouts:[frameOnlyLayout,this.materialLayout,this.editLayout]});
-    this.editPipelines={};for(const mode of ['shade','equal','depth','shadow'])this.editPipelines[mode]=await this.device.createRenderPipelineAsync({label:'Predicted solid '+mode,layout:mode==='shadow'?editShadowLayout:editLayout,vertex:{module:editModule,entryPoint:mode==='shadow'?'shadowVertex':'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:editModule,entryPoint:mode==='shadow'?'shadowFragment':mode==='depth'?'depthFragment':'fragmentMain',targets:mode==='shadow'?[]:[{format:'rgba16float',writeMask:mode==='depth'?0:GPUColorWrite.ALL}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:mode==='shadow'?{...depthStencil,depthBias:2,depthBiasSlopeScale:2}:mode==='equal'?{...depthStencil,depthWriteEnabled:false,depthCompare:'equal'}:depthStencil});
+    this.editPipelines={};for(const mode of ['shade','equal','depth','shadow'])this.editPipelines[mode]=await this.device.createRenderPipelineAsync({label:'Predicted solid '+mode,layout:mode==='shadow'?editShadowLayout:editLayout,vertex:{module:editModule,entryPoint:mode==='shadow'?'shadowVertex':'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:editModule,entryPoint:mode==='shadow'?'shadowFragment':mode==='depth'?'depthFragment':'fragmentMain',targets:mode==='shadow'?[]:[{format:'rgba16float',writeMask:mode==='depth'?0:GPUColorWrite.ALL}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:mode==='shadow'?{...depthStencil,depthBias:2,depthBiasSlopeScale:1.15}:mode==='equal'?{...depthStencil,depthWriteEnabled:false,depthCompare:'equal'}:depthStencil});
     const previewModule=await createModule(buildPreviewShader,'Building preview WGSL');
     const previewLayout=this.device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'uniform'}}]});
     this.previewUniform=this.device.createBuffer({label:'Build preview tint',size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
@@ -295,9 +306,9 @@ export class IslandRenderer {
       vertex: { module: sceneModule, entryPoint: 'shadowVertex', buffers: [vertexLayout, instanceLayout] },
       fragment: { module: sceneModule, entryPoint: 'shadowFragment', targets: [] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
-      depthStencil: { ...depthStencil, depthBias: 2, depthBiasSlopeScale: 2 },
+      depthStencil: { ...depthStencil, depthBias: 2, depthBiasSlopeScale: 1.15 },
     });
-    this.sceneryShadowPipeline=await this.device.createRenderPipelineAsync({label:'Compact scenery shadows',layout:shadowLayout,vertex:{module:sceneryModule,entryPoint:'shadowVertex',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:sceneryModule,entryPoint:'shadowFragment',targets:[]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{...depthStencil,depthBias:2,depthBiasSlopeScale:2}});
+    this.sceneryShadowPipeline=await this.device.createRenderPipelineAsync({label:'Compact scenery shadows',layout:shadowLayout,vertex:{module:sceneryModule,entryPoint:'shadowVertex',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:sceneryModule,entryPoint:'shadowFragment',targets:[]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{...depthStencil,depthBias:2,depthBiasSlopeScale:1.15}});
     const impostorModule=await createModule(impostorShader,'Distant tree views WGSL');
     const farLayout=this.device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.VERTEX,buffer:{type:'uniform'}}]});
     this.farUniform=this.device.createBuffer({size:32,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
@@ -478,10 +489,13 @@ export class IslandRenderer {
   private updateShadows() {
     const size=qualities[this.quality].shadowSize;
     if(this.shadowSize===size)return;
-    this.shadowTexture?.destroy();this.staticShadowTexture?.destroy();this.shadowSize=size;
+    this.shadowTexture?.destroy();this.staticShadowTexture?.destroy();this.detailShadow?.destroy();this.shadowSize=size;
     this.shadowTexture=this.device.createTexture({label:'Sun shadow',size:[size,size],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
     this.staticShadowTexture=this.device.createTexture({label:'Unchanged shadow casters',size:[size,size],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
-    this.frameGroup=this.device.createBindGroup({layout:this.frameLayout,entries:[{binding:0,resource:{buffer:this.uniform}},{binding:1,resource:this.shadowTexture.createView()},{binding:2,resource:this.device.createSampler({compare:'less-equal',magFilter:'linear',minFilter:'linear'})},{binding:3,resource:{buffer:this.lightingUniform}}]});
+    const n=qualities[this.quality].detailShadowSize;
+    this.detailShadow=this.device.createTexture({label:'Close sun shadows',size:[n,n],format:'depth32float',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+    this.detailSignature='';
+    this.frameGroup=this.device.createBindGroup({layout:this.frameLayout,entries:[{binding:0,resource:{buffer:this.uniform}},{binding:1,resource:this.shadowTexture.createView()},{binding:2,resource:this.device.createSampler({compare:'less-equal',magFilter:'linear',minFilter:'linear'})},{binding:3,resource:{buffer:this.lightingUniform}},{binding:4,resource:this.detailShadow.createView()},{binding:5,resource:{buffer:this.detailUniform}}]});
     this.staticShadowSignature='';
   }
   private resize() {
@@ -579,7 +593,7 @@ export class IslandRenderer {
   private disposeDamage(d:DamageDraw,baseline=true){
     d.terrainInstance?.destroy();d.skinBuffer?.destroy();
     for(const mesh of [d.meshes,...d.lods].flat()){
-      for(const map of [...this.viewBatchGroups,this.shadowBatches]){map.get(mesh)?.buffer.destroy();map.delete(mesh);}
+      for(const map of [...this.viewBatchGroups,this.shadowBatches,this.detailBatches]){map.get(mesh)?.buffer.destroy();map.delete(mesh);}
       if(d.owns&&!mesh.borrowed){mesh.vertex.destroy();mesh.index.destroy();}
     }
     d.prediction?.buffer.destroy();
@@ -606,7 +620,7 @@ export class IslandRenderer {
       terrainInstance:record.prop.kind==='terrain'?this.device.createBuffer({label:'Mined terrain transform',size:32,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST}):undefined});
     this.damageGeometryRevision++;this.scenerySignature='';
   }
-  updateDamagedPose(record:SolidRecord){const d=this.damaged.get(record.id);if(d){d.record=record;this.scenerySignature='';}}
+  updateDamagedPose(record:SolidRecord){const d=this.damaged.get(record.id);if(d){d.record=record;this.scenerySignature='';this.shadowPoseRevision++;}}
   removeDamagedMesh(id:string){const d=this.damaged.get(id);if(!d)return;this.disposeDamage(d);this.damaged.delete(id);this.damageGeometryRevision++;this.scenerySignature='';}
   /** Profiling-only asynchronous count sampling; rendering never waits for it. */
   private sampleGpuScenery(encoder:GPUCommandEncoder,draws:GpuSceneryDraw[]):(()=>void)|undefined {
@@ -684,6 +698,46 @@ export class IslandRenderer {
     }
     batch.instances.set(values,batch.count*11);batch.count++;batch.nearest=Math.min(batch.nearest,distance);
   }
+  /** Cull the small inner cascade independently. Only scan nearby tiles. This
+   * avoids submitting all of the GPU's kilometre-wide indirect batches twice. */
+  private collectDetailCasters(camera:PlayerCamera,drawn:Resident[],planes:Float32Array[],settings:QualitySettings){
+    const [eyeX,eyeY,eyeZ]=camera.position,reach=96+settings.detailShadowRadius;
+    for(const batch of this.detailBatches.values())batch.count=0;
+    const submit=(prop:Prop,id:string,built:boolean)=>{
+      if(prop.kind==='algae'||prop.kind==='grass'||this.buildScene?.edits.get(id)?.removed||this.damaged.has(id))return;
+      const x=prop.x-eyeX,z=prop.z-eyeZ;
+      if(x*x+z*z>reach*reach)return;
+      const info=this.renderInfo(prop,settings,built);
+      if(!sphereInFrustum(planes,x,info.centerY-eyeY,z,info.radius))return;
+      const level=info.tree&&(x*x+z*z>32*32||this.quality==='low')?1:0;
+      const values=this.instance(prop,camera);
+      values[8]=1;values[9]=0;values[10]=1;
+      for(const mesh of info.meshes[level])this.append(mesh,values,true,0,this.detailBatches);
+    };
+    for(const {data,placedProps} of drawn){
+      if(!placedProps?.length)continue;
+      const e=BASE_CHUNK*2**data.level;
+      if(data.x>eyeX+reach||data.x+e<eyeX-reach||data.z>eyeZ+reach||data.z+e<eyeZ-reach)continue;
+      for(const prop of placedProps)if(prop.kind!=='grass'&&prop.kind!=='algae')submit(prop,naturalId(prop),false);
+    }
+    for(const {prop,id} of this.buildScene?.placed.query(eyeX,eyeZ,reach)??[])submit(prop,id,true);
+    for(const {record,meshes} of this.damaged.values()){
+      if(record.removed||record.prop.kind==='terrain')continue;
+      const p=record.pose?.position??[record.prop.x,record.prop.y,record.prop.z];
+      const x=p[0]-eyeX,y=p[1]-eyeY,z=p[2]-eyeZ;
+      if(x*x+z*z>reach*reach)continue;
+      const values=new Float32Array([x,y,z,record.prop.scale,...quaternion(record),1,0,1]);
+      for(const mesh of meshes)this.append(mesh,values,true,0,this.detailBatches);
+    }
+    for(const player of this.remotePlayers){
+      const [x,y,z]=player.feet;
+      if(!sphereInFrustum(planes,x-eyeX,y+1-eyeY,z-eyeZ,1.5))continue;
+      const key=player.posture==='crawl'?'player-crawl':player.posture==='crouch'?'player-crouch':'player-capsule';
+      const values=new Float32Array([x-eyeX,y-eyeY,z-eyeZ,1,0,0,0,1,1,0,1]);
+      for(const mesh of this.meshes.get(key)??[])this.append(mesh,values,true,0,this.detailBatches);
+    }
+    for(const batch of this.detailBatches.values())if(batch.count)this.write(batch.buffer,batch.instances.subarray(0,batch.count*11));
+  }
   render(camera: PlayerCamera, stream: TerrainStream, time: number) {
     if (this.disposed) return;
     if(this.software?.busy){this.ingest(stream);return;}
@@ -700,21 +754,24 @@ export class IslandRenderer {
     this.profiler.endStage('ingest',stage);stage=this.profiler.mark();
     const matrices = camera.matrices(this.size[0] / this.size[1], Math.max(this.distance * 1.5, 5500));
     const daylight=daylightLighting(this.daylightHour),sun=shadowDirection(daylight.primary);
-    const forward = camera.forward, center: [number, number, number] = [forward[0] * 75, -30, forward[2] * 75];
-    const eye: [number, number, number] = [center[0] + sun[0] * 600, center[1] + sun[1] * 600, center[2] + sun[2] * 600];
-    const quality=qualities[this.quality],shadowRadius=quality.shadowRadius;
-    const light = mat4.multiply(mat4.create(), mat4.orthoZO(mat4.create(), -shadowRadius, shadowRadius, -shadowRadius, shadowRadius, 1, 1200), mat4.lookAt(mat4.create(), eye, center, [0, 1, 0]));
-    const lightPlanes=frustumPlanes(light),viewPlanes=frustumPlanes(matrices.vp);
+    const quality=qualities[this.quality];
+    const distant=sunCascade(camera.position,sun,quality.shadowRadius,quality.shadowSize);
+    const detail=sunCascade(camera.position,sun,quality.detailShadowRadius,quality.detailShadowSize);
+    const light=distant.matrix,lightPlanes=distant.planes,viewPlanes=frustumPlanes(matrices.vp);
     this.uniformValues.set(matrices.vp, 0); this.uniformValues.set(matrices.inverse, 16); this.uniformValues.set(light, 32);
     const waterDepth=Math.max(0,(camera.character.waterLevel??camera.position[1])-camera.position[1]);
     this.uniformValues.set([camera.position[0], camera.position[1], camera.position[2], waterDepth], 48);
     this.postValues.set([waterDepth,time,daylight.exposure,0]);this.write(this.postUniform,this.postValues);
     this.activePointLights=packLighting(this.lightingValues,daylight,camera.position,this.buildScene?[...this.buildScene.placed.query(camera.position[0],camera.position[2],128),...[...this.buildScene.edits.values()].filter(r=>r.fall&&!r.removed&&['torch','torch-wall','campfire'].includes(r.prop.kind)).map(r=>this.buildScene!.solid(r.prop,r.id))]:[],quality.pointLights,time);
     this.write(this.lightingUniform,this.lightingValues);
-    this.uniformValues.set([...sun, 1], 52); this.uniformValues.set([time, this.distance, ...this.size], 56);
+    this.uniformValues.set([...sun, distant.texel], 52); this.uniformValues.set([time, this.distance, ...this.size], 56);
     this.uniformValues.set([quality.shadowFilter, this.config.islandSizeMeters, 0, 0], 60);
     new Uint32Array(this.uniformValues.buffer)[63] = this.world.seed;
     this.write(this.uniform, this.uniformValues);
+    this.uniformValues.set(detail.matrix,32);
+    this.uniformValues[55]=detail.texel;
+    this.uniformValues[61]=1/quality.detailShadowRadius;
+    this.write(this.detailUniform,this.uniformValues);
     this.profiler.endStage('frameSetup',stage);stage=this.profiler.mark();
     const drawKeyRevision=`${this.topologyRevision}/${stream.revision}`;
     if(drawKeyRevision!==this.drawKeyRevision) {
@@ -934,9 +991,30 @@ export class IslandRenderer {
       pass.setBindGroup(1,material);pass.setVertexBuffer(0,mesh.vertex);pass.setVertexBuffer(1,draw.batch.instances);pass.setIndexBuffer(mesh.index,mesh.indexFormat);pass.drawIndexedIndirect(draw.batch.indirect,0);this.drawCalls++;
     };
     const drawTerrain=(pass:GPURenderPassEncoder,chunk:Resident,shadow:boolean)=>{pass.setPipeline(chunk.mining?(shadow?this.minedShadowPipeline:this.minedPipeline):(shadow?this.shadowPipeline:this.scenePipeline));if(chunk.mining)pass.setBindGroup(2,chunk.mining.group);draw(pass,chunk.mesh,chunk.instance);};
-    const drawMines=(pass:GPURenderPassEncoder,shadow:boolean)=>{pass.setPipeline(shadow?this.shadowPipeline:this.scenePipeline);for(const d of mines){const p=d.record.prop;if(Math.hypot(p.x-camera.position[0],p.z-camera.position[2])>this.distance+2)continue;for(const mesh of d.meshes)draw(pass,mesh,d.terrainInstance!);}};
-    const staticChanged=!this.cacheStaticShadows||scenerySignature!==this.staticShadowSignature;
-    this.staticShadowSignature=scenerySignature;
+    const drawMines=(pass:GPURenderPassEncoder,shadow:boolean,planes?:Float32Array[])=>{pass.setPipeline(shadow?this.shadowPipeline:this.scenePipeline);for(const d of mines){const p=d.record.prop;if(planes&&!sphereInFrustum(planes,p.x+.5-camera.position[0],p.y+.5-camera.position[1],p.z+.5-camera.position[2],1))continue;if(Math.hypot(p.x-camera.position[0],p.z-camera.position[2])>this.distance+2)continue;for(const mesh of d.meshes)draw(pass,mesh,d.terrainInstance!);}};
+    const geometryKey=`${signature}/${this.quality}/${this.buildScene?.revision??0}/${this.damageGeometryRevision}/${this.shadowPoseRevision}`;
+    const detailKey=geometryKey+'/'+detail.key;
+    // Changes to edited objects and snapped origins are visible immediately.
+    // Wind and moving players have a bounded refresh rate on the close map.
+    if(!this.cacheStaticShadows||detailKey!==this.detailSignature||time-this.detailTime>=1/quality.detailShadowHz||time<this.detailTime){
+      this.detailSignature=detailKey;this.detailTime=time;
+      this.collectDetailCasters(camera,drawn,detail.planes,quality);
+      const pass=encoder.beginRenderPass({label:'Close sun casters',colorAttachments:[],depthStencilAttachment:{
+        view:this.detailShadow.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'}});
+      pass.setPipeline(this.shadowPipeline);pass.setBindGroup(0,this.detailFrame);
+      for(const chunk of shadowChunks){
+        const {x,z,level,minHeight,maxHeight}=chunk.data,e=BASE_CHUNK*2**level;
+        const [min,max]=chunk.renderBounds??[minHeight,maxHeight];
+        if(sphereInFrustum(detail.planes,x+e/2-camera.position[0],(min+max)/2-camera.position[1],z+e/2-camera.position[2],Math.hypot(e,e,max-min)/2))drawTerrain(pass,chunk,true);
+      }
+      drawMines(pass,true,detail.planes);
+      pass.setPipeline(this.sceneryShadowPipeline);
+      for(const b of this.detailBatches.values())if(b.count)draw(pass,b.mesh,b.buffer,b.count,'shadow');
+      pass.end();
+    }
+    const staticKey=geometryKey+'/'+distant.key;
+    const staticChanged=!this.cacheStaticShadows||staticKey!==this.staticShadowSignature;
+    this.staticShadowSignature=staticKey;
     const staticCaster=(batch:{mesh:Mesh})=>batch.mesh.material==='oak-bark'||batch.mesh.material==='birch-bark'||batch.mesh.material==='rock'||batch.mesh.material.startsWith('wall-')||batch.mesh.material.startsWith('wood-')||['brass','canvas-blue','binding','torch-wood','torch-head','linen','iron','brick','ember'].includes(batch.mesh.material);
     if(staticChanged||this.gpuProfiler?.sampling) {
       const pass=encoder.beginRenderPass({label:'Static sun casters',timestampWrites:this.gpuProfiler?.pass(0),colorAttachments:[],depthStencilAttachment:{view:this.staticShadowTexture.createView(),depthClearValue:1,depthLoadOp:staticChanged?'clear':'load',depthStoreOp:'store'}});
@@ -1042,8 +1120,8 @@ export class IslandRenderer {
     this.oceanInstance?.destroy();
     this.toolInstance?.destroy();this.chipInstances.forEach(b=>b.destroy());this.chipInstances.clear();
     this.previewInstance?.destroy();this.previewUniform?.destroy();
-    this.viewBatchGroups.forEach(m=>m.forEach(b=>b.buffer.destroy()));this.shadowBatches.forEach(b=>b.buffer.destroy());this.farBatches.forEach(b=>b.buffer.destroy());this.farUniform?.destroy(); this.materialUniforms.forEach(b => b.destroy());
+    this.viewBatchGroups.forEach(m=>m.forEach(b=>b.buffer.destroy()));this.shadowBatches.forEach(b=>b.buffer.destroy());this.detailBatches.forEach(b=>b.buffer.destroy());this.farBatches.forEach(b=>b.buffer.destroy());this.farUniform?.destroy(); this.materialUniforms.forEach(b => b.destroy());
     this.textures.forEach(t => t.destroy()); this.targets.forEach(t => t.destroy());
-    this.shadowTexture?.destroy();this.staticShadowTexture?.destroy(); this.uniform?.destroy();this.lightingUniform?.destroy();this.postUniform?.destroy(); this.context?.unconfigure(); this.device?.destroy();
+    this.shadowTexture?.destroy();this.staticShadowTexture?.destroy();this.detailShadow?.destroy(); this.uniform?.destroy();this.detailUniform?.destroy();this.lightingUniform?.destroy();this.postUniform?.destroy(); this.context?.unconfigure(); this.device?.destroy();
   }
 }

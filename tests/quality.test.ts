@@ -23,7 +23,7 @@ describe('graphics presets',()=>{
       expect(lodEntries(b.distance,q.treeLod)).toHaveLength(2);
     }
   });
-  it('recreates shadow resources on preset changes and releases the old pair',()=>{
+  it('recreates shadow resources on preset changes and releases the old cascades',()=>{
     const fakeTexture=()=>({destroyed:false,destroy(){this.destroyed=true;},createView(){return {};}}),textures:ReturnType<typeof fakeTexture>[]=[];
     const renderer=new IslandRenderer({}as HTMLCanvasElement,{seed:'quality-test',islandSizeMeters:128})as any;
     renderer.device={createTexture:()=>{const texture=fakeTexture();textures.push(texture);return texture;},createSampler:()=>({}),createBindGroup:()=>({})};
@@ -34,8 +34,8 @@ describe('graphics presets',()=>{
         renderer.quality=quality;renderer.updateShadows();expect(renderer.shadowSize).toBe(qualities[quality].shadowSize);
         const count=textures.length;renderer.updateShadows();expect(textures).toHaveLength(count);
       }
-      expect(textures).toHaveLength(8);expect(textures.slice(0,-2).every(t=>t.destroyed)).toBe(true);
-      expect(textures.slice(-2).every(t=>!t.destroyed)).toBe(true);
+      expect(textures).toHaveLength(12);expect(textures.slice(0,-3).every(t=>t.destroyed)).toBe(true);
+      expect(textures.slice(-3).every(t=>!t.destroyed)).toBe(true);
     }finally{(globalThis as any).GPUTextureUsage=previous;}
   });
 });

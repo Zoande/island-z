@@ -170,22 +170,37 @@ fn transform(v: Vertex) -> Interpolated {
   if(material.flags.w>0.0){let texel=textureSampleGrad(albedo,materialSampler,v.uv,i32(material.tile.x),dx,dy);if(texel.a<material.flags.w){discard;}}
 }
 fn shadow(position: vec3f, normal: vec3f) -> f32 {
-  if (frame.settings.x < 0.5) { return 1.0; }
-  let projected = frame.light * vec4f(position + normal * 0.18, 1.0);
-  let p = projected.xyz / projected.w;
-  let uv = vec2f(p.x * 0.5 + 0.5, -p.y * 0.5 + 0.5);
-  if (any(uv < vec2f(0.003)) || any(uv > vec2f(0.997)) || p.z < 0.0 || p.z > 1.0) { return 1.0; }
-  let size=vec2f(textureDimensions(shadowMap));let texel=1.0/size;
-  if(frame.settings.x<1.5){return textureSampleCompareLevel(shadowMap,shadowSampler,uv,p.z-.0012);}
+  if(frame.settings.x<.5){return 1.0;}
+  // Work in metres per texel on both cascades. The slope bias is applied by
+  // the rasterizer. A fixed depth offset on a 1.2 km frustum loses small props.
+  let local = (detailFrame.light * vec4f(position+normal*detailFrame.sun.w*.42,1.0)).xyz;
+  let border = max(max(abs(local.x),abs(local.y)),length(position)*detailFrame.settings.y);
+  let edge = smoothstep(.72,.975,border);
+  var contact=1.0;
+  if(edge<1.0 && local.z>0.0 && local.z<1.0){
+    contact=filteredShadow(detailShadow,local,detailFrame.sun.w);
+    if(edge<=0.0){return contact;}
+  }
+  let distant = (frame.light * vec4f(position+normal*frame.sun.w*.55,1.0)).xyz;
+  let fade = smoothstep(.87,.99,max(abs(distant.x),abs(distant.y)));
+  if(fade>=1.0 || distant.z<=0.0 || distant.z>=1.0){return 1.0;}
+  return mix(contact,mix(filteredShadow(shadowMap,distant,frame.sun.w),1.0,fade),edge);
+}
+@group(0) @binding(4) var detailShadow:texture_depth_2d;
+@group(0) @binding(5) var<uniform> detailFrame:Frame;
+fn filteredShadow(sunMap:texture_depth_2d,p:vec3f,span:f32)->f32{
+  let uv=p.xy*vec2f(.5,-.5)+vec2f(.5);
+  let depth=p.z-max(.000001,span*.13/1199.0);
+  let size=vec2f(textureDimensions(sunMap));let texel=1.0/size;
+  if(frame.settings.x<1.5){return textureSampleCompareLevel(sunMap,shadowSampler,uv,depth);}
   // Factor the same separable 3x3 bilinear PCF kernel into four lookups.
-  // Kernel coverage, receiver bias, and shadow softness remain unchanged.
   let f=fract(uv*size-.5);let a=(vec2f(2.0)-f)/3.0;let b=(vec2f(1.0)+f)/3.0;
   let lo=-vec2f(1.0)-f+1.0/(vec2f(2.0)-f);
   let hi=vec2f(1.0)-f+f/(vec2f(1.0)+f);
-  return textureSampleCompareLevel(shadowMap,shadowSampler,uv+lo*texel,p.z-.0012)*a.x*a.y
-    +textureSampleCompareLevel(shadowMap,shadowSampler,uv+vec2f(hi.x,lo.y)*texel,p.z-.0012)*b.x*a.y
-    +textureSampleCompareLevel(shadowMap,shadowSampler,uv+vec2f(lo.x,hi.y)*texel,p.z-.0012)*a.x*b.y
-    +textureSampleCompareLevel(shadowMap,shadowSampler,uv+hi*texel,p.z-.0012)*b.x*b.y;
+  return textureSampleCompareLevel(sunMap,shadowSampler,uv+lo*texel,depth)*a.x*a.y
+    +textureSampleCompareLevel(sunMap,shadowSampler,uv+vec2f(hi.x,lo.y)*texel,depth)*b.x*a.y
+    +textureSampleCompareLevel(sunMap,shadowSampler,uv+vec2f(lo.x,hi.y)*texel,depth)*a.x*b.y
+    +textureSampleCompareLevel(sunMap,shadowSampler,uv+hi*texel,depth)*b.x*b.y;
 }
 fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, foliage: f32) -> vec3f {
   let l = frame.sun.xyz; let view = normalize(-position); let h = normalize(l + view);
