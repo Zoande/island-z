@@ -13,6 +13,16 @@ export const terrainQuantize = (v:number) => Math.max(-32767,Math.min(32767,Math
 const cachedBase = new WeakMap<SolidSource,Int16Array>();
 const cachedEdits = new WeakMap<Int16Array,Int16Array>();
 
+type TerrainField=Extract<SolidSource['primitives'][number],{type:'heightfield'}>;
+/** Coordinates are local to the 1 m cell and inside the field's sample halo. */
+export function columnHeight(field:TerrainField,x:number,z:number){
+  const {grid,spacing,heights,bounds}=field,n=grid+1;
+  const u=(x-bounds[0][0])/spacing,v=(z-bounds[0][2])/spacing;
+  const i=Math.floor(u),j=Math.floor(v),offset=j*n+i,f=u-i,g=v-j;
+  const a=heights[offset],b=heights[offset+1],c=heights[offset+n],d=heights[offset+n+1];
+  return f+g<=1?a+(b-a)*f+(c-a)*g:b*(1-g)+d*(f+g-1)+c*(1-f);
+}
+
 /** Sample columns once, respecting the diagonal of the canonical terrain triangles.
  * Vertical distances reproduce that plane exactly under linear interpolation.
  * The sign is negative inside solid material. */
@@ -21,13 +31,9 @@ export function groundBase(source:SolidSource):Int16Array {
   if(cached)return cached;
   const field=source.primitives[0];
   if(field.type!=='heightfield'||!field.terrain)throw Error('Missing ground surface');
-  const {grid,spacing,heights,bounds}=field,n=grid+1;
   const values=new Int16Array(COUNT);
   for(let z=0;z<SIDE;z++)for(let x=0;x<SIDE;x++){
-    const u=(x/GRID-bounds[0][0])/spacing,v=(z/GRID-bounds[0][2])/spacing;
-    const i=Math.floor(u),j=Math.floor(v),offset=j*n+i,f=u-i,g=v-j;
-    const a=heights[offset],b=heights[offset+1],c=heights[offset+n],d=heights[offset+n+1];
-    const h=f+g<=1?a+(b-a)*f+(c-a)*g:b*(1-g)+d*(f+g-1)+c*(1-f);
+    const h=columnHeight(field,x/GRID,z/GRID);
     for(let y=0;y<SIDE;y++)values[x+y*SIDE+z*LAYER]=terrainQuantize(y/GRID-h);
   }
   cachedBase.set(source,values);

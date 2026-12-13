@@ -4,7 +4,9 @@ import {terrainMeshes,terrainId,terrainRecord} from '../shared/terrain-volume';
 import {COUNT,GRID,LAYER,SIDE,groundSamples,groundSample,groundBase,packGround} from '../shared/terrain-field';
 import {actionBrush,type SolidRecord} from '../shared/destruction';
 import {encodeMessage,decodeMessage} from '../shared/network';
-import {SparseVolume} from '../shared/volume';
+import {collisionBoxes} from '../shared/volume-collision';
+import {groundBrush} from '../shared/tools';
+import {primitiveDistance,SparseVolume,VOXEL_SIZE} from '../shared/volume';
 import type {Point3} from '../shared/rocks';
 
 function ground(records:SolidRecord[]=[],height=(x:number,z:number)=>.7) {
@@ -81,5 +83,33 @@ describe('compact world-space ground field',()=>{
     const edited=records.find(c=>c.id===r.id)!;
     expect(edited.revision).toBe(2);
     expect(new SparseVolume(edited.source,edited.volume).distance([.18,.5,.18])).toBeGreaterThan(.05);
+  });
+});
+
+
+describe('ground collision cooking',()=>{
+  it('preserves the complete 10 cm occupancy grid for slopes, cuts and negative cells',()=>{
+    for(const tool of ['hands','pickaxe','shovel'] as const){
+      const center:Point3=[-.05,.65,.95];
+      const field=ground([], (x,z)=>.65+(x-center[0])*.25-(z-center[2])*.3);
+      const brush=groundBrush(tool,center,[0,-.8,-.6],12,[0,0,0]);
+      const {records}=excavate({brush},field);
+      expect(records.length).toBeGreaterThan(1);
+      for(const {source,volume} of records){
+        const boxes=collisionBoxes(source,volume,.1);
+        const scalar=new SparseVolume(source,volume);
+        const expected=new Uint8Array(1000),cooked=new Uint8Array(1000);
+        for(let z=0;z<10;z++)for(let y=0;y<10;y++)for(let x=0;x<10;x++){
+          const p:Point3=[(x+.5)*.1,(y+.5)*.1,(z+.5)*.1];
+          const q=p.map(v=>Math.round(v/VOXEL_SIZE)) as Point3;
+          const i=z*100+y*10+x;
+          expected[i]=+(primitiveDistance(p,source.primitives[0])<=0&&scalar.sample(...q)<0);
+          for(const b of boxes){
+            if(p.every((v,k)=>Math.abs(v-b.center[k])<b.half[k]))cooked[i]++;
+          }
+        }
+        expect(cooked).toEqual(expected);
+      }
+    }
   });
 });

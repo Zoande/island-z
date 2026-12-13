@@ -1,3 +1,4 @@
+import {columnHeight,groundSample,groundSamples} from './terrain-field';
 import {solidRuns} from './solid-runs';
 import {isTimber,timberCollision} from './timber';
 import {SparseVolume,primitiveBounds,primitiveDistance,VOXEL_SIZE,type SolidSource,type VolumeState} from './volume';
@@ -40,8 +41,44 @@ function objectRows(source:SolidSource,state:VolumeState,step:number,ratio:numbe
   return runs;
 }
 
+// The movement and world workers cook identical 10 cm boxes. Every voxel
+// centre is also a native 25 mm sample. Visit each column once, then coalesce
+// consecutive bits directly instead of hashing and sorting every solid sample.
+const pitch=.1, side=10;
+const probes=Array.from({length:side},(_,k)=>(4*k+2)*VOXEL_SIZE);
+function groundRows(source:SolidSource,state:VolumeState){
+  const field=source.primitives[0];
+  if(field.type!=='heightfield'||!field.terrain)throw Error('Missing ground surface');
+  const runs:Runs=new Map(),values=groundSamples(source,state);
+  const mask=new Uint16Array(side);
+  const p:Point3=[0,0,0];
+  for(let z=0;z<side;z++){
+    mask.fill(0);p[2]=probes[z];
+    for(let x=0;x<side;x++){
+      const h=columnHeight(field,(x+.5)*pitch,(z+.5)*pitch);
+      p[0]=probes[x];
+      for(let y=0;y<side&&(y+.5)*pitch<=h;y++){
+        p[1]=probes[y];
+        if(groundSample(values,p)<0)mask[y]|=1<<x;
+      }
+    }
+    for(let y=0;y<side;y++){
+      let row=mask[y];
+      while(row){
+        const x=31-Math.clz32(row&-row);
+        const end=(~row)>>>x;
+        const nx=31-Math.clz32(end&-end);
+        addSpan(runs,x,y,z,nx);
+        row&=~(((1<<nx)-1)<<x);
+      }
+    }
+  }
+  return runs;
+}
+
 /** Greedy row/column coalescing preserves voids in the compound collider. */
 export function collisionBoxes(source:SolidSource,state:VolumeState,step=.05):CollisionBox[]{
+  if(state.soil&&step===pitch)return coalesce(groundRows(source,state),step);
   if(isTimber(source))return timberCollision(source,state);
   const ratio=step/VOXEL_SIZE;
   if(Number.isInteger(ratio)&&ratio>0&&ratio%2===0&&!source.primitives.some(p=>p.type==='heightfield'))
