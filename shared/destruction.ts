@@ -27,7 +27,7 @@ export function sameSolidVolume(a:SolidRecord,b:SolidRecord):boolean{
   if(x.soil!==y.soil&&(!x.soil||!y.soil||x.soil.length!==y.soil.length||x.soil.some((v,i)=>y.soil![i]!==v)))return false;
   if(xk.length!==yk.length||JSON.stringify(x.clips??[])!==JSON.stringify(y.clips??[]))return false;
   for(const key of xk){const p=x.bricks[key],q=y.bricks[key];if(!q||p.length!==q.length)return false;for(let i=0;i<p.length;i++)if(p[i]!==q[i])return false;}
-  const xm=x.mask,ym=y.mask;if(!xm||!ym)return xm===ym;
+  const xm=x.mask,ym=y.mask;if(xm===ym)return true;if(!xm||!ym)return false;
   const mk=Object.keys(xm),nk=Object.keys(ym);if(mk.length!==nk.length)return false;
   for(const key of mk){const p=xm[key],q=ym[key];if(!q||p.length!==q.length)return false;for(let i=0;i<p.length;i++)if(p[i]!==q[i])return false;}
   return true;

@@ -52,3 +52,27 @@ describe('object cut replication',()=>{
     }finally{edits.dispose();}
   },15000);
 });
+
+it('replays a local cut on a moving fragment while retaining its full selection',async()=>{
+  const {solidSource,emptyVolume}=await import('../shared/volume');
+  const {solidComponents}=await import('../shared/solid-components');
+  const {scene}=new BuildStore(config);
+  const source=solidSource([{type:'capsule',material:'birch-bark',a:[0,0,0],b:[0,2,0],r0:.16,r1:.11}]);
+  const mask=solidComponents(source,emptyVolume())[0].mask;
+  const r={id:'log',fragmentOf:'tree',revision:1,source,volume:{...emptyVolume(),mask},
+    prop:{kind:'birch',variant:0,x:0,y:0,z:0,scale:1,rotation:0} as Prop,
+    fall:{persistent:true,started:1,velocity:[0,-1,0] as Point3,angular:[.4,0,.2] as Point3}};
+  scene.applyRecord(r);
+  const brush=actionBrush(r,[0,1,.13],[0,0,-1],false,1,'hatchet');
+  const v=new SparseVolume(source,r.volume,true);
+  expect(v.edit(brush)).toBe(true);
+  expect(v.state.mask).toBe(mask);
+  const next={...r,revision:2,volume:v.state,pose:{position:[2,1,3] as Point3,rotation:[0,0,0,1] as [number,number,number,number]}};
+  const bytes=encodeMessage(solidStroke(next,brush)),wire=decodeMessage(bytes);
+  expect(bytes.byteLength).toBeLessThan(1024);
+  const after=replaySolid(wire,scene);
+  expect(sameSolidSnapshot(next,after!)).toBe(true);
+  expect(after!.volume.mask).toBe(mask);
+  scene.applyRecord({...r,volume:{...r.volume,mask:{}}});
+  expect(replaySolid(wire,scene)).toBeNull();
+});

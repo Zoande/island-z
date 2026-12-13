@@ -105,7 +105,7 @@ export function brushDistance(p:Point3,b:EditBrush):number {
  * has not been edited. Bricks have unique ownership, including negative axes. */
 export class SparseVolume {
   readonly state:VolumeState;
-  constructor(readonly source:SolidSource,state:VolumeState=emptyVolume(),readonly local=false){this.state={version:1,soil:state.soil,bricks:Object.fromEntries(Object.entries(state.bricks).map(([key,values])=>[key,values instanceof Int16Array?values:Int16Array.from(Object.values(values))])),mask:state.mask&&{...state.mask},clips:state.clips?.map(p=>({normal:[...p.normal],offset:p.offset}))};}
+  constructor(readonly source:SolidSource,state:VolumeState=emptyVolume(),readonly local=false){this.state={version:1,soil:state.soil,bricks:Object.fromEntries(Object.entries(state.bricks).map(([key,values])=>[key,values instanceof Int16Array?values:Int16Array.from(Object.values(values))])),mask:state.mask,clips:state.clips?.map(p=>({normal:[...p.normal],offset:p.offset}))};}
   base(p:Point3){let d=this.local?localSourceDistance(this.source,p):sourceDistance(this.source,p);for(const c of this.state.clips??[])d=Math.max(d,dot(p,c.normal)-c.offset);return d;}
   sample(x:number,y:number,z:number){if(this.state.soil)return this.distance([x*VOXEL_SIZE,y*VOXEL_SIZE,z*VOXEL_SIZE]);const c=coordinates(x,y,z),brick=this.state.bricks[c.key];let value=brick?brick[c.index]*DISTANCE_UNIT:quantize(this.base([x*VOXEL_SIZE,y*VOXEL_SIZE,z*VOXEL_SIZE]))*DISTANCE_UNIT;for(const plane of this.state.clips??[])value=Math.max(value,quantize(dot([x*VOXEL_SIZE,y*VOXEL_SIZE,z*VOXEL_SIZE],plane.normal)-plane.offset)*DISTANCE_UNIT);if(value<0&&this.state.mask&&!(this.state.mask[c.key]?.[c.index>>>5]&(1<<(c.index&31))))return VOXEL_SIZE*.5;return value;}
   distance(p:Point3):number {
@@ -162,10 +162,14 @@ export class SparseVolume {
         copied.add(c.key);
       }
       this.state.bricks[c.key][c.index]=value;changed=true;
-      if(repair&&this.state.mask){if(!copied.has('mask:'+c.key)){this.state.mask[c.key]=(this.state.mask[c.key]??new Array(16).fill(0)).slice();copied.add('mask:'+c.key);}this.state.mask[c.key][c.index>>>5]|=1<<(c.index&31);}
+      if(repair&&this.state.mask){
+        // Mining only changes distances. Keep immutable fragment membership
+        // shared across rays, previews and subsequent hits on the same log.
+        if(!copied.has('mask')){this.state.mask={...this.state.mask};copied.add('mask');}
+        if(!copied.has('mask:'+c.key)){this.state.mask[c.key]=(this.state.mask[c.key]??new Array(16).fill(0)).slice();copied.add('mask:'+c.key);}this.state.mask[c.key][c.index>>>5]|=1<<(c.index&31);}
     }
     // A fully repaired brick returns to the implicit source, keeping saves small.
-    if(repair)for(const key of copied){if(key.startsWith('mask:'))continue;const old=this.state.bricks[key];delete this.state.bricks[key];const base=this.brick(key);if(base.every((v,i)=>v===old[i]))delete this.state.bricks[key];else this.state.bricks[key]=old;}
+    if(repair)for(const key of copied){if(key==='mask'||key.startsWith('mask:'))continue;const old=this.state.bricks[key];delete this.state.bricks[key];const base=this.brick(key);if(base.every((v,i)=>v===old[i]))delete this.state.bricks[key];else this.state.bricks[key]=old;}
     return changed;
   }
   ray(origin:Point3,direction:Point3,limit:number):{distance:number;point:Point3;normal:Point3}|null {
