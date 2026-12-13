@@ -22,6 +22,7 @@ import type {WorldConfig} from '../shared/config';
 import type {Point3} from '../shared/rocks';
 import type {WorldPatch} from '../shared/destruction';
 import {solidCells} from '../shared/destruction';
+import {groundRecipients} from './ground-events';
 import {applyBandage,deriveHealthEffects,BODY_PARTS,type BodyPart} from '../shared/health';
 type PlayerRecord={id:string;nickname:string;state:ReturnType<Character['capture']>;selectedSlot?:number};
 type Session={compact:boolean;movement:boolean;seat?:Seat;look?:number;swing?:number;id:string;nickname:string;character:Character;environment:SimulationEnvironment;inventory:InventoryState;selectedSlot:number;lastMovementInput:InputStep['input'];inputs:InputStep[];ack:number;received:number;cells:Set<string>;generation:number;pending:number;inputClockMs:number;lastInputReceivedAt:number;commands:Promise<void>;leaving:boolean;resumeToken?:string};
@@ -35,7 +36,8 @@ export class WorldRuntime {
  private pendingFingerprints=new Map<string,string>();private receipts=new Map<string,{fingerprint:string;result:any}>();
  private islandAgeAtStart=0;
  private falling?:FallingSimulation;private timer?:ReturnType<typeof setInterval>;private last=performance.now();private accumulator=0;private snapshot=0;private checkpoint=0;private saving=false;private closing=false;private durations:number[]=[];private saves=0;private simulationTime=0;
- constructor(config:WorldConfig,directory: string|undefined,readonly emit:(connection:string,message:any)=>void,readonly antiCheatEnabled=true){
+ constructor(config:WorldConfig,directory: string|undefined,readonly emit:(connection:string,message:any)=>void,readonly antiCheatEnabled=true,
+  private readonly multicast?:(connections:string[],message:unknown)=>void){
   this.builds=new BuildStore(config);this.journal=new WorldJournal(directory,this.builds.worldKey);
   // advance() is synchronous. Durable worker replies run strictly between
   // simulation steps. Apply immediately so independent edits share one tick
@@ -57,7 +59,28 @@ export class WorldRuntime {
  private equipHands(s:Session){const item=s.inventory.slots[s.selectedSlot]?.item;s.character.setHands(item,s.inventory.offhand?.item);}
  private rememberReceipt(id:string,fingerprint:string,result:any){this.receipts.set(id,{fingerprint,result});while(this.receipts.size>512)this.receipts.delete(this.receipts.keys().next().value!);}
  private relevant(s:Session,r:any){return solidCells(r).some(k=>s.cells.has(k));}
- private publish(patch:WorldPatch){for(const s of this.sessions.values())for(const r of patch.solids){if(r.removed)s.environment.remove(r.id);else{const collision=this.edits.collision(r.id);if(collision)s.environment.install(r,collision.boxes);}}
+ private publish(patch:WorldPatch){
+   for(const record of patch.solids){
+     if(record.removed){
+       for(const s of this.sessions.values())s.environment.remove(record.id);
+       continue;
+     }
+     const collision=this.edits.collision(record.id);
+     if(collision)for(const s of this.sessions.values())s.environment.install(record,collision.boxes);
+   }
+   if(patch.ground&&!patch.objects?.length&&!patch.removedBuilds.length&&!patch.leveling.length&&
+      !patch.removedLeveling?.length&&!patch.openings.length){
+     // A shared stroke is the common case when friends dig together. Compute
+     // digests once per view, cross the worker boundary once and encode once.
+     const header={...patch,solids:[],ground:undefined,stroke:undefined,objects:undefined,removedLeveling:[]};
+     for(const {connections,solids} of groundRecipients(patch.solids,this.sessions)){
+       const message={type:'world',tick:this.tick,buildRevision:this.builds.revision,
+         patch:header,excavation:groundDelta(patch.ground,solids)};
+       if(this.multicast)this.multicast(connections,message);
+       else for(const id of connections)this.emit(id,message);
+     }
+     return;
+   }
    const cut=patch.stroke&&patch.solids.length===1?solidStroke(patch.solids[0],patch.stroke):undefined;
    for(const [connection,s]of this.sessions){const solids=patch.solids.filter(r=>this.relevant(s,r)),ids=new Set(solids.map(r=>r.id)),removedLeveling=(patch.removedLeveling??[]).filter(id=>{const r=patch.solids.find(v=>v.id===id),o=r?.object??this.builds.scene.placed.get(id)?.prop;return !!o&&s.cells.has(buildCell('position'in o?o.position[0]:o.x,'position'in o?o.position[2]:o.z));});const filtered={...patch,objects:undefined,stroke:undefined,solids,removedBuilds:patch.removedBuilds.filter(id=>ids.has(id)),leveling:patch.leveling.filter(o=>s.cells.has(buildCell(o.position[0],o.position[2]))),removedLeveling,openings:patch.openings.filter(o=>ids.has(o.id)||this.builds.scene.placed.get(o.id)&&s.cells.has(buildCell(this.builds.scene.placed.get(o.id)!.prop.x,this.builds.scene.placed.get(o.id)!.prop.z)))};
    if(s.compact&&cut&&solids.length){

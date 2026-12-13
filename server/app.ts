@@ -8,10 +8,22 @@ import {WorldService} from './world-service';
 export function createWorldServer(configuration:unknown,options:{saveDirectory?:string;origins?:string[];antiCheatEnabled?:boolean}={}){
  const world=resolveWorld(configuration,options.saveDirectory);
  const peers=new Map<string,WebSocket>(),connections=new Map<WebSocket,string>(),alive=new Set<WebSocket>();let service:WorldService|undefined;
- const send=(id:string,m:any)=>{const peer=peers.get(id);if(!peer||peer.readyState!==WebSocket.OPEN)return;if(peer.bufferedAmount>256*1024){if(m.type==='players'||m.type==='motion')return;if(peer.bufferedAmount>8*1024*1024){peer.close(1013,'Slow connection; reconnect to resync');return;}}const bytes=encodeMessage(m);
-   // Limit compressor work to infrequent heavy geometry. Input, movement
-   // and ordinary brush events keep their single small packet.
-   peer.send(bytes,{compress:bytes.length>=4096&&m.type==='world'});};
+ const send=(targets:string|string[],m:any)=>{
+   let bytes:Uint8Array|undefined;
+   for(const id of typeof targets==='string'?[targets]:targets){
+     const peer=peers.get(id);
+     if(!peer||peer.readyState!==WebSocket.OPEN)continue;
+     if(peer.bufferedAmount>256*1024){
+       if(m.type==='players'||m.type==='motion')continue;
+       if(peer.bufferedAmount>8*1024*1024){
+         peer.close(1013,'Slow connection; reconnect to resync');continue;
+       }
+     }
+     bytes??=encodeMessage(m);
+     // No shared compression context or delivery policy across connections.
+     peer.send(bytes,{compress:bytes.length>=4096&&m.type==='world'});
+   }
+ };
  const antiCheatEnabled=options.antiCheatEnabled??true;
  const authority=()=>service??=new WorldService(world,options.saveDirectory,send,antiCheatEnabled);
  const allowed=(origin:string|undefined,host:string|undefined)=>{if(!origin)return !options.origins?.length;try{const u=new URL(origin);return options.origins?.length?options.origins.includes(u.origin):u.host===host;}catch{return false;}};
