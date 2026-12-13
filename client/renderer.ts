@@ -4,7 +4,8 @@ import type {Resource} from '../shared/inventory';
 import {SoftwarePresent} from './software-present';
 import {capsuleGeometry,crouchGeometry,crawlGeometry} from './player-geometry';
 import {naturalId,quaternion,worldPoint,destructionRule,sameSolidVolume,type SolidRecord} from '../shared/destruction';
-import {survivingFoliage} from './damaged-foliage';
+import {isTimber,timberRegions} from '../shared/timber';
+import {stemSkin,survivingFoliage} from './damaged-foliage';
 import {headBlur,HeadInjuryPerception} from './head-injury';
 import {wallContains} from '../shared/wall-collision';
 import {meshVolumeRegion,mergeVolumeRegions,type VolumeMesh,type VolumeRegion} from '../shared/volume';
@@ -40,7 +41,7 @@ import {GpuSceneryCuller,createGpuSceneryFrameBuffer,writeGpuSceneryFrame,type G
 import {qualities,type Quality,type QualitySettings} from './quality';
 
 interface Mesh { vertex: GPUBuffer; index: GPUBuffer; indexFormat:GPUIndexFormat; count: number; material: string;borrowed?:boolean;clipGroup?:GPUBindGroup }
-interface DamageDraw {terrainInstance?:GPUBuffer;record:SolidRecord;meshes:Mesh[];lods:Mesh[][];owns:boolean;prediction?:{base?:DamageDraw;regions:VolumeRegion[];signature:string;buffer:GPUBuffer}}
+interface DamageDraw {skinBuffer?:GPUBuffer;terrainInstance?:GPUBuffer;record:SolidRecord;meshes:Mesh[];lods:Mesh[][];owns:boolean;prediction?:{base?:DamageDraw;regions:VolumeRegion[];signature:string;buffer:GPUBuffer}}
 interface Resident { mining?:{signature:string;buffer:GPUBuffer;group:GPUBindGroup};miningRevision?:string;data: ChunkData; mesh: Mesh; water?: Mesh; instance: GPUBuffer; lastUsed: number; seam?: string; placedProps?: Prop[]; colliders?:CharacterCollider[]; surfaceVertices?: Float32Array; support?: string;renderBounds?:[number,number] }
 interface Batch { mesh: Mesh; buffer: GPUBuffer; capacity: number; instances: Float32Array; count:number; shadow:boolean;nearest:number }
 interface GpuSceneryDraw {mesh:Mesh;batch:GpuSceneryBatch;shadow:boolean;bin:number;level:number;group:string}
@@ -190,7 +191,7 @@ export class IslandRenderer {
   get estimatedGpuBytes() {
     const buffers=new Set<GPUBuffer>([this.uniform,this.lightingUniform,this.postUniform,this.farUniform,this.oceanInstance,this.toolInstance,...this.chipInstances.values(),this.previewInstance,this.previewUniform,...this.materialUniforms].filter(Boolean));
     const add=(mesh?:Mesh)=>{if(mesh){buffers.add(mesh.vertex);buffers.add(mesh.index);}};
-    this.chunks.forEach(c=>{add(c.mesh);add(c.water);buffers.add(c.instance);if(c.mining)buffers.add(c.mining.buffer);});this.meshes.forEach(parts=>parts.forEach(add));this.damaged.forEach(d=>{[d.meshes,...d.lods].flat().forEach(add);if(d.terrainInstance)buffers.add(d.terrainInstance);});add(this.waterMesh);
+    this.chunks.forEach(c=>{add(c.mesh);add(c.water);buffers.add(c.instance);if(c.mining)buffers.add(c.mining.buffer);});this.meshes.forEach(parts=>parts.forEach(add));this.damaged.forEach(d=>{[d.meshes,...d.lods].flat().forEach(add);if(d.terrainInstance)buffers.add(d.terrainInstance);if(d.skinBuffer)buffers.add(d.skinBuffer);if(d.prediction)buffers.add(d.prediction.buffer);});add(this.waterMesh);
     [...this.viewBatchGroups.flatMap(m=>[...m.values()]),...this.shadowBatches.values(),...this.farBatches.values()].forEach(b=>buffers.add(b.buffer));
     const textures=[...this.textures,...this.targets,this.shadowTexture,this.staticShadowTexture,this.impostors?.texture,this.impostors?.surfaceTexture].filter(Boolean);
     let bytes=[...buffers].reduce((n,b)=>n+b.size,0);
@@ -525,32 +526,74 @@ export class IslandRenderer {
       boundaries,shadowBoundaries:tree?settings.treeLod.slice(settings.shadowLodOffset,2):boundaries,meshes:Array.from({length:tree?3:boundaries.length+1},(_,i)=>this.meshes.get(`${stem}-lod${i}`)!)};
     this.propRenderInfo.set(prop,info);return info;
   }
-  /** Commit locally generated preview geometry without waiting for authority.
-   * Keep the current draw while replacement geometry is still being computed. */
+  private cutGroup(regions:VolumeRegion[]){
+    const values=new Float32Array(Math.max(8,regions.length*8));
+    regions.forEach((r,i)=>values.set([...r[0],i===0?regions.length:0,...r[1],0],i*8));
+    const buffer=this.upload(values,GPUBufferUsage.STORAGE,'Object cut regions');
+    const group=this.device.createBindGroup({layout:this.editLayout,entries:[{binding:0,resource:{buffer}}]});
+    return {buffer,group};
+  }
+  private timberSkin(record:SolidRecord,lod:number,group:GPUBindGroup){
+    const key=`${record.prop.kind}-${record.prop.variant}-lod${lod}`;
+    if(!record.volume.mask&&!record.volume.clips?.length){
+      return (this.meshes.get(key)??[]).map(mesh=>({...mesh,borrowed:true,clipGroup:mesh.material.endsWith('-bark')?group:undefined}));
+    }
+    return [
+      ...stemSkin(record,lod).map(g=>({...this.mesh(g),clipGroup:group})),
+      ...survivingFoliage(record,this.treeGeometry.get(key)??[]).map(g=>this.mesh(g)),
+    ];
+  }
+  /** Keep displaying the last complete draw while the worker contours a cut.
+   * Each replacement covers all current edits and starts from the original
+   * skin. A second strike cannot revive or pile up previous patch triangles. */
   predictSolid(record:SolidRecord,additional:VolumeRegion[]=[],geometry?:VolumeMesh[],deferred=false){
     if(deferred)return;
-    const previous=this.damaged.get(record.id);if(!additional.length&&!previous?.prediction)return;
-    const regions=mergeVolumeRegions(additional),signature=JSON.stringify([record.revision,regions,geometry?.length]);if(previous?.prediction?.signature===signature){previous.record=record;return;}
+    const previous=this.damaged.get(record.id);
+    if(!additional.length&&!previous?.prediction&&!record.removed)return;
+    const wood=isTimber(record.source),regions=wood?additional:mergeVolumeRegions(additional);
+    const signature=JSON.stringify([record.revision,regions,geometry?.length]);
+    if(previous?.prediction?.signature===signature&&sameSolidVolume(previous.record,record)){previous.record=record;return;}
     const start=performance.now(),base=previous?.prediction?previous.prediction.base:previous;
     const stages:number[]=[],patchGeometry=geometry??regions.flatMap(region=>meshVolumeRegion(record.source,record.volume,region,stages));
     const meshMs=performance.now()-start;
-    const values=new Float32Array(regions.length*8);regions.forEach((r,i)=>{values.set([...r[0],i===0?regions.length:0,...r[1],0],i*8);});
-    const buffer=this.upload(values,GPUBufferUsage.STORAGE,'Immediate cut regions'),clipGroup=this.device.createBindGroup({layout:this.editLayout,entries:[{binding:0,resource:{buffer}}]});
+    const {buffer,group}=this.cutGroup(regions);
     const intact=this.meshes.get(`${record.prop.kind}${record.prop.aperture?'-'+record.prop.aperture:''}-${record.prop.variant}-lod0`)??[];
-    const skin=(base?.meshes??intact).map(mesh=>({...mesh,borrowed:true,clipGroup:!patchGeometry.length||mesh.material.includes('foliage')||mesh.material==='coconut'?undefined:clipGroup}));
+    const skin=record.removed?[]:wood?this.timberSkin(record,0,group):intact.map(mesh=>({...mesh,borrowed:true,clipGroup:group}));
     if(previous?.prediction)this.disposeDamage(previous,false);
-    this.damaged.set(record.id,{record,owns:true,meshes:[...skin,...patchGeometry.map(m=>this.mesh(m))],lods:[],terrainInstance:record.prop.kind==='terrain'&&patchGeometry.length?this.device.createBuffer({label:'Predicted terrain transform',size:32,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST}):undefined,prediction:{base,regions,signature,buffer}});this.damageGeometryRevision++;this.scenerySignature='';
-    const milliseconds=performance.now()-start;this.predictionTimings.push({id:record.id,revision:record.revision,milliseconds,meshMs,uploadMs:milliseconds-meshMs,stages,frame:this.frameNumber});if(this.predictionTimings.length>300)this.predictionTimings.shift();return milliseconds;
+    this.damaged.set(record.id,{record,owns:true,meshes:[...skin,...patchGeometry.map(m=>this.mesh(m))],lods:[],
+      terrainInstance:record.prop.kind==='terrain'&&patchGeometry.length?this.device.createBuffer({label:'Predicted terrain transform',size:32,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST}):undefined,
+      prediction:{base,regions,signature,buffer}});
+    this.damageGeometryRevision++;this.scenerySignature='';
+    const milliseconds=performance.now()-start;
+    this.predictionTimings.push({id:record.id,revision:record.revision,milliseconds,meshMs,uploadMs:milliseconds-meshMs,stages,frame:this.frameNumber});
+    if(this.predictionTimings.length>300)this.predictionTimings.shift();return milliseconds;
   }
-  private disposeDamage(d:DamageDraw,baseline=true){d.terrainInstance?.destroy();for(const mesh of [d.meshes,...d.lods].flat()){for(const map of [...this.viewBatchGroups,this.shadowBatches]){map.get(mesh)?.buffer.destroy();map.delete(mesh);}if(d.owns&&!mesh.borrowed){mesh.vertex.destroy();mesh.index.destroy();}}d.prediction?.buffer.destroy();if(baseline&&d.prediction?.base)this.disposeDamage(d.prediction.base);}
+  private disposeDamage(d:DamageDraw,baseline=true){
+    d.terrainInstance?.destroy();d.skinBuffer?.destroy();
+    for(const mesh of [d.meshes,...d.lods].flat()){
+      for(const map of [...this.viewBatchGroups,this.shadowBatches]){map.get(mesh)?.buffer.destroy();map.delete(mesh);}
+      if(d.owns&&!mesh.borrowed){mesh.vertex.destroy();mesh.index.destroy();}
+    }
+    d.prediction?.buffer.destroy();
+    if(baseline&&d.prediction?.base)this.disposeDamage(d.prediction.base);
+  }
   /** Drop a speculative cut as soon as authority rejects it. Matching
    * predictions stay visible while the accepted full mesh is rebuilt. */
   reconcileDamagedPrediction(record:SolidRecord){const d=this.damaged.get(record.id);if(!d?.prediction||sameSolidVolume(d.record,record)&&d.record.opening===record.opening&&!!d.record.removed===!!record.removed)return;const base=d.prediction.base;this.disposeDamage(d,false);if(base)this.damaged.set(record.id,base);else this.damaged.delete(record.id);this.damageGeometryRevision++;this.scenerySignature='';}
   setDamagedMesh(record:SolidRecord,geometry:VolumeMesh[],geometryLods:VolumeMesh[][]=[]){
     this.removeDamagedMesh(record.id);const owns=destructionRule(record.prop)?.mode!=='whole';
-    const meshes=owns?[...geometry,...survivingFoliage(record,this.treeGeometry.get(`${record.prop.kind}-${record.prop.variant}-lod0`)??[])].map(g=>this.mesh(g)):this.meshes.get(`${record.prop.kind}-${record.prop.variant}-lod0`)??[];
-    const lods=owns?geometryLods.map((level,i)=>[...level,...survivingFoliage(record,this.treeGeometry.get(`${record.prop.kind}-${record.prop.variant}-lod${Math.min(i+1,2)}`)??[])].map(g=>this.mesh(g))):[];
-    this.damaged.set(record.id,{record,owns,meshes,lods,terrainInstance:record.prop.kind==='terrain'?this.device.createBuffer({label:'Mined terrain transform',size:32,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST}):undefined});this.damageGeometryRevision++;this.scenerySignature='';
+    const clip=isTimber(record.source)?this.cutGroup(timberRegions(record.source,record.volume)):undefined;
+    const meshes=owns?[...(clip?this.timberSkin(record,0,clip.group):[]),...geometry.map(g=>this.mesh(g))]:
+      this.meshes.get(`${record.prop.kind}-${record.prop.variant}-lod0`)??[];
+    const lods=owns?geometryLods.map((level,i)=>[...(clip?this.timberSkin(record,Math.min(i+1,2),clip.group):[]),...level.map(g=>this.mesh(g))]):[];
+    // Near trees can leave the close range without another geometry job.
+    // Reuse the same small cut patch with coarser borrowed canopy meshes.
+    if(clip&&!lods.length)for(const level of [1,2]){
+      lods.push([...this.timberSkin(record,level,clip.group),...meshes.slice(meshes.length-geometry.length).map(m=>({...m,borrowed:true}))]);
+    }
+    this.damaged.set(record.id,{record,owns,meshes,lods,skinBuffer:clip?.buffer,
+      terrainInstance:record.prop.kind==='terrain'?this.device.createBuffer({label:'Mined terrain transform',size:32,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST}):undefined});
+    this.damageGeometryRevision++;this.scenerySignature='';
   }
   updateDamagedPose(record:SolidRecord){const d=this.damaged.get(record.id);if(d){d.record=record;this.scenerySignature='';}}
   removeDamagedMesh(id:string){const d=this.damaged.get(id);if(!d)return;this.disposeDamage(d);this.damaged.delete(id);this.damageGeometryRevision++;this.scenerySignature='';}

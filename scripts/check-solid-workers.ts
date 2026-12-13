@@ -1,8 +1,58 @@
 import {chromium} from 'playwright';
-import {mkdirSync,writeFileSync} from 'node:fs';
-const results:unknown[]=[];
-const browser=await chromium.launch({channel:'chrome',headless:true});const page=await browser.newPage();await page.route('**/stack-check',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><html></html>'}));await page.goto('http://127.0.0.1:5173/stack-check');
+import {createServer} from 'vite';
+import {mkdirSync,writeFileSync,readdirSync} from 'node:fs';
+import {strict as assert} from 'node:assert';
+
+const vite=await createServer({configFile:false,server:{host:'127.0.0.1',port:0,strictPort:false},logLevel:'error'});
+await vite.listen();
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium',args:['--disable-gpu']});
 try{
-for(const kind of ['oak','birch','palm'])for(let i=0;i<(kind==='palm'?3:6);i++){if(process.argv[2]&&process.argv[2]!==`${kind}-${i}`)continue;console.log('Checking',kind,i);const r=await page.evaluate(async({kind,i})=>{const{sourceFor,treeSolidAssets}=await import('/shared/destruction.ts' as any),{SparseVolume}=await import('/shared/volume.ts' as any);treeSolidAssets.set(`${kind}-${i}`,await(await fetch(`/models/${kind}-${i}-solid.json`)).json());const source=sourceFor({kind,x:0,y:0,z:0,scale:1,variant:i,rotation:0},[]),v=new SparseVolume(source);v.edit({center:[0,.5,.2],axis:[0,0,-1],radius:.12,depth:.1,seed:1});return await new Promise(resolve=>{let first:any;const w=new Worker('/client/volume.worker.ts',{type:'module'});w.onmessage=e=>{const r=e.data;if(!r.error&&!first){first={coldMs:r.milliseconds,indices:r.result.reduce((n:any,m:any)=>n+m.indices.length,0)};w.postMessage({id:2,task:'mesh',source,state:v.state,templateUrl:`/models/solids/${kind}-${i}.contour.gz`});return;}w.terminate();resolve(r.error?{error:r.error,stack:r.stack}:{...first,milliseconds:r.milliseconds,colliderIndices:r.colliders.reduce((n:number,m:any)=>n+m.indices.length,0),cache:r.cache,lodIndices:r.lods.map((level:any[])=>level.reduce((n:number,m:any)=>n+m.indices.length,0)),indices:r.result.reduce((n:any,m:any)=>n+m.indices.length,0)});};w.onerror=e=>{w.terminate();resolve({error:e.message});};w.postMessage({id:1,task:'mesh',source,state:v.state,templateUrl:`/models/solids/${kind}-${i}.contour.gz`});});},{kind,i});console.log(r);results.push({kind,variant:i,...r as object});if((r as any).error)throw new Error((r as any).stack??(r as any).error);}
-}finally{await browser.close();}
-mkdirSync('artifacts',{recursive:true});writeFileSync('artifacts/solid-worker-validation.json',JSON.stringify(results,null,2));
+  const variants=readdirSync('public/models').filter(n=>n.endsWith('-solid.json')).map(n=>n.replace('-solid.json',''))
+    .filter(n=>!process.argv[2]||n===process.argv[2]);
+  assert(variants.length);
+  const page=await browser.newPage(),downloads:string[]=[];
+  page.on('request',req=>{if(req.url().includes('/solids/'))downloads.push(req.url());});
+  await page.addInitScript('window.__name = fn => fn');
+  await page.route('**/stack-check',r=>r.fulfill({contentType:'text/html',body:'<!doctype html><html></html>'}));
+  await page.goto(new URL('/stack-check',vite.resolvedUrls!.local[0]).href);
+  const report=await page.evaluate(async list=>{
+    const [destruction,{SparseVolume}]=await Promise.all(['/shared/destruction.ts','/shared/volume.ts'].map(p=>import(p)));
+    const full=new Worker('/client/volume.worker.ts',{type:'module'}),preview=new Worker('/client/prediction.worker.ts',{type:'module'});
+    const send=(worker:Worker,job:unknown)=>new Promise<any>((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Tree worker timed out')),15000);
+      worker.onmessage=e=>{clearTimeout(timer);if(e.data.error)reject(Error(e.data.stack??e.data.error));else resolve(e.data);};
+      worker.onerror=e=>{clearTimeout(timer);reject(Error(e.message));};
+      worker.postMessage(job);
+    });
+    const results=[];
+    try{
+      for(const name of list){
+        const [kind,variant]=name.split('-');
+        destruction.treeSolidAssets.set(name,await(await fetch(`/models/${name}-solid.json`)).json());
+        let record=destruction.recordFor(name,{kind,x:0,y:0,z:0,scale:1,variant:+variant,rotation:0},[]);
+        const first=record.source.primitives[0],x=(first.a[0]+first.b[0])*.5,y=(first.a[1]+first.b[1])*.5;
+        for(let i=0;i<2;i++){
+          const v=new SparseVolume(record.source,record.volume,true);
+          const hit=v.ray([x,y+i*.32,3],[0,0,-1],6);
+          if(!hit)throw Error('No trunk hit on '+name);
+          const brush=destruction.actionBrush(record,hit.point,[0,0,-1],false,i,'axe');
+          const start=performance.now();
+          const prediction=await send(preview,{signature:name+i,record,strokes:[{action:'cut',brush}]});
+          const previewMs=Math.round(performance.now()-start);
+          record=prediction.record;
+          const ready=await send(full,{id:i+1,source:record.source,state:record.volume,task:'mesh',lods:true,templateUrl:`/models/solids/${name}.contour.gz`});
+          const meshes=ready.result;
+          if(!meshes.some((m:any)=>m.material==='wood-interior'&&m.indices.length))throw Error('No exposed wood on '+name);
+          if(!meshes.every((m:any)=>m.vertices.every(Number.isFinite)&&m.indices.every((j:number)=>j<m.vertices.length/16)))throw Error('Bad mesh on '+name);
+          results.push({name,hit:i+1,previewMs,meshMs:Math.round(ready.milliseconds),triangles:meshes.reduce((n:number,m:any)=>n+m.indices.length/3,0),
+            bytes:meshes.reduce((n:number,m:any)=>n+m.indices.byteLength+m.vertices.byteLength,0)});
+        }
+      }
+    }finally{preview.terminate();full.terminate();}
+    return results;
+  },variants);
+  assert.deepEqual(downloads,[]);
+  console.table(report);
+  mkdirSync('artifacts',{recursive:true});
+  writeFileSync('artifacts/solid-worker-validation.json',JSON.stringify({report,downloads},null,2));
+}finally{await browser.close();await vite.close();}

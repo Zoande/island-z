@@ -86,3 +86,40 @@ export function timberCollision(source:SolidSource,state:VolumeState):CollisionB
   }
   return boxes;
 }
+
+/** Tile a long or winding excavation before contouring. Each tile has exclusive
+ * ownership of its faces, including when a player cuts across a negative axis.
+ * Avoid an ever-growing bounding box from trunk to canopy. */
+export function timberRegions(source:SolidSource,state:VolumeState):VolumeRegion[]{
+  const regions=volumeBrickRegions(state,VOXEL_SIZE*2);
+  for(const c of state.clips??[]){
+    // Impact splits are horizontal in tree-local space. Bound their end grain
+    // using the individual stems crossing the split, not the whole canopy.
+    for(const s of source.primitives){
+      if(s.type!=='capsule')continue;
+      const signed=(p:Point3)=>p[0]*c.normal[0]+p[1]*c.normal[1]+p[2]*c.normal[2]-c.offset;
+      const da=signed(s.a),db=signed(s.b),r=Math.max(s.r0,s.r1)+.075;
+      if(Math.min(da,db)>r||Math.max(da,db)<-r)continue;
+      const t=Math.max(0,Math.min(1,-da/(db-da||1))),half=Math.min(1,r/Math.abs(db-da));
+      const p=s.a.map((a,i)=>a+(s.b[i]-a)*t);
+      const h=s.a.map((a,i)=>Math.abs(c.normal[i])>.999?.09:r+Math.abs(s.b[i]-a)*half);
+      if(Math.abs(c.normal[1])>.999)p[1]=c.offset/c.normal[1];
+      regions.push([p.map((v,k)=>v-h[k]) as Point3,p.map((v,k)=>v+h[k]) as Point3]);
+    }
+  }
+  if(!regions.length)return [];
+  const edge=VOXEL_SIZE*48;
+  const tiles=new Map<string,VolumeRegion[]>();
+  for(const [a,b] of regions){
+    const lo=a.map(v=>Math.floor(v/edge+.5)),hi=b.map(v=>Math.ceil(v/edge+.5)-1);
+    for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
+      const origin=[x,y,z].map(v=>(v-.5)*edge),key=x+':'+y+':'+z;
+      const part=tiles.get(key)??[];
+      const lower=a.map((v,i)=>Math.max(v,origin[i])) as Point3,upper=b.map((v,i)=>Math.min(v,origin[i]+edge)) as Point3;
+      if(lower.some((v,i)=>v>=upper[i]-1e-6))continue;
+      part.push([lower,upper]);
+      tiles.set(key,part);
+    }
+  }
+  return [...tiles.values()].flatMap(mergeVolumeRegions);
+}
