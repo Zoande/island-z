@@ -88,7 +88,7 @@ export class BuildScene {
   gradingSignature(x:number,z:number,extent:number):string{return [...this.floors.query(x+extent/2,z+extent/2,extent*.71+7),...this.permanentFloors.query(x+extent/2,z+extent/2,extent*.71+7)].filter(o=>Math.abs(o.position[0]-(x+extent/2))<extent/2+7&&Math.abs(o.position[2]-(z+extent/2))<extent/2+7).map(o=>JSON.stringify(o)).sort().join('|');}
   floorAt(x:number,z:number):boolean {return this.floors.size>0&&this.floors.query(x,z,0).some(o=>{const a=objectDefinition(o.definitionId).slab!;return floorFootprintContains(o.position,o.normal,o.rotation,a.width+.2,a.depth+.2,x,z);});}
   solid(prop:Prop,id:string,object?:BuildObject):BuildSolid {
-    const boxes=boxColliders(prop),collider=boxes?.[0]?.floorPlane?{...boxes[0],kind:'floor' as const}:boxes?.length?{kind:'wall' as const,x:prop.x,z:prop.z,bottom:Math.min(...boxes.map(b=>b.bottom)),top:Math.max(...boxes.map(b=>b.top)),radius:Math.max(...boxes.map(b=>Math.hypot(b.x-prop.x,b.z-prop.z)+b.radius)),wall:boxes[0].wall}:playerCollider(prop,this.rocks[prop.variant]);if(!collider)throw new Error('Object has no physical shape');
+    const boxes=boxColliders(prop),collider=boxes?.length===1&&boxes[0].floorPlane?{...boxes[0],kind:'floor' as const}:boxes?.length?{kind:'wall' as const,x:prop.x,z:prop.z,bottom:Math.min(...boxes.map(b=>b.bottom)),top:Math.max(...boxes.map(b=>b.top)),radius:Math.max(...boxes.map(b=>Math.hypot(b.x-prop.x,b.z-prop.z)+b.radius)),wall:boxes[0].wall}:playerCollider(prop,this.rocks[prop.variant]);if(!collider)throw new Error('Object has no physical shape');
     let shape:ConvexShape;
     if(collider.kind==='floor')shape=propBoxShapes(prop)![0];
     else if(collider.wall){const w=collider.wall;shape=boxShape([prop.x,(collider.top+collider.bottom)/2,prop.z],[w.halfWidth,(collider.top-collider.bottom)/2,w.halfDepth],w.yaw);}
@@ -144,7 +144,13 @@ export class BuildScene {
       for(const c of solid.colliders){
       if(c.kind==='rock')height=Math.max(height,rockSurface(c,x,z)?.height??height);
       if(c.kind==='wall'&&!c.floorPlane&&c.top<=feetY+.5&&wallContains(c,x,z,.32))height=Math.max(height,c.top);
-      if(c.floorPlane&&solid.object){const slab=objectDefinition(solid.object.definitionId).slab!,o=solid.object;if(floorFootprintContains(o.position,o.normal,o.rotation,slab.width+.64,slab.depth+.64,x,z)){const f=c.floorPlane,plane=f.point[1]-(f.normal[0]*(x-f.point[0])+f.normal[2]*(z-f.point[2]))/f.normal[1];if(plane<=feetY+.5)height=Math.max(height,plane);}}
+      if(c.floorPlane){
+        const f=c.floorPlane,dx=x-f.point[0],dz=z-f.point[2];
+        const dy=-(f.normal[0]*dx+f.normal[2]*dz)/f.normal[1],plane=f.point[1]+dy;
+        const along=(axis:Point3)=>Math.abs(axis[0]*dx+axis[1]*dy+axis[2]*dz);
+        if(plane<=feetY+.5&&along(f.xAxis)<=f.halfWidth+.32&&along(f.zAxis)<=f.halfDepth+.32)
+          height=Math.max(height,plane);
+      }
       }
     }
     return height;

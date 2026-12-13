@@ -1,12 +1,11 @@
+import {boxSource,type Box} from './inclined-box';
 import type {Point3} from './rocks';
 import {solidSource,type SolidPrimitive,type SolidSource} from './volume';
 
 /** The same joinery describes the rendered item and the carveable wood.
  * Hardware below the voxel spacing stays attached to the neighbouring board.
  * Structural rails overlap their mortises by at least one native sample. */
-export interface Part {
-  center:Point3;
-  size:Point3;
+export interface Part extends Box {
   material:string;
   bevel?:number;
   axis?:0|1|2;
@@ -19,8 +18,9 @@ export function partsFor(id:string):readonly Part[]|undefined{return pieces.get(
 export function kitSource(id:string){
   const cached=sources.get(id);if(cached)return cached;
   const kit=pieces.get(id);if(!kit)return;
-  const shapes:SolidPrimitive[]=kit.filter(p=>!p.detail).map(({center,size,material,axis})=>{
-    if(axis===undefined)return {type:'box',center,half:size.map(v=>v*.5) as Point3,material};
+  const shapes:SolidPrimitive[]=kit.filter(p=>!p.detail).map(part=>{
+    const {center,size,material,axis}=part;
+    if(axis===undefined)return boxSource(part);
     const a=center.slice() as Point3,b=center.slice() as Point3;
     a[axis]-=size[axis]*.5;b[axis]+=size[axis]*.5;
     const r=size[(axis+1)%3]*.5;
@@ -39,7 +39,9 @@ function kit(id:string){
   };
   const pillow=(x:number,y:number,z:number,w:number,h:number,d:number,material='linen',detail=false)=>
     parts.push({center:[x,y,z],size:[w,h,d],material,soft:true,detail});
-  return {board,pin,pillow};
+  const incline=(axis:0|2,angle:number,x:number,y:number,z:number,w:number,h:number,d:number,material=wood,bevel=.007,detail=false)=>
+    parts.push({center:[x,y,z],size:[w,h,d],material,bevel,detail,incline:{axis,angle}});
+  return {board,pin,pillow,incline};
 }
 const sides=[-1,1];
 {

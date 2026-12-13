@@ -1,3 +1,4 @@
+import {inclinePoint} from './inclined-box';
 import {understorey} from './flora';
 import {isForestSpecies,treeSize} from './species';
 import type {Prop} from './world';
@@ -13,7 +14,7 @@ export function propBoxShapes(prop:Prop):ConvexShape[]|undefined {
   const boxes=objectBoxes(prop);if(!boxes)return;
   const q=orientation(prop.normal??[0,1,0],prop.rotation);
   return boxes.map(b=>{const localCenter=b.center.map(v=>v*prop.scale)as Point3,offset=rotate(localCenter,q),center:[number,number,number]=[prop.x+offset[0],prop.y+offset[1],prop.z+offset[2]],points:Point3[]=[];
-    for(const x of [-b.size[0]/2,b.size[0]/2])for(const y of [-b.size[1]/2,b.size[1]/2])for(const z of [-b.size[2]/2,b.size[2]/2]){const p=rotate([(b.center[0]+x)*prop.scale,(b.center[1]+y)*prop.scale,(b.center[2]+z)*prop.scale],q);points.push([prop.x+p[0],prop.y+p[1],prop.z+p[2]]);}
+    for(const x of [-b.size[0]/2,b.size[0]/2])for(const y of [-b.size[1]/2,b.size[1]/2])for(const z of [-b.size[2]/2,b.size[2]/2]){const corner=inclinePoint([x,y,z],b.incline),p=rotate(corner.map((v,k)=>(b.center[k]+v)*prop.scale)as Point3,q);points.push([prop.x+p[0],prop.y+p[1],prop.z+p[2]]);}
     return {kind:'hull',center,points};
   });
 }

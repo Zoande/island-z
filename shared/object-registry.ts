@@ -1,3 +1,4 @@
+import type {Box as ObjectBox} from './inclined-box';
 import {forestVariants} from './species';
 import {partsFor} from './joinery';
 import {toolIds,toolSpecs,type ToolId} from './tools';
@@ -15,7 +16,7 @@ const inventoryItemDefinitions:readonly InventoryItemDefinition[]=Object.freeze(
 ]);
 export const inventoryItems:ReadonlyMap<string,InventoryItemDefinition>=new Map(inventoryItemDefinitions.map(item=>[item.id,item]));
 export function inventoryItem(id:string):InventoryItemDefinition|undefined{return inventoryItems.get(id);}
-export interface ObjectBox {center:Point3;size:Point3}
+export type {Box as ObjectBox} from './inclined-box';
 export interface ObjectVariant {kind:Prop['kind'];model:number;scale:number}
 export interface ObjectDefinition {
   readonly id:string;readonly label:string;readonly family:'rock'|'tree'|'wall'|'fixture'|'floor'|'roof'|'furniture'|'attachment';
@@ -54,7 +55,7 @@ definitions.push(
 );
 for(const d of definitions){const voxel=['rock','tree','wall','roof'].includes(d.family);Object.assign(d,{destruction:{mode:voxel?'voxel':'whole',hardness:d.family==='rock'||d.id.includes('stone')?2.5:d.id.includes('brick')?2:1,repairable:['wall','roof','floor','furniture'].includes(d.family),tree:d.family==='tree'}});}
 /** Stable save/network IDs. New object types register dimensions, assets and rules here. */
-export const objectRegistry:ReadonlyMap<string,ObjectDefinition>=new Map(definitions.map(definition=>[definition.id,Object.freeze({...definition,variants:Object.freeze(definition.variants.map(v=>Object.freeze(v))),wall:definition.wall&&Object.freeze(definition.wall),slab:definition.slab&&Object.freeze(definition.slab),boxes:definition.boxes&&Object.freeze(definition.boxes.map(b=>Object.freeze({center:Object.freeze(b.center)as unknown as Point3,size:Object.freeze(b.size)as unknown as Point3}))),fixture:definition.fixture&&Object.freeze(definition.fixture),light:definition.light&&Object.freeze({...definition.light,color:Object.freeze(definition.light.color),offset:definition.light.offset&&Object.freeze(definition.light.offset)})})]));
+export const objectRegistry:ReadonlyMap<string,ObjectDefinition>=new Map(definitions.map(definition=>[definition.id,Object.freeze({...definition,variants:Object.freeze(definition.variants.map(v=>Object.freeze(v))),wall:definition.wall&&Object.freeze(definition.wall),slab:definition.slab&&Object.freeze(definition.slab),boxes:definition.boxes&&Object.freeze(definition.boxes.map(b=>Object.freeze({incline:b.incline&&Object.freeze(b.incline),center:Object.freeze(b.center)as unknown as Point3,size:Object.freeze(b.size)as unknown as Point3}))),fixture:definition.fixture&&Object.freeze(definition.fixture),light:definition.light&&Object.freeze({...definition.light,color:Object.freeze(definition.light.color),offset:definition.light.offset&&Object.freeze(definition.light.offset)})})]));
 export const hotbarSlots:readonly(readonly string[]|null)[]=Object.freeze([
   ['rock'],['tree'],['wall-wood','wall-stone','wall-log','wall-brick'],['floor-wood','floor-stone'],['roof-wood','roof-stone'],['torch','torch-wall','campfire'],['bed','table','crafting-desk','chair'],['door-wood','door-reinforced','window'],null,
 ].map(group=>group&&Object.freeze(group)));

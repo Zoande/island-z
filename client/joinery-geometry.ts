@@ -72,6 +72,11 @@ export function partGeometry(part:Part,seed:number){
     }
     return poseGeometry(cloth,center,quat.create());
   }
+  if(part.incline){
+    const q=quat.create(),{axis,angle}=part.incline;
+    if(axis===0)quat.rotateX(q,q,angle);else quat.rotateZ(q,q,angle);
+    return poseGeometry(dressedBoard({...part,center:[0,0,0]},seed),center,q);
+  }
   return dressedBoard(part,seed);
 }
 
