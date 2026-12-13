@@ -15,7 +15,7 @@ const quality=option('quality','low');
 const hour=Number(option('hour','9')),age=Number(option('age','60'));
 const size=Number(option('size','4096')),width=Number(option('width','1200')),height=Number(option('height','690'));
 const seed=option('seed','island-z');
-if(!['lodge','workshop','shore','summit','beach','meadow','overlook'].includes(view)||!['low','medium','high'].includes(quality)
+if(!['crew','lodge','workshop','shore','summit','beach','meadow','overlook'].includes(view)||!['low','medium','high'].includes(quality)
   ||![hour,age,size,width,height].every(Number.isFinite))throw Error('Invalid landscape fixture');
 const name='artifacts/'+view+'-'+quality+'-'+hour+'-'+age;
 const saves=mkdtempSync(join(tmpdir(),'island-landscape-'));
@@ -49,18 +49,25 @@ try{
     game.building.update=()=>{};
     document.getElementById('app')!.style.display='none';
     const [x,z]=world.landing(),s=world.relief.cove.scale;
-    const poses:Record<string,number[]>={lodge:[5.6,10.96,3.07,-.575,-.034],
+    const poses:Record<string,number[]>={crew:[1.065,6.69,2.38,-.15,-.119],lodge:[5.6,10.96,3.07,-.575,-.034],
       workshop:[2.17,.728,2.52,-1.189,-.298],shore:[0,0,1.968,0,-.04],
       overlook:[60,-39,14,-.59,-.22],beach:[-10,-24,1.65,-.35,.03],
       summit:[182,-980,65,-.52,-.04],meadow:[93,-314,1.67,-.10,.12]};
     const [u,v,h,yaw,pitch]=poses[view];
-    const built=view==='lodge'||view==='workshop';
+    const built=view==='crew'||view==='lodge'||view==='workshop';
     const px=x+u*(built?1:s),pz=z+v*(built?1:s);
     const scene=game.building.scene,ground=scene.terrain(x,z).height;
     if(built)for(const obj of objects){
       const [u,h,v]=obj.position;
       obj.position=[x+u,ground+.838+h,z+v];
       scene.add(obj);
+    }
+    if(view==='crew'){
+      renderer.remotePlayers=[
+        {id:'p0',nickname:'Rowan',feet:[x+.79,ground+.838,z+3.68],tool:'pickaxe',grounded:true,yaw:3.39,pitch:.06},
+        {id:'p1',nickname:'Aster',feet:[x-.27,ground+.838,z+2.52],tool:'axe',grounded:true,yaw:2.72,pitch:-.04},
+        {id:'p2',nickname:'Fenn',feet:[x+2.09,ground+.838,z+2.85],grounded:true,yaw:-.58,pitch:-.22,posture:'crouch'},
+      ];
     }
     camera.position.set([px,(built?ground:scene.terrain(px,pz).height)+h,pz]);
     camera.yaw=yaw;camera.pitch=pitch;

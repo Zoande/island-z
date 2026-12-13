@@ -9,7 +9,9 @@ import {WorkEffects,chipLimit} from './work-effects';
 import {toolGeometry,chipGeometry} from './tool-geometry';
 import type {Resource} from '../shared/inventory';
 import {SoftwarePresent} from './software-present';
-import {capsuleGeometry,crouchGeometry,crawlGeometry} from './player-geometry';
+import {SurvivorAnimation} from './player-geometry';
+import {survivorGeometry,crewColors} from './survivor-geometry';
+import type {RemotePlayer} from './remote-player-timeline';
 import {naturalId,quaternion,worldPoint,toolMode,carvedSurface,sameSolidVolume,type SolidRecord} from '../shared/destruction';
 import {isTimber,timberRegions} from '../shared/timber';
 import {stemSkin,survivingFoliage} from './damaged-foliage';
@@ -114,7 +116,9 @@ export class IslandRenderer {
   private damaged=new Map<string,DamageDraw>();private treeGeometry=new Map<string,GeometryData[]>();private damageVisibility='';private damageVisibilityRevision='';private damageGeometryRevision=0;
   private scenerySignature='';
   private visibleBatches:Batch[]=[];
-  remotePlayers:{id:string;nickname:string;feet:[number,number,number];posture?:'stand'|'crouch'|'crawl'}[]=[];private labels=new Map<string,HTMLElement>();
+  private crew=new SurvivorAnimation();
+  private crewBatches=new Map<Mesh,Batch>();
+  remotePlayers:RemotePlayer[]=[];private labels=new Map<string,HTMLElement>();
   buildScene?:BuildScene;
   private perception?:HeadInjuryPerception;private visionBlur=-1;
   buildPreview:{prop:Prop;valid:boolean;motion:number}|null=null;
@@ -201,14 +205,14 @@ export class IslandRenderer {
     result.push(...this.buildScene?.colliders(x,z)??[]);
     return result;
   }
-  get resources() { return { chunks: this.chunks.size, textures: this.textures.length + this.targets.length + 3+(this.impostors?2:0), instanceBatches: this.viewBatchGroups.reduce((n,m)=>n+m.size,0)+this.shadowBatches.size+this.detailBatches.size+this.farBatches.size+this.gpuNaturalDraws.length+this.gpuBuiltDraws.length, drawCalls: this.drawCalls, triangles: this.triangles,
+  get resources() { return { chunks: this.chunks.size, textures: this.textures.length + this.targets.length + 3+(this.impostors?2:0), instanceBatches: this.viewBatchGroups.reduce((n,m)=>n+m.size,0)+this.shadowBatches.size+this.crewBatches.size+this.detailBatches.size+this.farBatches.size+this.gpuNaturalDraws.length+this.gpuBuiltDraws.length, drawCalls: this.drawCalls, triangles: this.triangles,
     sceneryInstances:this.visibleBatches.reduce((n,b)=>n+b.count,0)+(this.gpuActive?this.gpuStats.view:0),distantTreeInstances:[...this.farBatches.values()].reduce((n,b)=>n+b.count,0),shadowInstances:this.casterBatches.reduce((n,b)=>n+b.count,0)+(this.gpuActive?this.gpuStats.shadow:0),
     sceneSceneryTriangles:this.visibleBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.viewTriangles:0),shadowSceneryTriangles:this.casterBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.shadowTriangles:0),pointLights:this.activePointLights,damagedObjects:this.damaged.size,gpuCulling:Number(this.gpuActive),gpuSceneryBatches:this.gpuNaturalDraws.length+this.gpuBuiltDraws.length,gpuSceneryRebuilds:this.gpuRebuilds,gpuCountSampleAge:this.gpuStats.frame<0?-1:this.frameNumber-this.gpuStats.frame }; }
   get estimatedGpuBytes() {
     const buffers=new Set<GPUBuffer>([this.uniform,this.detailUniform,this.lightingUniform,this.postUniform,this.farUniform,this.oceanInstance,this.toolInstance,...this.chipInstances.values(),this.previewInstance,this.previewUniform,...this.materialUniforms].filter(Boolean));
     const add=(mesh?:Mesh)=>{if(mesh){buffers.add(mesh.vertex);buffers.add(mesh.index);}};
     this.chunks.forEach(c=>{add(c.mesh);add(c.water);buffers.add(c.instance);if(c.mining)buffers.add(c.mining.buffer);});this.meshes.forEach(parts=>parts.forEach(add));this.damaged.forEach(d=>{[d.meshes,...d.lods].flat().forEach(add);if(d.terrainInstance)buffers.add(d.terrainInstance);if(d.skinBuffer)buffers.add(d.skinBuffer);if(d.prediction)buffers.add(d.prediction.buffer);});add(this.waterMesh);
-    [...this.viewBatchGroups.flatMap(m=>[...m.values()]),...this.shadowBatches.values(),...this.detailBatches.values(),...this.farBatches.values()].forEach(b=>buffers.add(b.buffer));
+    [...this.viewBatchGroups.flatMap(m=>[...m.values()]),...this.shadowBatches.values(),...this.detailBatches.values(),...this.crewBatches.values(),...this.farBatches.values()].forEach(b=>buffers.add(b.buffer));
     const textures=[...this.textures,...this.targets,this.shadowTexture,this.staticShadowTexture,this.detailShadow,this.impostors?.texture,this.impostors?.surfaceTexture].filter(Boolean);
     let bytes=[...buffers].reduce((n,b)=>n+b.size,0);
     for(const t of textures)for(let level=0;level<t.mipLevelCount;level++)bytes+=Math.max(1,t.width>>level)*Math.max(1,t.height>>level)*t.depthOrArrayLayers*(t.format==='rgba16float'?8:4);
@@ -422,9 +426,6 @@ export class IslandRenderer {
     const bakePipeline=await this.device.createRenderPipelineAsync({label:'Bake distant tree surfaces',layout:sceneLayout,vertex:{module:bakeModule,entryPoint:'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:bakeModule,entryPoint:'fragmentMain',targets:[{format:'rgba8unorm'},{format:'rgba8unorm'}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil});
     await this.impostors.bake(48,bakePipeline,this.frameLayout,this.shadowTexture,this.materials,this.lightingUniform);
     this.assertActive();
-    this.meshes.set('player-capsule',[this.mesh(capsuleGeometry())]);
-    this.meshes.set('player-crouch',[this.mesh(crouchGeometry())]);
-    this.meshes.set('player-crawl',[this.mesh(crawlGeometry())]);
     this.waterMesh = this.mesh(oceanMesh());
     this.oceanInstance = this.upload(new Float32Array([0,0,0,1,0,0,0,1]),GPUBufferUsage.VERTEX,'Ocean anchor');
     this.resize();
@@ -487,6 +488,12 @@ export class IslandRenderer {
         { binding: 5, resource: (name === 'terrain' ? groundNormal : normal).createView({ dimension: '2d-array' }) },
       ] }));
     };
+    const {width,height,data}=crewColors;
+    const wardrobe=this.device.createTexture({label:'Islander palettes',size:[width,height,1],
+      format:'rgba8unorm-srgb',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
+    this.device.queue.writeTexture({texture:wardrobe},data,{bytesPerRow:width*4},[width,height,1]);
+    this.textures.push(wardrobe);
+    add('crew',wardrobe,flat,[0,0,1,1],[8,1,0,0]);
     add('terrain', terrain, terrainNormal, [0, 0, 1, 1], [0, 1, 0, 0]);
     add('rock', terrain, terrainNormal, [3, 7, 1, 1], [3, 1, 0, 0]);
     add('oak-bark', bark, barkNormal, [0, 0, 1, 1], [1, 1, 0, 0]);
@@ -799,14 +806,27 @@ export class IslandRenderer {
       const values=new Float32Array([x,y,z,record.prop.scale,...quaternion(record),1,0,1]);
       for(const mesh of meshes)this.append(mesh,values,true,0,this.detailBatches);
     }
+    for(const batch of this.detailBatches.values())if(batch.count)this.write(batch.buffer,batch.instances.subarray(0,batch.count*11));
+  }
+  // The crew moves independently of static visibility. Reuse its small set
+  // of transforms in both the opaque pass and the sun maps.
+  private prepareCrew(camera:PlayerCamera,lightPlanes:Float32Array[],now:number){
+    for(const batch of this.crewBatches.values())batch.count=0;
     for(const player of this.remotePlayers){
       const [x,y,z]=player.feet;
-      if(!sphereInFrustum(planes,x-eyeX,y+1-eyeY,z-eyeZ,1.5))continue;
-      const key=player.posture==='crawl'?'player-crawl':player.posture==='crouch'?'player-crouch':'player-capsule';
-      const values=new Float32Array([x-eyeX,y-eyeY,z-eyeZ,1,0,0,0,1,1,0,1]);
-      for(const mesh of this.meshes.get(key)??[])this.append(mesh,values,true,0,this.detailBatches);
+      const distance=Math.hypot(x-camera.position[0],z-camera.position[2]);
+      if(!camera.visible(x,y+1,z,1.67,256)&&
+         !sphereInFrustum(lightPlanes,x-camera.position[0],y+1-camera.position[1],z-camera.position[2],1.67))continue;
+      const far=distance>26;
+      this.crew.pose(player,camera.position,now,far,(joint,values)=>{
+        const key='crew-'+joint+(far?'-far':'');
+        let mesh=this.meshes.get(key)?.[0];
+        if(!mesh){mesh=this.mesh(survivorGeometry(joint,far));this.meshes.set(key,[mesh]);}
+        this.append(mesh,values,false,distance,this.crewBatches);
+      });
     }
-    for(const batch of this.detailBatches.values())if(batch.count)this.write(batch.buffer,batch.instances.subarray(0,batch.count*11));
+    for(const batch of this.crewBatches.values())if(batch.count)
+      this.write(batch.buffer,batch.instances.subarray(0,batch.count*11));
   }
   render(camera: PlayerCamera, stream: TerrainStream, time: number) {
     if (this.disposed) return;
@@ -982,7 +1002,7 @@ export class IslandRenderer {
     const gpuMode=this.gpuCullingEnabled&&!!this.gpuCuller&&hp>=10;
     this.gpuActive=gpuMode;
     if(gpuMode)this.prepareGpuScenery(drawn,signature,damageVisibility,camera);
-    const scenerySignature=`${gpuMode}/${signature}/${camera.position.join(',')}/${camera.yaw}/${camera.pitch}/${this.quality}/${sun.join(',')}/${this.size.join(',')}/${this.frontToBack}/${this.buildScene?.revision??0}/${this.damageGeometryRevision}/${this.perception.signature}/${this.remotePlayers.map(p=>p.id+':'+p.feet.join(',')+':'+(p.posture??'stand')).join(';')}`;
+    const scenerySignature=`${gpuMode}/${signature}/${camera.position.join(',')}/${camera.yaw}/${camera.pitch}/${this.quality}/${sun.join(',')}/${this.size.join(',')}/${this.frontToBack}/${this.buildScene?.revision??0}/${this.damageGeometryRevision}/${this.perception.signature}`;
     const sceneryChanged=scenerySignature!==this.scenerySignature;
     this.scenerySignature=scenerySignature;
     if(sceneryChanged) {
@@ -1020,7 +1040,6 @@ export class IslandRenderer {
     }
     }
     }
-    for(const player of this.remotePlayers){const [x,y,z]=player.feet,posture=player.posture??'stand',height=posture==='crawl'?1.05:posture==='crouch'?1.5:CHARACTER.height,distance=Math.hypot(x-camera.position[0],z-camera.position[2]);if(camera.visible(x,y+height/2,z,height/2+.32,256)){const values=new Float32Array([x-camera.position[0],y-camera.position[1],z-camera.position[2],1,0,0,0,1,1,0,1]),geometryKey=posture==='crawl'?'player-crawl':posture==='crouch'?'player-crouch':'player-capsule';for(const mesh of this.meshes.get(geometryKey)??[])this.append(mesh,values,false,distance);}}
     if(!gpuMode)for(const solid of this.buildScene?.placed.query(camera.position[0],camera.position[2],settings.trees)??[]) {
       if(this.buildScene?.edits.get(solid.id)?.removed||this.damaged.has(solid.id))continue;
       const prop=solid.prop,distance=Math.hypot(prop.x-camera.position[0],prop.z-camera.position[2]),info=this.renderInfo(prop,settings,true),x=prop.x-camera.position[0],y=info.centerY-camera.position[1],z=prop.z-camera.position[2];
@@ -1034,9 +1053,10 @@ export class IslandRenderer {
     this.visibleBatches=this.viewBatchGroups.flatMap(m=>[...m.values()].filter(b=>b.count).sort((a,b)=>this.frontToBack?a.nearest-b.nearest:0));
     this.casterBatches=[...this.shadowBatches.values()].filter(b=>b.count);
     }
-    const ids=new Set(this.remotePlayers.map(p=>p.id));for(const [id,label]of this.labels)if(!ids.has(id)){label.remove();this.labels.delete(id);}
-    const vp=camera.matrices(this.size[0]/this.size[1],this.distance).vp;for(const player of this.remotePlayers){let label=this.labels.get(player.id);if(!label){label=document.createElement('span');label.className='player-nickname';document.body.append(label);this.labels.set(player.id,label);}label.textContent=player.nickname;const labelOffset=(player.posture==='crawl'?1.05:player.posture==='crouch'?1.5:CHARACTER.height)+.3,p=[player.feet[0]-camera.position[0],player.feet[1]+labelOffset-camera.position[1],player.feet[2]-camera.position[2]],w=vp[3]*p[0]+vp[7]*p[1]+vp[11]*p[2]+vp[15],x=vp[0]*p[0]+vp[4]*p[1]+vp[8]*p[2]+vp[12],y=vp[1]*p[0]+vp[5]*p[1]+vp[9]*p[2]+vp[13];label.hidden=w<=0||Math.abs(x)>w||Math.abs(y)>w;label.style.left=(x/w*.5+.5)*innerWidth+'px';label.style.top=(-y/w*.5+.5)*innerHeight+'px';}
+    const ids=new Set(this.remotePlayers.map(p=>p.id));this.crew.prune(ids);for(const [id,label]of this.labels)if(!ids.has(id)){label.remove();this.labels.delete(id);}
+    const vp=camera.matrices(this.size[0]/this.size[1],this.distance).vp;for(const player of this.remotePlayers){let label=this.labels.get(player.id);if(!label){label=document.createElement('span');label.className='player-nickname';document.body.append(label);this.labels.set(player.id,label);}if(label.textContent!==player.nickname)label.textContent=player.nickname;const labelOffset=(player.posture==='crawl'?1.05:player.posture==='crouch'?1.5:CHARACTER.height)+.3,p=[player.feet[0]-camera.position[0],player.feet[1]+labelOffset-camera.position[1],player.feet[2]-camera.position[2]],w=vp[3]*p[0]+vp[7]*p[1]+vp[11]*p[2]+vp[15],x=vp[0]*p[0]+vp[4]*p[1]+vp[8]*p[2]+vp[12],y=vp[1]*p[0]+vp[5]*p[1]+vp[9]*p[2]+vp[13];label.hidden=w<=0||w>52||Math.abs(x)>w||Math.abs(y)>w;if(label.hidden)continue;label.style.left=(x/w*.5+.5)*innerWidth+'px';label.style.top=(-y/w*.5+.5)*innerHeight+'px';}
     this.profiler.endStage('scenery',stage);stage=this.profiler.mark();
+    this.prepareCrew(camera,detail.planes,time);
     if(sceneryChanged)for (const batch of [...this.visibleBatches,...this.casterBatches])this.write(batch.buffer,batch.instances.subarray(0,batch.count*11));
     this.profiler.endStage('instanceUpload',stage);stage=this.profiler.mark();
     const encoder = this.device.createCommandEncoder();this.gpuProfiler?.begin(this.frameNumber);
@@ -1089,6 +1109,7 @@ export class IslandRenderer {
       drawMines(pass,true,detail.planes);
       pass.setPipeline(this.sceneryShadowPipeline);
       for(const b of this.detailBatches.values())if(b.count)draw(pass,b.mesh,b.buffer,b.count,'shadow');
+      for(const b of this.crewBatches.values())if(b.count)draw(pass,b.mesh,b.buffer,b.count,'shadow');
       pass.end();
     }
     const staticKey=geometryKey+'/'+distant.key;
@@ -1110,6 +1131,7 @@ export class IslandRenderer {
     const shadow = encoder.beginRenderPass({ label: 'Moving sun casters', timestampWrites:this.gpuProfiler?.pass(1),colorAttachments: [], depthStencilAttachment: { view: this.shadowTexture.createView(), depthLoadOp: 'load', depthStoreOp: 'store' } });
     shadow.setPipeline(this.shadowPipeline); shadow.setBindGroup(0, this.frameOnly);
     shadow.setPipeline(this.sceneryShadowPipeline);
+    for(const b of this.crewBatches.values())if(b.count)draw(shadow,b.mesh,b.buffer,b.count,'shadow');
     for (const batch of this.casterBatches)if(!staticCaster(batch))draw(shadow, batch.mesh, batch.buffer, batch.count,'shadow');
     for(const draw of gpuDraws)if(draw.shadow&&!staticCaster(draw))drawGpu(shadow,draw);
     shadow.end();
@@ -1123,10 +1145,12 @@ export class IslandRenderer {
     }
     if(this.depthPrepass){
       opaque.setPipeline(this.sceneryDepthPipeline);
+      for(const b of this.crewBatches.values())if(b.count)draw(opaque,b.mesh,b.buffer,b.count,'depth');
       for(const batch of this.visibleBatches)if(batch.mesh.material!=='torch-flame'&&!batch.mesh.material.endsWith('lod3'))draw(opaque,batch.mesh,batch.buffer,batch.count,'depth');
       for(const draw of gpuDraws)if(!draw.shadow&&draw.mesh.material!=='torch-flame')drawGpu(opaque,draw);
     }
     opaque.setPipeline(this.depthPrepass?this.sceneryEqualPipeline:this.sceneryPipeline);
+    for(const b of this.crewBatches.values())if(b.count)draw(opaque,b.mesh,b.buffer,b.count,this.depthPrepass?'equal':'shade');
     for(const batch of this.visibleBatches)if(batch.mesh.material!=='torch-flame'&&!batch.mesh.material.endsWith('lod3'))draw(opaque,batch.mesh,batch.buffer,batch.count,this.depthPrepass?'equal':'shade');
     for(const draw of gpuDraws)if(!draw.shadow&&draw.mesh.material!=='torch-flame')drawGpu(opaque,draw);
     opaque.setPipeline(this.sceneryPipeline);for(const batch of this.visibleBatches)if(batch.mesh.material==='torch-flame')draw(opaque,batch.mesh,batch.buffer,batch.count,this.depthPrepass?'equal':'shade');
@@ -1199,7 +1223,7 @@ export class IslandRenderer {
     this.oceanInstance?.destroy();
     this.toolInstance?.destroy();this.chipInstances.forEach(b=>b.destroy());this.chipInstances.clear();
     this.previewInstance?.destroy();this.previewUniform?.destroy();
-    this.viewBatchGroups.forEach(m=>m.forEach(b=>b.buffer.destroy()));this.shadowBatches.forEach(b=>b.buffer.destroy());this.detailBatches.forEach(b=>b.buffer.destroy());this.farBatches.forEach(b=>b.buffer.destroy());this.farUniform?.destroy(); this.materialUniforms.forEach(b => b.destroy());
+    this.viewBatchGroups.forEach(m=>m.forEach(b=>b.buffer.destroy()));this.shadowBatches.forEach(b=>b.buffer.destroy());this.detailBatches.forEach(b=>b.buffer.destroy());this.crewBatches.forEach(b=>b.buffer.destroy());this.farBatches.forEach(b=>b.buffer.destroy());this.farUniform?.destroy(); this.materialUniforms.forEach(b => b.destroy());
     this.textures.forEach(t => t.destroy()); this.targets.forEach(t => t.destroy());
     this.shadowTexture?.destroy();this.staticShadowTexture?.destroy();this.detailShadow?.destroy(); this.uniform?.destroy();this.detailUniform?.destroy();this.lightingUniform?.destroy();this.postUniform?.destroy(); this.context?.unconfigure(); this.device?.destroy();
   }

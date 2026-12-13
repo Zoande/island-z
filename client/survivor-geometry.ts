@@ -33,7 +33,7 @@ export function outfitIndex(id:string){
   for(let i=0;i<id.length;i++)h=Math.imul(31,h)+id.charCodeAt(i)|0;
   return (h>>>0)%outfits.length;
 }
-export const crewJoints=['coat','head','arm','sleeve','leg','boot'] as const;
+export const crewJoints=['coat','head','arm','sleeve','leg','shin','boot'] as const;
 export type Joint=typeof crewJoints[number]|ToolId;
 
 /** Joint-local geometry in metres. The forward axis points down -Z.
@@ -111,15 +111,18 @@ export function survivorGeometry(joint:Joint,distant=false):GeometryData {
         shape('leather',[[-.342,.114,.127],[-.314,.123,.132]]);
       }
       break;
-    case 'boot':
+    case 'shin':
       shape('trousers',[[-.333,.079,.09],[-.19,.108,.118],[-.098,.097,.105],[.036,.092,.096]]);
-      shape('boots',[[-.518,.103,.168,0,-.053],[-.479,.11,.172,0,-.055],[-.443,.105,.156,0,-.048],
-        [-.392,.083,.101,0,-.007],[-.315,.091,.106],[-.209,.103,.117]],12,.67);
+      shape('boots',[[-.462,.083,.091],[-.392,.093,.101,0,-.007],[-.315,.091,.106],[-.209,.103,.117]],12,.67);
       if(!distant){
-        shape('sole',[[-.55,.106,.175,0,-.052],[-.539,.112,.181,0,-.052],[-.506,.112,.178,0,-.053]],12,.65);
         shape('leather',[[-.283,.11,.117],[-.22,.119,.127],[-.199,.11,.12]]);
         for(let j=0;j<3;j++)parts.push(spindle('edging',[-.049,-.341-.031*j,-.099],[.049,-.341-.031*j,-.099],.006,.006,6));
       }
+      break;
+    case 'boot':
+      shape('boots',[[distant?-.1:-.068,.103,.168,0,-.053],[-.029,.11,.172,0,-.055],
+        [.007,.105,.156,0,-.048],[.069,.083,.101,0,-.007]],12,.67);
+      if(!distant)shape('sole',[[-.1,.106,.175,0,-.052],[-.089,.112,.181,0,-.052],[-.056,.112,.178,0,-.053]],12,.65);
       break;
     default:parts.push(...toolGeometry(joint,false));
   }

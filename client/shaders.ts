@@ -183,6 +183,11 @@ fn transform(v: Vertex) -> Interpolated {
   out.normal = n; out.uv = v.uv; out.weights = ${compact?'vec4f(0.0)':'v.weights'};
   out.extraWeights = ${compact?'vec4f(0.0)':'v.extraWeights'};
   out.fade=${compact?'v.fade':'vec3f(1.0,0.0,1.0)'};
+  if(material.flags.x==8.0){
+    // Outfit row travels in the unused LOD channel for joint instances.
+    out.weights.x=out.fade.x;
+    out.fade=vec3f(1.0,0.0,1.0);
+  }
   out.world = out.position + frame.camera.xyz;
   return out;
 }
@@ -269,6 +274,9 @@ fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, 
     base=vec4f(terrain.color,1.0);
     details=vec4f(.5,.5,1.0,terrain.roughness);
     normal=normalize(normal+terrain.bump-normal*dot(normal,terrain.bump));
+  } else if(material.flags.x==8.0){
+    let dye=textureLoad(albedo,vec2i(round(vec2f(v.uv.x,v.weights.x))),0,0);
+    base=vec4f(dye.rgb*v.uv.y,1.0);
   } else if(material.flags.x==3.0&&material.tile.y==7.0){
     // Align boulders and their cut faces to the geological bedding. Lichen
     // collects on the upper facets, leaving fresh fracture planes exposed.
