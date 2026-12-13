@@ -19,8 +19,15 @@ export interface EditBrush {center:Point3;axis:Point3;radius:number;depth:number
 export interface VolumeMesh {vertices:Float32Array;indices:Uint32Array;material:string;prepared?:VolumeMesh[]}
 export const emptyVolume=():VolumeState=>({version:1,bricks:{}});
 const dot=(a:Point3,b:Point3)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function boxDistance(x:number,y:number,z:number){
+  // Interior and single-face samples have no radial term. Only edges
+  // and corners require a Euclidean distance.
+  if(x<=0&&y<=0||x<=0&&z<=0||y<=0&&z<=0)return Math.max(x,y,z);
+  return Math.hypot(Math.max(0,x),Math.max(0,y),Math.max(0,z));
+}
 export function primitiveDistance(p:Point3,s:SolidPrimitive):number {
-  if(s.type==='box'){const x=Math.abs(p[0]-s.center[0])-s.half[0],y=Math.abs(p[1]-s.center[1])-s.half[1],z=Math.abs(p[2]-s.center[2])-s.half[2];return Math.hypot(Math.max(0,x),Math.max(0,y),Math.max(0,z))+Math.min(0,Math.max(x,y,z));}
+  if(s.type==='box')return boxDistance(Math.abs(p[0]-s.center[0])-s.half[0],
+    Math.abs(p[1]-s.center[1])-s.half[1],Math.abs(p[2]-s.center[2])-s.half[2]);
   if(s.type==='planes'){let d=-Infinity;for(const v of s.planes)d=Math.max(d,v[0]*p[0]+v[1]*p[1]+v[2]*p[2]-v[3]);return d;}
   if(s.type==='heightfield'){const u=Math.max(0,Math.min(s.grid-1e-8,(p[0]-s.bounds[0][0])/s.spacing)),v=Math.max(0,Math.min(s.grid-1e-8,(p[2]-s.bounds[0][2])/s.spacing)),x=Math.floor(u),z=Math.floor(v),f=u-x,g=v-z,n=s.grid+1,a=s.heights[z*n+x],b=s.heights[z*n+x+1],c=s.heights[(z+1)*n+x],d=s.heights[(z+1)*n+x+1],h=f+g<=1?a+(b-a)*f+(c-a)*g:b*(1-g)+d*(f+g-1)+c*(1-f),dx=(f+g<=1?b-a:d-c)/s.spacing,dz=(f+g<=1?c-a:d-b)/s.spacing;if(s.terrain)return (p[1]-h)/Math.hypot(dx,1,dz);return Math.max((p[1]-h)/Math.hypot(dx,1,dz),s.bounds[0][1]-p[1],s.bounds[0][0]-p[0],p[0]-s.bounds[1][0],s.bounds[0][2]-p[2],p[2]-s.bounds[1][2]);}
   const x=s.b[0]-s.a[0],y=s.b[1]-s.a[1],z=s.b[2]-s.a[2],px=p[0]-s.a[0],py=p[1]-s.a[1],pz=p[2]-s.a[2];
@@ -57,7 +64,16 @@ function brickCandidates(primitives:SolidPrimitive[],x:number,y:number,z:number)
   let upper=Infinity;
   for(const s of primitives){
     if(s.type==='heightfield'||s.type==='planes')return primitives;
-    const spread=radius*(s.type==='box'?1:1+Math.abs(s.r1-s.r0)/Math.max(1e-10,Math.hypot(s.b[0]-s.a[0],s.b[1]-s.a[1],s.b[2]-s.a[2])));
+    if(s.type==='box'){
+      // Exact bounds over the sample cube. Box distance is monotone in
+      // absolute displacement on each axis, including inside the plank.
+      const r=3.5*VOXEL_SIZE,[hx,hy,hz]=s.half;
+      const dx=Math.abs(center[0]-s.center[0]),dy=Math.abs(center[1]-s.center[1]),dz=Math.abs(center[2]-s.center[2]);
+      lower.push(boxDistance(Math.max(0,dx-r)-hx,Math.max(0,dy-r)-hy,Math.max(0,dz-r)-hz));
+      upper=Math.min(upper,boxDistance(dx+r-hx,dy+r-hy,dz+r-hz));
+      continue;
+    }
+    const spread=radius*(1+Math.abs(s.r1-s.r0)/Math.max(1e-10,Math.hypot(s.b[0]-s.a[0],s.b[1]-s.a[1],s.b[2]-s.a[2])));
     const d=primitiveDistance(center,s);
     upper=Math.min(upper,d+spread);
     lower.push(d-spread);
@@ -66,7 +82,12 @@ function brickCandidates(primitives:SolidPrimitive[],x:number,y:number,z:number)
 }
 function closestDistance(p:Point3,candidates:SolidPrimitive[]){
   let d=Infinity;
-  for(let i=0;i<candidates.length;i++)d=Math.min(d,primitiveDistance(p,candidates[i]));
+  for(let i=0;i<candidates.length;i++){
+    const s=candidates[i];
+    if(s.type!=='box'){d=Math.min(d,primitiveDistance(p,s));continue;}
+    const x=Math.abs(p[0]-s.center[0])-s.half[0],y=Math.abs(p[1]-s.center[1])-s.half[1],z=Math.abs(p[2]-s.center[2])-s.half[2];
+    if(x<d&&y<d&&z<d)d=Math.min(d,boxDistance(x,y,z));
+  }
   return d;
 }
 const sourceIndices=new WeakMap<SolidSource,Map<string,SolidPrimitive[]>>();
@@ -373,7 +394,19 @@ export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:Vol
   const d=new Float32Array(8),offsets=[0,1,nx,nx+1,nx*ny,nx*ny+1,nx*ny+nx,nx*ny+nx+1];
   for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
     const id=sampleIndex(x,y,z);let signs=0;for(let i=0;i<8;i++){d[i]=samples[id+offsets[i]];if(d[i]<0)signs|=1<<i;}if(!signs||signs===255)continue;
-    const q=localQef(d),point:Point3=[(q[0]+x)*spacing,(q[1]+y)*spacing,(q[2]+z)*spacing];let closest=primitives[0],distance=Infinity,base=Infinity;if(!uniform)for(const primitive of primitives){const signed=primitiveDistance(point,primitive);base=Math.min(base,signed);if(Math.abs(signed)<distance){closest=primitive;distance=Math.abs(signed);}}
+    const q=localQef(d),point:Point3=[(q[0]+x)*spacing,(q[1]+y)*spacing,(q[2]+z)*spacing];
+    let closest=primitives[0],distance=Infinity,base=Infinity;
+    if(!uniform)for(const primitive of primitives){
+      let signed:number;
+      if(primitive.type==='box'){
+        const [cx,cy,cz]=primitive.center,[hx,hy,hz]=primitive.half;
+        const u=Math.abs(point[0]-cx)-hx,v=Math.abs(point[1]-cy)-hy,w=Math.abs(point[2]-cz)-hz;
+        if(Math.max(u,v,w)>=distance)continue;
+        signed=boxDistance(u,v,w);
+      }else signed=primitiveDistance(point,primitive);
+      base=Math.min(base,signed);
+      if(Math.abs(signed)<distance){closest=primitive;distance=Math.abs(signed);}
+    }
     cells[id]={point,normal:localGradient(d,q[0],q[1],q[2]),material:cutMaterial(closest.material,base)};
   }
   const extracted=performance.now();
