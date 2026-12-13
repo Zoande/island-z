@@ -142,7 +142,7 @@ export class BuildScene {
     for(const solid of this.nearby(x,z,1)) {
       if(solid.record){const start=Math.min(Number.isFinite(feetY)?feetY+.5:solid.collider.top+.5,solid.collider.top+.5),hit=volumeRay(solid.record,[x,start,z],[0,-1,0],Math.max(0,start-height));if(hit)height=Math.max(height,hit.point[1]);continue;}
       for(const c of solid.colliders){
-      if(c.kind==='rock')height=Math.max(height,rockSurface(c,x,z)?.height??height);
+      if(c.kind==='rock')height=Math.max(height,rockSurface(c,x,z,feetY+.5)?.height??height);
       if(c.kind==='wall'&&!c.floorPlane&&c.top<=feetY+.5&&wallContains(c,x,z,.32))height=Math.max(height,c.top);
       if(c.floorPlane){
         const f=c.floorPlane,dx=x-f.point[0],dz=z-f.point[2];

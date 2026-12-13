@@ -1,5 +1,5 @@
 import type { MeshSurface } from './placement';
-import {rockSurface,type RockCollisionShape} from './rock-collision';
+import {rockSurface,rockCeiling,type RockCollisionShape} from './rock-collision';
 import {wallContains,wallPush,wallSweep} from './wall-collision';
 import type {Point3} from './rocks';
 import {healthyBody,cloneBodyHealth,applyDamage,advanceHealth,deriveHealthEffects,validBodyHealth,type BodyHealth,type BodyPart,type Bleeding} from './health';
@@ -76,6 +76,7 @@ export class Character {
   private hasPostureClearance(posture:CharacterStance):boolean {
     const [x,y,z]=this.feet,height=posture==='stand'?CHARACTER.height:posture==='crouch'?1.5:1.05;
     for(const c of this.environment.colliders(x,z)) {
+      if(c.kind==='rock'&&c.bottom<y+height-.002&&rockCeiling(c,x,z,y,CHARACTER.radius)<y+height-.002)return false;
       if(c.kind==='wall'&&!c.floorPlane&&c.wall&&c.top>y+.05&&c.bottom<y+height-.02&&wallContains(c,x,z,CHARACTER.radius*.95))return false;
       if(c.floorPlane) {
         const f=c.floorPlane,dx=x-f.point[0],dz=z-f.point[2],bottomY=f.point[1]-(f.normal[0]*dx+f.normal[2]*dz)/f.normal[1]-f.thickness/f.normal[1];
@@ -110,15 +111,15 @@ export class Character {
       const sample=this.environment.surface(x+dx,z+dz,this.feet[1]);if(!sample)return null;
       height=Math.max(height,sample.height-rounding);
     }
-    for(const collider of colliders)if(collider.kind==='rock'&&collider.top>height&&Math.hypot(x-collider.x,z-collider.z)<collider.radius+CHARACTER.radius) {
+    for(const collider of colliders)if(collider.kind==='rock'&&collider.top>height&&collider.bottom<this.feet[1]+this.height-.002&&Math.hypot(x-collider.x,z-collider.z)<collider.radius+CHARACTER.radius) {
       // Sample the rounded capsule underside, not a bounding cylinder. This
       // catches walls before the body penetrates and permits steps/jump landings.
-      const centerRock=rockSurface(collider,x,z);
+      const head=this.feet[1]+this.height,centerRock=rockSurface(collider,x,z,head);
       const stepNormal:MeshSurface['normal']|undefined=collider.top<=this.feet[1]+CHARACTER.stepHeight?[0,1,0]:undefined;
       if(centerRock&&centerRock.height>height){height=centerRock.height;normal=stepNormal??centerRock.normal;}
       const reach=CHARACTER.radius*.95,drop=CHARACTER.radius-Math.sqrt(CHARACTER.radius**2-reach**2);
       for(let i=0;i<8;i++) {
-        const angle=i*Math.PI/4,rock=rockSurface(collider,x+Math.cos(angle)*reach,z+Math.sin(angle)*reach);
+        const angle=i*Math.PI/4,rock=rockSurface(collider,x+Math.cos(angle)*reach,z+Math.sin(angle)*reach,head-drop);
         if(rock&&rock.height-drop>height){height=rock.height-drop;normal=stepNormal??rock.normal;}
       }
     }
@@ -333,6 +334,13 @@ export class Character {
   private applyFallDamage(drop:number,water:boolean){if(!Number.isFinite(drop)||drop<=3||water)return;const severity=drop-3,bleed=(light:number,moderate:number,heavy:number):Bleeding|undefined=>drop>=heavy?'heavy':drop>=moderate?'moderate':drop>=light?'light':undefined;this.damage('leftLeg',severity*7,bleed(6,10,14));this.damage('rightLeg',severity*7,bleed(6,10,14));if(drop>=6){this.damage('chest',(drop-5)*5,bleed(8,14,18));const armBleeding=drop>=16?'moderate':drop>=12?'light':undefined;this.damage('leftArm',(drop-5)*3,armBleeding);this.damage('rightArm',(drop-5)*3,armBleeding);}if(drop>=10)this.damage('head',(drop-9)*9,drop>=18?'heavy':drop>=13?'moderate':undefined);if(this.health.head.hp<=0||this.health.chest.hp<=0)this.lastDeathCause='fall';}
   private ceiling(x:number,z:number,oldY:number,nextY:number,colliders:readonly CharacterCollider[]):number {
     if(nextY<=oldY)return nextY;
+    for(const c of colliders)if(c.kind==='rock'&&c.bottom<nextY+this.height){
+      const bottom=rockCeiling(c,x,z,oldY,CHARACTER.radius);
+      if(bottom>=oldY+this.height-.003&&bottom<nextY+this.height+.002){
+        nextY=bottom-this.height-.002;
+        this.velocity[1]=Math.min(0,this.velocity[1]);
+      }
+    }
     for(const c of colliders)if(c.kind==='wall'&&!c.floorPlane&&c.bottom>=oldY+this.height-.002&&nextY+this.height>c.bottom&&wallContains(c,x,z,CHARACTER.radius*.95)){nextY=Math.min(nextY,c.bottom-this.height-.002);this.velocity[1]=Math.min(0,this.velocity[1]);}
     for(const c of colliders)if(c.floorPlane){const f=c.floorPlane,dx=x-f.point[0],dz=z-f.point[2],topY=f.point[1]-(f.normal[0]*dx+f.normal[2]*dz)/f.normal[1],bottomY=topY-f.thickness/f.normal[1],localX=dx*f.xAxis[0]+(bottomY-f.point[1])*f.xAxis[1]+dz*f.xAxis[2],localZ=dx*f.zAxis[0]+(bottomY-f.point[1])*f.zAxis[1]+dz*f.zAxis[2];if(Math.abs(localX)<=f.halfWidth+CHARACTER.radius&&Math.abs(localZ)<=f.halfDepth+CHARACTER.radius&&bottomY>=oldY+this.height-.002&&nextY+this.height>bottomY){nextY=Math.min(nextY,bottomY-this.height-.002);this.velocity[1]=Math.min(0,this.velocity[1]);}}
     return nextY;
