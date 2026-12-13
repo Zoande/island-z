@@ -1,3 +1,4 @@
+import {rockSkin} from './rock-skin';
 import {restEye} from '../shared/rest';
 import {poseKit} from '../shared/access';
 import {terrainId} from '../shared/terrain-volume';
@@ -621,6 +622,19 @@ export class IslandRenderer {
     const group=this.device.createBindGroup({layout:this.editLayout,entries:[{binding:0,resource:{buffer}}]});
     return {buffer,group};
   }
+  private intactSkin(record:SolidRecord){
+    const p=record.prop;
+    if(p.kind==='rock'&&carvedSurface(record)){
+      const key='stone-envelope-'+p.variant;
+      let skin=this.meshes.get(key);
+      if(!skin){
+        skin=[this.mesh(rockSkin(record.source))];
+        this.meshes.set(key,skin);
+      }
+      return skin;
+    }
+    return this.meshes.get(`${p.kind}${p.aperture?'-'+p.aperture:''}-${p.variant}-lod0`)??[];
+  }
   private timberSkin(record:SolidRecord,lod:number,group:GPUBindGroup){
     const key=`${record.prop.kind}-${record.prop.variant}-lod${lod}`;
     if(!record.volume.mask&&!record.volume.clips?.length){
@@ -645,7 +659,7 @@ export class IslandRenderer {
     const stages:number[]=[],patchGeometry=geometry??regions.flatMap(region=>meshVolumeRegion(record.source,record.volume,region,stages));
     const meshMs=performance.now()-start;
     const {buffer,group}=this.cutGroup(regions);
-    const intact=this.meshes.get(`${record.prop.kind}${record.prop.aperture?'-'+record.prop.aperture:''}-${record.prop.variant}-lod0`)??[];
+    const intact=this.intactSkin(record);
     const skin=record.removed?[]:wood?this.timberSkin(record,0,group):intact.map(mesh=>({...mesh,borrowed:true,clipGroup:group}));
     if(previous?.prediction)this.disposeDamage(previous,false);
     this.damaged.set(record.id,{record,owns:true,meshes:[...skin,...patchGeometry.map(m=>this.mesh(m))],lods:[],
@@ -672,7 +686,7 @@ export class IslandRenderer {
     this.removeDamagedMesh(record.id);const owns=toolMode(record.prop,'hatchet')!=='whole';
     const timber=isTimber(record.source);
     const clip=timber||carvedSurface(record)?this.cutGroup(timberRegions(record.source,record.volume)):undefined;
-    const kit=clip&&!timber?(this.meshes.get(`${record.prop.kind}${record.prop.aperture?'-'+record.prop.aperture:''}-${record.prop.variant}-lod0`)??[])
+    const kit=clip&&!timber?this.intactSkin(record)
       .map(m=>({...m,borrowed:true,clipGroup:clip.group})):[];
     const meshes=owns?[...(clip&&timber?this.timberSkin(record,0,clip.group):kit),...geometry.map(g=>this.mesh(g))]:
       this.meshes.get(`${record.prop.kind}-${record.prop.variant}-lod0`)??[];

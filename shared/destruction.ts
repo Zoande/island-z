@@ -62,7 +62,9 @@ export function toolMode(p:Prop,tool?:WorkTool){
   return tool&&tool!=='hands'&&(family==='furniture'||family==='floor')?'voxel':destructionRule(p)?.mode;
 }
 export function carvedSurface(r:SolidRecord){
-  return !r.volume.mask&&!r.volume.clips?.length&&!!r.object&&toolMode(r.prop,'hatchet')==='voxel'&&!isTree(r.prop)&&r.prop.kind!=='rock';
+  if(r.volume.mask||r.volume.clips?.length)return false;
+  if(r.prop.kind==='rock')return r.source.primitives.length===1&&r.source.primitives[0].type==='planes';
+  return !!r.object&&toolMode(r.prop,'hatchet')==='voxel'&&!isTree(r.prop);
 }
 export function quaternion(r:Pick<SolidRecord,'prop'|'pose'>):[number,number,number,number]{return r.pose?.rotation??orientation(r.prop.normal??[0,1,0],r.prop.rotation);}
 export function localPoint(r:Pick<SolidRecord,'prop'|'pose'>,p:Point3):Point3{const q=quaternion(r),o=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z],v=rotate(p.map((n,i)=>(n-o[i])/r.prop.scale)as Point3,[-q[0],-q[1],-q[2],q[3]]);return v;}

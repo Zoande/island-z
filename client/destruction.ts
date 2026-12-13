@@ -12,7 +12,7 @@ import type {IslandRenderer} from './renderer';
 import {toolMode,carvedSurface,solidCells,recordFor,volumeRay,brushSeed,treeSolidAssets,destructionRule,actionBrush,openingBrush,localPoint,sameSolidVolume,sameSolidSnapshot,needsSolidGeometry,DESTRUCTION,isTree,type SolidRecord,type WorldAction,type WorldPatch,type ActionResult} from '../shared/destruction';
 import {SparseVolume,brushRegion,volumeBrickRegions,mergeVolumeRegions,type VolumeMesh} from '../shared/volume';
 import type {Point3} from '../shared/rocks';
-import {buildProp,canToggle,objectDefinition,objectRegistry} from '../shared/object-registry';
+import {canToggle,objectDefinition,objectRegistry} from '../shared/object-registry';
 import type {CollisionBox} from '../shared/volume-collision';
 import {describeTargetAction,shouldSampleTarget,targetSampleKey} from './interaction-context';
 export class DestructionController {
@@ -35,7 +35,7 @@ export class DestructionController {
   private stopped=false;private abort=new AbortController();private sessionId=crypto.randomUUID();
   private worker?:Worker;private workerBusy=false;private jobId=0;private tasks=new Map<string,SolidRecord>();private current?:{record:SolidRecord;task:'mesh'|'boxes'};private generated=new Map<string,number>();
   private meshes=new Map<string,VolumeMesh[]>();private meshLods=new Map<string,VolumeMesh[][]>();private boxes=new Map<string,CollisionBox[]>();private poses=new Map<string,{from:SolidRecord;to:SolidRecord;time:number}>();
-  private worldRevision=-1;private warmDone=new Set<string>();private lastWarm=0;private predictionEpoch=new Map<string,number>();private predictionStartedAt=new Map<string,number>();readonly stages=new Map<string,number[]>();
+  private worldRevision=-1;private predictionEpoch=new Map<string,number>();private predictionStartedAt=new Map<string,number>();readonly stages=new Map<string,number[]>();
   private workerCache?:{templates:number;bytes:number};
   private generatedVolumes=new Map<string,import('../shared/volume').VolumeState>();
   private terrainBatches=new Map<string,Map<string,SolidRecord>>();
@@ -241,8 +241,26 @@ export class DestructionController {
     for(const r of this.authoritative.values()){if(r.removed){this.renderer.removeDamagedMesh(r.id);this.generated.delete(r.id);this.generatedVolumes.delete(r.id);this.deferredGeometry.delete(r.id);this.tasks.delete(r.id);continue;}const staged=this.terrainBatchReady.get(r.id);if(r.prop.kind==='terrain'&&staged?.record.revision===r.revision&&staged.record.volume===r.volume)continue;if(needsSolidGeometry(r,this.generated.get(r.id),this.generatedVolumes.get(r.id)))this.tasks.set(r.id,r);}
     this.dispatch();
   }
-  private dispatch(){if(this.workerBusy||!this.worker||!this.tasks.size||this.stopped)return;const p=this.camera.position,priority=new Set([...this.pending.values()].map(a=>a.request.targetId));let first:[string,SolidRecord]|undefined,best=Infinity;for(const entry of this.tasks){const score=entry[0].startsWith('warm:')?1e12:priority.has(entry[0])?-1e12:Math.hypot((entry[1].pose?.position[0]??entry[1].prop.x)-p[0],(entry[1].pose?.position[2]??entry[1].prop.z)-p[2]);if(!first||score<best){first=entry;best=score;}}if(!first)return;this.tasks.delete(first[0]);const task=toolMode(first[1].prop,'hatchet')==='whole'?'boxes':'mesh';this.current={record:first[1],task};this.workerBusy=true;if(!first[0].startsWith('warm:'))this.log('geometry-queued',{target:first[0],revision:first[1].revision,task,bricks:Object.keys(first[1].volume.bricks).length});this.worker.postMessage({id:++this.jobId,task,source:first[1].source,state:first[1].volume,localized:carvedSurface(first[1]),lods:Math.hypot(first[1].prop.x-p[0],first[1].prop.z-p[2])>64,warm:first[0].startsWith('warm:')});}
-  private complete(value:any){if(value.cache)this.workerCache=value.cache;const job=this.current;if(!job||this.stopped)return;if(!job.record.id.startsWith('warm:'))this.log('geometry-complete',{target:job.record.id,revision:job.record.revision,task:job.task,milliseconds:value.milliseconds,error:value.error});this.metric(job.task,value.milliseconds??0);if(value.error){console.error(value.stack??value.error);this.notify('Solid geometry: '+value.error);this.workerBusy=false;this.current=undefined;this.dispatch();return;}const current=this.authoritative.get(job.record.id)??this.building.scene.edits.get(job.record.id);if(!current||current.removed||current.revision<job.record.revision){this.workerBusy=false;this.current=undefined;this.dispatch();return;}
+  private dispatch(){
+    if(this.workerBusy||!this.worker||!this.tasks.size||this.stopped)return;
+    const p=this.camera.position,priority=new Set([...this.pending.values()].map(a=>a.request.targetId));
+    let first:[string,SolidRecord]|undefined,best=Infinity;
+    for(const entry of this.tasks){
+      const record=entry[1],loc=record.pose?.position;
+      const score=priority.has(entry[0])?-1:Math.hypot((loc?.[0]??record.prop.x)-p[0],(loc?.[2]??record.prop.z)-p[2]);
+      if(score<best){first=entry;best=score;}
+    }
+    if(!first)return;
+    const [target,record]=first;
+    this.tasks.delete(target);
+    const task=toolMode(record.prop,'hatchet')==='whole'?'boxes':'mesh';
+    this.current={record,task};this.workerBusy=true;
+    this.log('geometry-queued',{target,revision:record.revision,task,bricks:Object.keys(record.volume.bricks).length});
+    const localized=carvedSurface(record);
+    this.worker.postMessage({id:++this.jobId,task,source:record.source,state:record.volume,localized,
+      lods:!localized&&Math.hypot(record.prop.x-p[0],record.prop.z-p[2])>64});
+  }
+  private complete(value:any){if(value.cache)this.workerCache=value.cache;const job=this.current;if(!job||this.stopped)return;this.log('geometry-complete',{target:job.record.id,revision:job.record.revision,task:job.task,milliseconds:value.milliseconds,error:value.error});this.metric(job.task,value.milliseconds??0);if(value.error){console.error(value.stack??value.error);this.notify('Solid geometry: '+value.error);this.workerBusy=false;this.current=undefined;this.dispatch();return;}const current=this.authoritative.get(job.record.id)??this.building.scene.edits.get(job.record.id);if(!current||current.removed||current.revision<job.record.revision){this.workerBusy=false;this.current=undefined;this.dispatch();return;}
     if(current.revision!==job.record.revision||current.volume!==job.record.volume){this.tasks.set(current.id,current);this.workerBusy=false;this.current=undefined;this.dispatch();return;}
     if(job.task==='mesh'){const meshes=value.result as VolumeMesh[];const batch=[...this.terrainBatches.values()].find(group=>group.has(current.id));if(current.prop.kind==='terrain'&&batch){this.terrainBatchReady.set(current.id,{record:current,meshes,lods:value.lods??[]});this.tryCommitTerrainBatches();}else{this.installGeometry(current,meshes,value.lods??[]);}this.workerBusy=false;this.current=undefined;this.dispatch();return;}
     this.boxes.set(current.id,value.result);this.building.scene.setDamageCollision(current,value.result);this.generated.set(current.id,current.revision);this.generatedVolumes.set(current.id,current.volume);this.workerBusy=false;this.current=undefined;this.dispatch();
@@ -292,7 +310,6 @@ export class DestructionController {
     if(this.camera.rest){this.right=false;this.repair=false;}
     if(this.renderer.work)this.renderer.work.tool=this.camera.rest||this.building.menuOpen||!this.camera.character.effects.rightArmUsable?'hands':this.tool;
     const now=performance.now();this.active=this.right||this.repair;this.updateTargetContext(now);
-    if(!this.active&&now-this.lastWarm>500&&!this.workerBusy&&this.tasks.size===0){this.lastWarm=now;const preview=this.building.preview?.object;let warm:SolidRecord|undefined;try{if(preview){const solid=this.building.scene.solid(buildProp(preview),'warm');warm=recordFor('warm:'+this.building.definitionId,solid.prop,this.building.scene.rocks);}else{const hit=this.building.scene.raycast([...this.camera.position]as Point3,this.camera.forward,12,false,true);if(hit?.solid&&hit.solid.prop.kind!=='terrain'&&destructionRule(hit.solid.prop)?.mode==='voxel'&&!this.building.scene.edits.has(hit.solid.id))warm=recordFor('warm:'+hit.solid.prop.kind+':'+hit.solid.prop.variant,hit.solid.prop,this.building.scene.rocks);}if(warm&&warm.prop.kind==='rock'&&!this.warmDone.has(warm.id)){this.warmDone.add(warm.id);this.tasks.set(warm.id,warm);this.dispatch();}}catch{}}
     for(const [id,entry]of this.poses){const t=Math.min(1,(now-entry.time)/100),from=entry.from.pose!,to=entry.to.pose!,a=from.rotation,b=[...to.rotation];if(a.reduce((s,n,i)=>s+n*b[i],0)<0)for(let i=0;i<4;i++)b[i]*=-1;const q=a.map((n,i)=>n+(b[i]-n)*t),length=Math.hypot(...q)||1,record={...entry.to,pose:{position:from.position.map((n,i)=>n+(to.position[i]-n)*t)as Point3,rotation:q.map(n=>n/length)as [number,number,number,number]}};this.building.scene.edits.set(id,record);if(this.boxes.has(id)&&t>=1&&(this.building.definitionId||!entry.from.fall?.settled&&record.fall?.settled))this.building.scene.setDamageCollision(record,this.boxes.get(id)!);this.renderer.updateDamagedPose(record);if(t>=1)this.poses.delete(id);}
     if(!this.active||document.pointerLockElement!==this.camera.canvas||now-this.lastStroke<(this.repair?DESTRUCTION.intervalMs:swingInterval(this.tool)))return;this.beginStroke();
   }
