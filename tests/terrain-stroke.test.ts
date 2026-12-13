@@ -113,3 +113,23 @@ describe('ground collision cooking',()=>{
     }
   });
 });
+
+describe('reusable terrain mesh storage',()=>{
+  it('grows for a dense lattice and remains independent when the previous buffers are transferred',()=>{
+    const source=ground()([0,0,0]).source;
+    const values=Int16Array.from({length:COUNT},(_,i)=>i%2===0?-10:10);
+    const state={version:1 as const,bricks:{},soil:packGround(source,values)};
+    const [mesh]=terrainMeshes(source,state);
+    const n=mesh.vertices.length/16;
+    expect(n).toBeGreaterThan(2048);
+    expect(mesh.indices.length).toBeGreaterThan(4096*3);
+    expect(mesh.indices.every(i=>i<n)).toBe(true);
+    const copy=structuredClone(mesh,{transfer:[mesh.indices.buffer,mesh.vertices.buffer]});
+    const [next]=terrainMeshes(source,state);
+    expect(mesh.indices.byteLength).toBe(0);
+    expect(copy.indices.every((v,i)=>v===next.indices[i])).toBe(true);
+    expect(copy.vertices.every((v,i)=>v===next.vertices[i])).toBe(true);
+    next.vertices[0]+=10;
+    expect(copy.vertices[0]).not.toBe(next.vertices[0]);
+  });
+});
