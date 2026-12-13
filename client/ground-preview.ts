@@ -3,7 +3,7 @@ import {terrainMeshes,terrainId} from '../shared/terrain-volume';
 import type {SolidRecord} from '../shared/destruction';
 import type {VolumeMesh} from '../shared/volume';
 
-export type PreviewInput={signature:string;cells:SolidRecord[];strokes:TerrainStroke[]};
+export type PreviewInput={queuedAt?:number;signature:string;cells:SolidRecord[];strokes:TerrainStroke[]};
 export type PreviewCell={record:SolidRecord;meshes:VolumeMesh[]};
 export function predictGround(input:PreviewInput):PreviewCell[]{
   const base=groundLookup(input.cells),changed=new Map<string,SolidRecord>();

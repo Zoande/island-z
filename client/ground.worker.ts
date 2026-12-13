@@ -15,8 +15,10 @@ function run(){
   next=undefined;
   if(!job)return;
   try{
+    const start=performance.now();
     const cells=predictGround(job);
-    self.postMessage({signature:job.signature,cells},{transfer:cells.flatMap(c=>c.meshes.flatMap(m=>[m.vertices.buffer,m.indices.buffer]))});
+    const end=performance.now();
+    self.postMessage({signature:job.signature,cells,queuedAt:job.queuedAt,startedAt:performance.timeOrigin+start,finishedAt:performance.timeOrigin+end},{transfer:cells.flatMap(c=>c.meshes.flatMap(m=>[m.vertices.buffer,m.indices.buffer]))});
   }catch(e){self.postMessage({signature:job.signature,error:String(e)});}
 }
 

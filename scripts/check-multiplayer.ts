@@ -182,6 +182,10 @@ try{
   report.bench=bench.id;
   stage('Build and carve a wall, then compare the authoritative voxels');
   const wall=await place('wall-wood',2);
+  report.client=await p.evaluate(()=>{
+    const {renderer:r,stream:s}=(window as any).__island;
+    return {software:!!r.software,workers:s.workers.length,cores:navigator.hardwareConcurrency,loading:s.loading};
+  });
   report.build={wall,metrics:await p.evaluate(()=>(window as any).__island.multiplayer.metrics)};
   await face(wall.id,1.2,1);
   await p.evaluate(async()=>{await (window as any).__island.building.destruction.stroke();});

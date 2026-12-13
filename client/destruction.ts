@@ -54,12 +54,35 @@ export class DestructionController {
     window.addEventListener('keyup',e=>{if(e.code==='KeyR')this.repair=false;},options);
     window.addEventListener('blur',stop,options);document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement!==camera.canvas)stop();},options);
   }
+  private measureWorker(kind:string,v:{queuedAt?:number;startedAt?:number;finishedAt?:number}){
+    if(!v.queuedAt||!v.startedAt||!v.finishedAt)return;
+    // timeOrigin differs per worker. Record queueing, CPU work and delivery
+    // separately, including superseded jobs on very fast connections.
+    this.metric(kind+'-queue',Math.max(0,v.startedAt-v.queuedAt));
+    this.metric(kind+'-compute',v.finishedAt-v.startedAt);
+    this.metric(kind+'-delivery',Math.max(0,performance.timeOrigin+performance.now()-v.finishedAt));
+  }
   async initialize(){
     this.groundWorker=new Worker(new URL('./ground.worker.ts',import.meta.url),{type:'module'});
-    this.groundWorker.onmessage=e=>{if(!e.data.ready)this.showGroundPreview(e.data);};
+    this.groundWorker.onmessage=e=>{this.measureWorker('ground',e.data);if(!e.data.ready)this.showGroundPreview(e.data);};
     await Promise.all(['oak','birch','palm'].flatMap(kind=>Array.from({length:kind==='palm'?3:6},async(_,i)=>{const key=`${kind}-${i}`;if(treeSolidAssets.has(key))return;const response=await fetch(`/models/${key}-solid.json`);if(!response.ok)throw new Error('Cannot load destructible tree solids');treeSolidAssets.set(key,await response.json());})));
     this.building.network?.seedTimber?.(treeSolidAssets);
-    this.predictor=new Worker(new URL('./prediction.worker.ts',import.meta.url),{type:'module'});this.predictor.onmessage=e=>{const v=e.data,id=v.record?.id??v.id;if(!id||this.predictions.get(id)!==v.signature)return;if(v.error){this.predictions.delete(id);this.log('prediction-error',{target:id,error:v.error});return;}if(v.record.prop.kind!=='terrain')this.building.scene.applyRecord(v.record);this.renderer.predictSolid(v.record,v.regions,v.meshes);const started=this.predictionStartedAt.get(id);if(started!==undefined){this.metric('input-to-visible-preview',performance.now()-started);this.predictionStartedAt.delete(id);}};this.worker=new Worker(new URL('./volume.worker.ts',import.meta.url),{type:'module'});this.worker.onmessage=e=>this.complete(e.data);this.worker.onerror=e=>{this.notify('Solid geometry failed: '+e.message);this.workerBusy=false;this.current=undefined;this.dispatch();};}
+    this.predictor=new Worker(new URL('./prediction.worker.ts',import.meta.url),{type:'module'});this.predictor.onmessage=e=>{
+      const v=e.data,id=v.record?.id??v.id;
+      this.measureWorker('solid',v);
+      if(!id||this.predictions.get(id)!==v.signature)return;
+      if(v.error){this.predictions.delete(id);this.log('prediction-error',{target:id,error:v.error});return;}
+      const start=performance.now();
+      if(v.record.prop.kind!=='terrain')this.building.scene.applyRecord(v.record);
+      this.renderer.predictSolid(v.record,v.regions,v.meshes);
+      this.metric('solid-preview-upload',performance.now()-start);
+      const started=this.predictionStartedAt.get(id);
+      if(started!==undefined){
+        this.metric('input-to-visible-preview',performance.now()-started);
+        this.predictionStartedAt.delete(id);
+      }
+    };
+    this.worker=new Worker(new URL('./volume.worker.ts',import.meta.url),{type:'module'});this.worker.onmessage=e=>this.complete(e.data);this.worker.onerror=e=>{this.notify('Solid geometry failed: '+e.message);this.workerBusy=false;this.current=undefined;this.dispatch();};}
   accept(patch:WorldPatch,replace=false){
     if(patch.actionId){
       const stroke=this.pending.get(patch.actionId);
@@ -159,7 +182,7 @@ export class DestructionController {
     if(signature===this.groundSignature)return;
     this.groundSignature=signature;
     this.groundSources=cells;
-    this.groundWorker?.postMessage({signature,cells:[...cells.values()],strokes});
+    this.groundWorker?.postMessage({queuedAt:performance.timeOrigin+performance.now(),signature,cells:[...cells.values()],strokes});
   }
   private clearGroundPreview(){
     const scene=this.building.scene;
@@ -210,7 +233,7 @@ export class DestructionController {
     for(const [id,strokes]of grouped){const r=this.authoritative.get(id);if(!r||r.volume.soil)continue;
       const signature=r.revision+'/'+(this.predictionEpoch.get(id)??0)+'/'+strokes.map(p=>p.request.requestId).join(',');if(this.predictions.get(id)===signature)continue;this.predictions.set(id,signature);const regions=mergeVolumeRegions([...volumeBrickRegions(r.volume),...strokes.filter(p=>p.brush).map(p=>brushRegion(p.brush!))]);
       this.renderer.predictSolid(r,regions,[],true);
-      this.predictor?.postMessage({record:r,strokes:strokes.map(p=>({action:p.request.action,brush:p.brush})),regions,signature});
+      this.predictor?.postMessage({queuedAt:performance.timeOrigin+performance.now(),record:r,strokes:strokes.map(p=>({action:p.request.action,brush:p.brush})),regions,signature});
     }
     for(const id of this.predictions.keys())if(!grouped.has(id)){this.predictions.delete(id);this.predictionStartedAt.delete(id);}
     for(const [id,r]of this.authoritative)if(!grouped.has(id))this.renderer.reconcileDamagedPrediction(r);
@@ -273,7 +296,7 @@ export class DestructionController {
     for(const [id,entry]of this.poses){const t=Math.min(1,(now-entry.time)/100),from=entry.from.pose!,to=entry.to.pose!,a=from.rotation,b=[...to.rotation];if(a.reduce((s,n,i)=>s+n*b[i],0)<0)for(let i=0;i<4;i++)b[i]*=-1;const q=a.map((n,i)=>n+(b[i]-n)*t),length=Math.hypot(...q)||1,record={...entry.to,pose:{position:from.position.map((n,i)=>n+(to.position[i]-n)*t)as Point3,rotation:q.map(n=>n/length)as [number,number,number,number]}};this.building.scene.edits.set(id,record);if(this.boxes.has(id)&&t>=1&&(this.building.definitionId||!entry.from.fall?.settled&&record.fall?.settled))this.building.scene.setDamageCollision(record,this.boxes.get(id)!);this.renderer.updateDamagedPose(record);if(t>=1)this.poses.delete(id);}
     if(!this.active||document.pointerLockElement!==this.camera.canvas||now-this.lastStroke<(this.repair?DESTRUCTION.intervalMs:swingInterval(this.tool)))return;this.beginStroke();
   }
-  async stroke(){if(this.camera.rest)return;if(this.camera.character.effects&&!this.camera.character.effects.rightArmUsable){this.notify('Your injuries prevent using your right hand');return;}const inputStart=performance.now(),scene=this.building.scene,eye=[...this.camera.position]as Point3,direction=this.camera.forward,hit=scene.raycast(eye,direction,DESTRUCTION.reach,this.repair,true);if(!hit?.solid){this.log('no-target',{eye,direction,reach:DESTRUCTION.reach,hit:hit&&{point:hit.point,distance:hit.distance,kind:'terrain'}});this.notify('Aim at ground, solid wood, rock, or a build within 4 m');return;}const solid=hit.solid,rule=destructionRule(solid.prop);this.log('target',{id:solid.id,kind:solid.prop.kind,distance:hit.distance,point:hit.point,revision:scene.edits.get(solid.id)?.revision??0,rule});if(!rule){this.log('not-destructible',{kind:solid.prop.kind});return;}const fill=this.repair&&solid.prop.kind==='terrain';
+  async stroke(){if(this.camera.rest)return;if(this.camera.character.effects&&!this.camera.character.effects.rightArmUsable){this.notify('Your injuries prevent using your right hand');return;}const inputStart=performance.now(),scene=this.building.scene,eye=[...this.camera.position]as Point3,direction=this.camera.forward,hit=scene.raycast(eye,direction,DESTRUCTION.reach,this.repair,true);if(!hit?.solid){this.log('no-target',{eye,direction,reach:DESTRUCTION.reach,hit:hit&&{point:hit.point,distance:hit.distance,kind:'terrain'}});this.notify('Aim at ground, solid wood, rock, or a build within 4 m');return;}this.metric('input-target',performance.now()-inputStart);const solid=hit.solid,rule=destructionRule(solid.prop);this.log('target',{id:solid.id,kind:solid.prop.kind,distance:hit.distance,point:hit.point,revision:scene.edits.get(solid.id)?.revision??0,rule});if(!rule){this.log('not-destructible',{kind:solid.prop.kind});return;}const fill=this.repair&&solid.prop.kind==='terrain';
     if(hasCargo(solid.object)){this.notify('Empty this chest first');return;}
     if(fill&&!this.fillMaterial){this.notify('Gather dirt or sand to backfill');return;}
     if(this.repair&&!fill&&(!solid.object||!rule.repairable)){this.notify('Aim at a damaged build or a hole');return;}

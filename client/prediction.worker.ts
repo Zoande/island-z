@@ -9,6 +9,7 @@ interface Job {
   strokes:{action:WorldAction['action'];brush?:EditBrush}[];
   regions?:VolumeRegion[];
   signature:string;
+  queuedAt?:number;
 }
 const pending=new Map<string,Job>();
 let scheduled=false;
@@ -42,7 +43,9 @@ function run(){
     const stride=wood&&strokes.every(s=>(s.brush?.radius??0)>.155)?2:1;
     let meshes=next.removed?[]:regions.flatMap(r=>meshVolumeRegion(next.source,next.volume,r,undefined,stride));
     if(next.prop.kind==='terrain')meshes=shadeTerrainMeshes(next.source,meshes);
-    self.postMessage({record:next,regions,meshes,signature,editMs:edited-start,meshMs:performance.now()-edited},
+    const end=performance.now();
+    self.postMessage({record:next,regions,meshes,signature,editMs:edited-start,meshMs:end-edited,
+      queuedAt:job.queuedAt,startedAt:performance.timeOrigin+start,finishedAt:performance.timeOrigin+end},
       {transfer:meshes.flatMap(m=>[m.vertices.buffer,m.indices.buffer])});
   }catch(error){self.postMessage({id:record.id,signature,error:String(error)});}
   if(pending.size){scheduled=true;setTimeout(run,0);}
