@@ -772,6 +772,10 @@ export class IslandRenderer {
     this.uniformValues.set([camera.position[0], camera.position[1], camera.position[2], waterDepth], 48);
     this.postValues.set([waterDepth,time,daylight.exposure,quality.contactSamples]);this.write(this.postUniform,this.postValues);
     this.activePointLights=packLighting(this.lightingValues,daylight,camera.position,this.buildScene?[...this.buildScene.placed.query(camera.position[0],camera.position[2],128),...[...this.buildScene.edits.values()].filter(r=>r.fall&&!r.removed&&['torch','torch-wall','campfire'].includes(r.prop.kind)).map(r=>this.buildScene!.solid(r.prop,r.id))]:[],quality.pointLights,time);
+    if(this.world.relief){
+      const {x,z,scale}=this.world.relief.cove;
+      this.lightingValues.set([x,z,scale,this.world.relief.shelf],LIGHTING_FLOATS-4);
+    }
     this.write(this.lightingUniform,this.lightingValues);
     this.uniformValues.set([...sun, distant.texel], 52); this.uniformValues.set([time, this.distance, ...this.size], 56);
     this.uniformValues.set([quality.shadowFilter, this.config.islandSizeMeters, 0, 0], 60);

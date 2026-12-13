@@ -1,0 +1,135 @@
+import {clamp,fbm,hash,lerp,noise,smooth} from './noise';
+
+export interface Cove {x:number;z:number;scale:number}
+const sq=(x:number)=>x*x;
+
+/** Relief for new saves. East is +x, inland at the cove is -z. The starter
+ * valley is placed on the seed's own coastline, with real navigable water
+ * between the peninsula and the fractured pillars. Every height is continuous
+ * and sampled in world space, independently of tile ownership and LOD. */
+export class IslandRelief {
+  readonly cove:Cove;
+  readonly shelf:number;
+  readonly landing:[number,number];
+  private readonly shoulders:{x:number;z:number;w:number;h:number;depth:number}[];
+  constructor(readonly seed:number,size:number,baseCoast:(x:number,z:number)=>number){
+    const x=size*.08,scale=clamp(size/4200,.028,1);
+    let lo=0,hi=size*.5;
+    for(let i=0;i<32;i++){
+      const m=(lo+hi)*.5;
+      if(baseCoast(x,m)>0)lo=m;else hi=m;
+    }
+    const z=(lo+hi)*.5;
+    this.cove={x,z,scale};this.shelf=clamp(size/12288,.08,1.35);
+    this.landing=[x,z-64*scale];
+    // Multiple overlapping glacial shoulders, with a continuous saddle
+    // between peaks and the river plain at their foot.
+    this.shoulders=Array.from({length:8},(_,i)=>({
+      x:(i-3.1)*285+hash(i,1,seed+2311)*107,z:1220+hash(i,2,seed+2312)*440,
+      w:330+hash(i,3,seed+2313)*240,h:360+hash(i,4,seed+2314)*260,
+      depth:530+hash(i,5,seed+2315)*326
+    }));
+  }
+  /** Signed metres from the folded outer shore. */
+  coast(x:number,z:number,old:number):number{
+    const c=this.cove,s=this.shelf,dx=x-c.x,dz=c.z-z;
+    const local=Math.max(Math.abs(dx),Math.abs(dz-90*c.scale));
+    if(Math.abs(old)>475*s && local>540*c.scale)return old;
+    const seed=this.seed;
+    let d=old;
+    if(Math.abs(old)<475*s){
+      const warp=noise(x/(250*s),z/(250*s),seed+2261);
+      const shelf=fbm(x/(112*s),z/(112*s),seed+2262,3);
+      d+=((warp-.5)*122+(shelf-.5)*55)*s*(1-smooth(285*s,475*s,Math.abs(old)));
+      if(old<0){
+        const skerry=(shelf-.59)*245*s-Math.abs(old+124*s)*.20;
+        d=Math.max(d,lerp(old,skerry,smooth(0,68*s,-old)*(1-smooth(210*s,415*s,-old))));
+      }
+    }
+    if(local>540*c.scale)return d;
+    const u=dx/c.scale,v=dz/c.scale;
+    const bend=-29*Math.exp(-sq((v-58)/55))+27*Math.exp(-sq((v-228)/70));
+    const ruffle=(noise(u*.029,v*.029,seed+2231)-.5)*7.5;
+    const inlet=(Math.hypot((u+135-bend)/135,(v-112)/245)-1)*135;
+    const foreland=Math.min(v*.88+u*.16-5,inlet)+ruffle;
+    const coast=lerp(Math.max(foreland,this.stack(u,v)),foreland,smooth(38,70,Math.hypot(u+54,v-196)));
+    return lerp(coast*c.scale,d,smooth(342,540,local/c.scale));
+  }
+  /** The fault runs all the way through at sea level. */
+  stack(u:number,v:number):number {
+    if(u< -124||u>16||v<126||v>266)return -80;
+    const seam=u+54+.13*(v-196);
+    const toe=1-Math.hypot((seam-.25*(v-196))/37,(v-196)/23)
+      +.15*(noise(u*.075,v*.071,this.seed+2216)-.5);
+    return Math.max(-80,Math.min(toe*24,(Math.abs(seam)-3.4)*3.2));
+  }
+  offshore(x:number,z:number,offshore:number,original:number):number{
+    const c=this.cove,s=this.shelf;
+    if(offshore>130*s)return original;
+    const shallow=1-smooth(24*s,130*s,offshore);
+    const step=.14+.095*noise(x/(42*s),z/(42*s),this.seed+2319);
+    const cove=1-smooth(340,480,Math.max(Math.abs(x-c.x),Math.abs(z-c.z))/c.scale);
+    // Keep an inlet between low-tide shoals, deep enough to swim.
+    return lerp(original,-offshore*step*(1+cove*.22),shallow);
+  }
+  height(x:number,z:number,inland:number,base:number):number{
+    const c=this.cove,s=this.shelf,seed=this.seed;
+    const u=(x-c.x)/c.scale,v=(c.z-z)/c.scale;
+    let h=base;
+    if(inland<650*s){
+      const rock=smooth(.56,.78,fbm(x/(790*s),z/(790*s),seed+2282,3));
+      const b=(noise(x/(58*s),z/(58*s),seed+2275)-.5);
+      const dune=Math.max(0,1.7+b*2.9)*s*smooth(0,32*s,inland)*(1-smooth(54*s,163*s,inland));
+      const cliff=rock*s*(26+11*b+19*noise(x/(143*s),z/(143*s),seed+2276))*smooth(1,34*s,inland);
+      h+=(dune+cliff)*(1-smooth(120*s,650*s,inland));
+    }
+    const local=Math.max(Math.abs(u),Math.abs(v-95));
+    if(local<500){
+      const shore=inland/c.scale;
+      const stacks=this.stack(u,v);
+      const rough=noise(u*.036,v*.036,seed+2317)-.5;
+      const upland=smooth(7,70,shore);
+      const heath=2.2*(1-Math.exp(-shore*.062))
+        +upland*(6+rough*2.5+4*noise(u/72,v/74,seed+2229));
+      const cliff=smooth(30,165,Math.abs(u-5))*smooth(2,70,shore)*(23+rough*5+12*noise(u/84,v/93,seed+2279));
+      let coveland=heath+cliff;
+      if(stacks>0){
+        const seam=u+54+.13*(v-196);
+        const rock=Math.abs(noise(u*.17,v*.073,seed+2217)-.5);
+        // Uneven beds of fractured basalt. Layering follows the tilt of the
+        // formation and a low apron, so the two sides share a fault line.
+        const stratum=Math.sin(.86*stacks+.23*u-.14*v);
+        const peak=1.10+rough*.34+.65*rock+.10*stratum;
+        const shoulder=4.8*smooth(1.7,3.8,stacks)*(1-smooth(5.2,8.4,stacks));
+        coveland=(stacks*peak+shoulder)*(seam<0?1:.74);
+      }
+      h=lerp(coveland*c.scale,h,smooth(320,500,local));
+    }
+    if(v>330&&v<2590&&Math.abs(u)<1670)h+=this.massif(u,v)*.68*c.scale*smooth(0,70,inland/c.scale);
+    // Fold ridges and branching scree into the higher mountain faces.
+    if(h>110*s){
+      const ridge=1-Math.abs(2*fbm(x/(229*s),z/(229*s),seed+2331,3)-1);
+      const flank=1-Math.abs(2*noise(x/(71*s),z/(71*s),seed+2335)-1);
+      const fold=(ridge-.57)*42+(flank-.5)*8;
+      h+=fold*s*smooth(110*s,690*s,h);
+    }
+    return h;
+  }
+  private massif(u:number,v:number){
+    const warp=(fbm(u/292,v/325,this.seed+2221,3)-.5)*134;
+    let peak=0;
+    for(const p of this.shoulders){
+      const dx=(u+warp-p.x)/p.w,dz=(v+warp*.56-p.z)/p.depth;
+      const d=Math.hypot(dx,dz);
+      if(d<1.6){
+        const k=Math.max(0,1-d*.64);
+        const h=p.h*k*k*(.83+.17*k);
+        // Smooth maximum along the saddles.
+        peak=Math.max(peak,h)+Math.max(0,23-Math.abs(peak-h))**2/92;
+      }
+    }
+    const flutes=Math.abs(fbm((u+warp*.65)/162,v/473,this.seed+2223,3)*2-1);
+    const ribs=Math.abs(noise((u+v*.25)/69,v/130,this.seed+2226)*2-1);
+    return peak*(1.055-flutes*.28-ribs*.055)*smooth(330,690,v)*(1-smooth(2130,2590,v))*(1-smooth(1190,1670,Math.abs(u)));
+  }
+}

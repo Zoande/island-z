@@ -97,13 +97,8 @@ async function start() {
     if(new URLSearchParams(location.search).has('profile'))r.profiler.start();
     camera=new PlayerCamera(canvas,{surface:(x,z)=>r.collisionSurface(x,z),colliders:(x,z)=>r.playerColliders(x,z),water:(x,z)=>world.surfaceWater(x,z,performance.now()/1000),solidMovement:undefined});
     // Start at a dry, gentle coast, with room around nearby trunks and shrubs.
-    const spawnX=config.islandSizeMeters*.08;
-    let inner=0,outer=config.islandSizeMeters*.5;
-    const shoreOffset=Math.min(140,config.islandSizeMeters*.04);
-    for(let i=0;i<28;i++) {
-      const middle=(inner+outer)/2;if(world.coastDistance(spawnX,middle)>shoreOffset)inner=middle;else outer=middle;
-    }
-    const shoreZ=(inner+outer)/2,nearby=world.props(spawnX-32,shoreZ-32,64,false).flatMap(p=>{const c=playerCollider(p,p.kind==='rock'?rockPoints(config.seed,p.variant):undefined);return c?[c]:[];});
+    const [spawnX,shoreZ]=world.landing();
+    const nearby=world.props(spawnX-32,shoreZ-32,64,false).flatMap(p=>{const c=playerCollider(p,p.kind==='rock'?rockPoints(config.seed,p.variant):undefined);return c?[c]:[];});
     let spawn:[number,number]=[spawnX,shoreZ];
     for(let i=0;i<100;i++) {
       const angle=i*2.399963,radius=i?Math.sqrt(i)*2:0,x=spawnX+Math.cos(angle)*radius,z=shoreZ+Math.sin(angle)*radius;

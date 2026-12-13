@@ -2,9 +2,8 @@ import {CHARACTER} from './character';
 import type {BuildScene} from './build-scene';
 import type {Point3} from './rocks';
 export function worldSpawn(scene:BuildScene):Point3 {
-  const world=scene.world,x=world.config.islandSizeMeters*.08;let inner=0,outer=world.config.islandSizeMeters*.5;
-  for(let i=0;i<28;i++){const z=(inner+outer)/2;if(world.coastDistance(x,z)>Math.min(140,world.config.islandSizeMeters*.04))inner=z;else outer=z;}
-  return safeSpawn(scene,[x,scene.terrain(x,(inner+outer)/2).height,(inner+outer)/2]);
+  const [x,z]=scene.world.landing();
+  return safeSpawn(scene,[x,scene.terrain(x,z).height,z]);
 }
 export function safeSpawn(scene:BuildScene,at:Point3,occupied:Point3[]=[],remembered=false):Point3 {
   for(let i=0;i<200;i++){const angle=i*2.399963,radius=i?Math.sqrt(i)*2:0,x=at[0]+Math.cos(angle)*radius,z=at[2]+Math.sin(angle)*radius,s=scene.groundSurface(x,z,remembered&&i===0?at[1]:Infinity),water=scene.world.water.sample(x,z);

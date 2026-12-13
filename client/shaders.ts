@@ -10,7 +10,7 @@ struct LightWall {centerYaw:vec4f,halfSize:vec4f};
 struct Lighting {
   sunDirection:vec4f,sunColor:vec4f,moonDirection:vec4f,moonColor:vec4f,
   ambientSky:vec4f,ambientGround:vec4f,zenith:vec4f,horizon:vec4f,counts:vec4f,
-  lights:array<PointLight,24>,walls:array<LightWall,16>,
+  lights:array<PointLight,24>,walls:array<LightWall,16>,coast:vec4f,
 };
 @group(0) @binding(3) var<uniform> lighting:Lighting;
 fn worldHash(p: vec2i, seed: u32) -> f32 {
@@ -443,7 +443,13 @@ fn waveAt(xz: vec2f) -> vec3f {
   let ocean = v.water.z < .5; let river = v.water.z > .5 && v.water.z < 1.5;
   let oceanAmount = clamp(v.transitions.x,0.0,1.0); let lakeAmount = clamp(v.transitions.y,0.0,1.0);
   let riverAmount = select(0.0,(1.0-oceanAmount)*(1.0-lakeAmount),river);
-  if(ocean && oceanCoast(world)>24.0) {discard;}
+  // The opaque depth test already clips the shoreline at the actual mesh.
+  // The broad offshore mask only rejects ocean beneath inland excavations.
+  if(ocean){
+    let delta=abs(world-lighting.coast.xy);
+    let atInlet=lighting.coast.z>0.0 && max(delta.x,delta.y)<640.0*lighting.coast.z;
+    if(!atInlet && oceanCoast(world)>24.0+92.0*lighting.coast.w){discard;}
+  }
   var rippleUV = world;
   if(river) {rippleUV=vec2f(v.flowUV.x-frame.time.x*(1.0+v.water.w)*1.8,v.flowUV.y*8.0);}
   let fineWave = waveAt(rippleUV*3.7); let stillWave = waveAt(world*3.7);

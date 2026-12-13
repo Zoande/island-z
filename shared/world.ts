@@ -1,4 +1,5 @@
-import type { WorldConfig } from './config';
+import {CLASSIC_GENERATOR_VERSION,type WorldConfig} from './config';
+import {IslandRelief} from './landforms';
 import { fbm, hash, noise, seedHash, smooth } from './noise';
 import { rockPoints, rockFootprintRadius } from './rocks';
 import { WaterNetwork } from './water';
@@ -11,6 +12,7 @@ export interface Prop { kind: PropKind; x: number; y: number; z: number; scale: 
 interface MountainRange { x: number; z: number; angle: number; length: number; width: number; height: number; salt: number }
 export class WorldGenerator {
   readonly seed: number;
+  readonly relief?:IslandRelief;
   private readonly ranges: MountainRange[];
   private readonly featureScale: number;
   private readonly rockRadii: number[];
@@ -30,10 +32,28 @@ export class WorldGenerator {
       height: (780 + hash(i, 5, this.seed + 406) * 570) * Math.min(1.4, config.islandSizeMeters / 16384),
       salt: this.seed + 500 + i * 71,
     }));
-    this.water = new WaterNetwork(this.seed, config.islandSizeMeters, (x,z)=>this.terrainHeight(x,z), (x,z)=>this.coastDistance(x,z));
+    if(config.generatorVersion!==CLASSIC_GENERATOR_VERSION){
+      this.relief=new IslandRelief(this.seed,config.islandSizeMeters,(x,z)=>this.outerCoast(x,z));
+    }
+    this.water = new WaterNetwork(this.seed, config.islandSizeMeters, (x,z)=>this.terrainHeight(x,z), (x,z)=>this.coastDistance(x,z),this.relief?.cove);
   }
   /** Signed inland distance used to keep lowlands and mountains away from beaches. */
-  coastDistance(x: number, z: number): number {
+  coastDistance(x:number,z:number){
+    const old=this.outerCoast(x,z);
+    return this.relief?.coast(x,z,old)??old;
+  }
+  /** One landing agreed by the server, generation workers and initial camera. */
+  landing():[number,number]{
+    if(this.relief)return [...this.relief.landing];
+    const x=this.config.islandSizeMeters*.08,offset=Math.min(140,this.config.islandSizeMeters*.04);
+    let inner=0,outer=this.config.islandSizeMeters*.5;
+    for(let i=0;i<28;i++){
+      const z=(inner+outer)/2;
+      if(this.coastDistance(x,z)>offset)inner=z;else outer=z;
+    }
+    return [x,(inner+outer)/2];
+  }
+  private outerCoast(x: number, z: number): number {
     const radius = this.config.islandSizeMeters * .5, nx = x / radius, nz = z / radius, s = this.seed;
     const wx = nx + (noise(nx * 2.1 + 23, nz * 2.1, s + 4) - .5) * .14;
     const wz = nz + (noise(nx * 2.1, nz * 2.1 - 17, s + 5) - .5) * .14;
@@ -59,7 +79,8 @@ export class WorldGenerator {
     const scale = this.featureScale, shelf = Math.max(.06, Math.min(1, scale));
     if (inland < 0) {
       const offshore=-inland;
-      return -28*(1-Math.exp(-offshore/(450*shelf)))-offshore*.055*smooth(100*shelf,900*shelf,offshore);
+      const original=-28*(1-Math.exp(-offshore/(450*shelf)))-offshore*.055*smooth(100*shelf,900*shelf,offshore);
+      return this.relief?.offshore(x,z,offshore,original)??original;
     }
     // The coast is a long, shallow shelf, not a short ramp into a mountain mask.
     const beach = 5 * shelf * (1 - Math.exp(-inland / (110 * shelf)));
@@ -107,8 +128,9 @@ export class WorldGenerator {
     const rolledHeight = lowlands + rolling;
     // Smooth valley floors keep inland depressions above sea without a flat clamped shelf.
     const positiveRolledHeight = .5 * (rolledHeight + Math.sqrt(rolledHeight ** 2 + (8 * shelf) ** 2));
-    return beach + lowlandBlend * (lowlands + groundDetail) + rollBlend * (positiveRolledHeight - lowlands)
+    const base=beach + lowlandBlend * (lowlands + groundDetail) + rollBlend * (positiveRolledHeight - lowlands)
       + foothillBlend * hills + mountain + mountainDetail;
+    return this.relief?.height(x,z,inland,base)??base;
   }
   sample(x: number, z: number): SurfaceSample {
     const height = this.height(x, z), e = 1;
@@ -118,7 +140,9 @@ export class WorldGenerator {
     const forestScale = Math.max(.12, Math.min(1, this.featureScale));
     const forest = smooth(.38, .65, fbm(x / (680 * forestScale) + 31, z / (680 * forestScale) - 12, this.seed + 81, 3))
       * (1 - smooth(.18, .45, slope)) * (1 - smooth(650 * forestScale, 1150 * forestScale, height));
-    const sand = (1 - smooth(75 * forestScale, 210 * forestScale, this.coastDistance(x, z))) * (1 - smooth(.1, .3, slope));
+    const sand = this.relief
+      ? (1-smooth(1.05,3.8,height/this.relief.cove.scale))*(1-smooth(.04,.22,slope))
+      : (1 - smooth(75 * forestScale, 210 * forestScale, this.coastDistance(x, z))) * (1 - smooth(.1, .3, slope));
     const altitudeRock = smooth(700 * forestScale, 1250 * forestScale, height) * .65;
     const rock = Math.max(smooth(.08, .36, slope), altitudeRock) * (1 - sand);
     const patch = fbm(x / 95 + 7, z / 95 - 11, this.seed + 86, 3);

@@ -1,3 +1,4 @@
+import type {Cove} from './landforms';
 import { hash, noise, smooth } from './noise';
 import { buildDrainage, drainagePath } from './drainage';
 import { fitRiver } from './river-routing';
@@ -17,7 +18,7 @@ export class WaterNetwork {
   readonly rivers: River[] = [];
   private bins = new Map<string, Feature[]>();
   private readonly binSize = 128;
-  constructor(readonly seed: number, size: number, terrain: (x: number,z: number)=>number, coast: (x: number,z: number)=>number) {
+  constructor(readonly seed: number, size: number, terrain: (x: number,z: number)=>number, coast: (x: number,z: number)=>number,private readonly cove?:Cove) {
     const scale = Math.max(.15, Math.min(1.4, size / 16384));
     const catchments = size < 4096 ? 2 : 4;
     const rotation = hash(0,0,seed+801)*Math.PI*2;
@@ -31,7 +32,7 @@ export class WaterNetwork {
       if(source===undefined)continue;
       const mainPath=drainagePath(grid,source);
       if(mainPath.length<8 || grid.coast[mainPath.at(-1)!]>=0)continue;
-      const main=fitRiver(grid,mainPath,'main',scale,terrain,coast);
+      const main=fitRiver(grid,mainPath,'main',scale,terrain,coast,undefined,undefined,!!cove);
       const mainIndex=this.rivers.length;this.rivers.push(main);
       const owned=new Map<number,number>();for(const id of mainPath)owned.set(id,mainIndex);
       const mainNodes=new Set(mainPath);
@@ -218,6 +219,10 @@ export class WaterNetwork {
   sample(x:number,z:number,ground?:number):WaterSample|null {
     const features=this.bins.get(`${Math.floor(x/this.binSize)}:${Math.floor(z/this.binSize)}`);
     if(!features)return null;
+    // Wide tidal ribbons extend into the ocean for a seamless wave blend.
+    // Once there, their sediment profile must taper away from coastal stacks.
+    const c=this.cove;
+    const channel=c?smooth(47,76,Math.hypot((x-c.x)/c.scale+54,(c.z-z)/c.scale-196)):1;
     let result:WaterSample|null=null;
     for(const feature of features) {
       let sample:WaterSample;
@@ -234,6 +239,10 @@ export class WaterNetwork {
         const level=a.level*(1-t)+b.level*t,shore=Math.max(0,1-distance/r);
         const depth=(a.depth??2)*(1-t)+(b.depth??2)*t;
         sample={level,bed:level+.2-(depth+.2)*smooth(0,.85,shore),bank,shore,kind:'river',flow:[dx/len,dz/len]};
+      }
+      if(channel<1&&sample.kind==='river'&&sample.level<.05){
+        if(channel<=0)continue;
+        sample.bank*=channel;
       }
       if(ground!==undefined) sample={...sample,bed:ground+(Math.min(ground,sample.bed)-ground)*sample.bank};
       if(!result) {result=sample;continue;}
