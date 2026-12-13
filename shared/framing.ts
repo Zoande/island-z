@@ -4,6 +4,8 @@ import type {JoineryKit} from './joinery';
  * Posts extend below y = 0 and never stamp the soil. */
 export const deckClearance=.64,postDepth=1.44;
 export const construction=[
+  {id:'porch-steps',label:'Porch steps',fit:'steps',wood:4,station:'hand'},
+  {id:'stairs',label:'Loft staircase',fit:'stairs',wood:9,station:'desk'},
   {id:'roof-cedar',label:'Cedar shingle roof',fit:'ridge',wood:10,station:'desk'},
   {id:'roof-lean',label:'Lean-to roof',fit:'shed',wood:9,station:'desk'},
   {id:'gable-vent',label:'Louvred gable',fit:'gable',wood:4,station:'desk'},
@@ -19,6 +21,7 @@ const wood='wall-wood',cedar='deck-cedar',dark='wood-oiled',honey='wood-honey';
 const sides=[-1,1];
 export function registerFrames(kit:(id:string)=>JoineryKit){
   roofKit(kit);
+  registerStairs(kit);
   {
     const {board,pin,incline}=kit('stilt-deck');
     // Continuous plank bed. Individual top planks share the tongue.
@@ -121,6 +124,35 @@ function roofKit(kit:(id:string)=>JoineryKit){
       board(0,.571,.056*sign,.526,.414,.03,dark,.007,true);
       for(let j=0;j<4;j++)incline(0,sign*.46,0,.418+j*.097,.096*sign,.472,.047,.106,cedar,.006,true);
       for(const x of sides)board(x*.257,.571,.067*sign,.04,.45,.048,honey,.006,true);
+    }
+  }
+}
+
+export function flightDimensions(tall:boolean){
+  return tall?{height:2.7,length:2.94,width:1.28,count:13}:
+    {height:deckClearance+.2,length:1.25,width:1.58,count:4};
+}
+function registerStairs(kit:(id:string)=>JoineryKit){
+  for(const tall of [false,true]){
+    const {board,incline,pin}=kit(tall?'stairs':'porch-steps');
+    const {height,length,width,count}=flightDimensions(tall);
+    const step=height/count,run=length/count,angle=Math.atan2(step,run);
+    // The top tread butts into the edge of the landing. Each tread has
+    // a projecting nose and is tenoned into both diagonal stringers.
+    for(let i=0;i<count;i++){
+      const y=-step*i;
+      board(0,y-.052,(i+.5)*run,width,.104,run+.009,i%3===0?wood:cedar,.009);
+      for(const x of sides)pin(x*(width/2-.117),y-.003,(i+.68)*run,.015,.013,1);
+    }
+    for(const sign of sides){
+      const x=sign*(width/2-.116);
+      incline(0,angle,x,-height/2-.027,length/2,.137,.17,Math.hypot(length-run*.7,height-step*.7),dark,.012);
+      if(!tall)continue;
+      for(const i of [0,6,count-1]){
+        board(x,-step*i+.359,(i+.5)*run,.088,.944,.092,dark,.009);
+        pin(x+sign*.046,-step*i+.775,(i+.5)*run,.016,.03,0);
+      }
+      incline(0,angle,x,-step*(count-1)/2+.821,length/2,.116,.107,Math.hypot(length-.11,height-.10),honey,.014);
     }
   }
 }

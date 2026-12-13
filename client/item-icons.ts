@@ -26,3 +26,7 @@ Object.assign(icons,{
   'roof-lean':'<path d="M4 23 14 9l22-3-9 13ZM4 23v4l23-4 9-13V6M11 22l10-14M19 20l9-13M7 27v7m25-19v13"/>',
   'gable-vent':'<path d="M3 30 20 8l17 22ZM11 30l9-17 9 17M17 22h6m-8 4h10"/>',
 });
+Object.assign(icons,{
+  'porch-steps':'<path d="M4 33v-7h9v-7h9v-7h14v6h-8v7h-9v7Zm0-7 7-5h2M13 19l7-5h2m0-2 6-5h8v5"/>',
+  stairs:'<path d="M4 35v-6h7v-6h7v-6h7v-6h10M6 22 28 4h7M6 22v7m12-17v6m10-14v7M10 35l23-20"/>',
+});

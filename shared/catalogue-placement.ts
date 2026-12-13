@@ -1,4 +1,4 @@
-import {deckClearance,postDepth} from './framing';
+import {deckClearance,postDepth,flightDimensions} from './framing';
 import type {BuildScene,BuildSolid} from './build-scene';
 import {buildProp,objectDefinition,BUILD_REACH,SNAP_DISTANCE,type BuildRequest,type BuildObject,type SnapSocket} from './object-registry';
 import {OPENINGS} from './build-parts';
@@ -78,6 +78,23 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
       if(pairHit(frame,child))return fail('opening','The opening does not fit this wall');
       if(scene.placed.query(parent.position[0],parent.position[2],3).some(solid=>solid.object?.support.kind==='wall'&&solid.object.support.id===parent.id&&solid.object.support.socket==='mount'&&Math.abs((solid.prop.x-parent.position[0])*c-(solid.prop.z-parent.position[2])*s)<o.width/2+.15&&solid.collider.top>object.position[1]&&solid.collider.bottom<object.position[1]+o.height))return fail('overlap','The opening would remove a torch support');
     }
+  }else if(d.frame==='steps'||d.frame==='stairs'){
+    anchor=hit.solid;
+    const parent=anchor?.object,pd=parent&&objectDefinition(parent.definitionId);
+    if(!parent||!pd?.slab||pd.family==='roof'&&pd.frame||parent.normal[1]<.99999)
+      return fail('support','Aim at the edge of a level upper floor');
+    const [x,y,z]=parent.position,dx=p[0]-x,dz=p[2]-z,c=Math.cos(parent.rotation),s=Math.sin(parent.rotation);
+    const u=dx*c-dz*s,v=dx*s+dz*c,front=Math.abs(v)>=Math.abs(u),sign=(front?v:u)>=0?1:-1;
+    const socket=front?(sign>0?'front':'back'):(sign>0?'right':'left');
+    object.rotation=parent.rotation+(front?(sign>0?0:Math.PI):sign*Math.PI/2);
+    const outX=Math.sin(object.rotation),outZ=Math.cos(object.rotation),top=y+pd.slab.height;
+    object.position=[x+outX*1.5,top,z+outZ*1.5];
+    object.support={kind:pd.family as 'floor'|'roof',id:parent.id,socket};
+    const {height,length,count}=flightDimensions(d.frame==='stairs');
+    const ground=scene.standingHeight(x+(1.5+length)*outX,z+(1.5+length)*outZ,top-height);
+    const first=top-height+height/count;
+    if(ground>first+.13||first-ground>.28)return fail('support',d.frame==='stairs'?
+      'Use a full storey between landings':'The bottom step must meet the ground');
   }else if(d.frame==='gable'){
     anchor=hit.solid;
     const parent=anchor?.object,h=parent&&headerHeight(parent);

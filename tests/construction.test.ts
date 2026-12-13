@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {BuildScene} from '../shared/build-scene';
-import {CHARACTER} from '../shared/character';
+import {CHARACTER,Character,idleInput} from '../shared/character';
 import {solvePlacement} from '../shared/build-placement';
 import {objectDefinition,validBuildObject,type BuildObject,type BuildRequest} from '../shared/object-registry';
 import {construction} from '../shared/framing';
@@ -96,5 +96,35 @@ describe('roof joinery',()=>{
     expect(b.support).toEqual({kind:'roof',id:a.id,socket:'right'});
     expect(b.position[0]).toBeCloseTo(3);
     expect(solvePlacement(s,aim('chair',[.7,4.6,.3],[0,4.62,0])).valid).toBe(false);
+  });
+});
+
+describe('walkable stair flights',()=>{
+  it.each([false,true])('walks up and down without jumping on a full storey = %s',tall=>{
+    const s=plain();
+    const h=tall?2.7:.84;
+    if(tall)s.add({id:'landing',definitionId:'floor-wood',position:[0,h-.2,0],
+      variant:0,rotation:0,normal:[0,1,0],support:{kind:'terrain'}});
+    else place(s,'stilt-deck');
+    const item=tall?'stairs':'porch-steps';
+    place(s,item,[0,h,1.426],[0,h,0]);
+    const player=new Character({surface:(x,z)=>s.terrain(x,z),colliders:(x,z)=>s.colliders(x,z)});
+    const start=tall?5.2:3.6;
+    player.spawn(0,0,start);
+    let largest=0;
+    for(const sign of [-1,1]){
+      for(let i=0;i<240&&(sign<0?player.feet[2]>.6:player.feet[2]<start);i++){
+        const before=player.feet[1];
+        player.update(1/120,{...idleInput,z:sign});
+        largest=Math.max(largest,Math.abs(player.feet[1]-before));
+      }
+      expect(player.feet[1],String(player.feet)).toBeCloseTo(sign<0?h:0,2);
+    }
+    expect(player.feet[2]).toBeGreaterThanOrEqual(start);
+    expect(largest).toBeLessThan(CHARACTER.stepHeight+.002);
+  });
+  it('rejects a staircase sunk into ground or hanging from a low platform',()=>{
+    const s=plain();place(s,'stilt-deck');
+    expect(solvePlacement(s,aim('stairs',[0,.84,1.46],[0,.84,0])).code).toBe('support');
   });
 });
