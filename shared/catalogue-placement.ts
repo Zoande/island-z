@@ -1,6 +1,6 @@
 import {deckClearance,postDepth,flightDimensions} from './framing';
 import type {BuildScene,BuildSolid} from './build-scene';
-import {buildProp,objectDefinition,BUILD_REACH,SNAP_DISTANCE,type BuildRequest,type BuildObject,type SnapSocket} from './object-registry';
+import {buildProp,canToggle,objectDefinition,BUILD_REACH,SNAP_DISTANCE,type BuildRequest,type BuildObject,type SnapSocket} from './object-registry';
 import {OPENINGS} from './build-parts';
 import {CHARACTER} from './character';
 import {intersects,type ConvexShape} from './convex';
@@ -71,7 +71,7 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
       if(anchor.prop.aperture){const o=OPENINGS[anchor.prop.aperture];if(Math.abs(localX)<o.width/2+.15&&object.position[1]<parent.position[1]+o.bottom+o.height&&object.position[1]+.84>parent.position[1]+o.bottom)return fail('support','Mount the torch beside the opening');}
     }else{
       if(scene.placed.query(parent.position[0],parent.position[2],3).some(s=>s.object?.support.kind==='wall'&&s.object.support.id===parent.id&&['door','window'].includes(objectDefinition(s.object.definitionId).attachment??'')))return fail('opening','This wall already has a door or window');if(anchor.prop.aperture&&anchor.prop.aperture!==d.attachment)return fail('opening','Use the matching attachment for this opening, or repair it first');
-      const o=OPENINGS[d.attachment];object.position=[parent.position[0],parent.position[1]+o.bottom,parent.position[2]];if(d.attachment==='door')object.state={open:false};
+      const o=OPENINGS[d.attachment];object.position=[parent.position[0],parent.position[1]+o.bottom,parent.position[2]];if(canToggle(d))object.state={open:false};
       // Cutting is derived from the child object. Removing a rejected optimistic
       // attachment restores the solid wall without an extra network mutation.
       const cut={...anchor.prop,aperture:d.attachment};const frame=scene.solid(cut,anchor.id,parent),child=scene.solid(buildProp(object),object.id,object);
@@ -130,7 +130,12 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
       anchor=hit.solid;const parent=anchor.object!,height=headerHeight(parent)!,c=Math.cos(parent.rotation),s=Math.sin(parent.rotation),projection=(r.eye[0]-parent.position[0])*s+(r.eye[2]-parent.position[2])*c,side=projection>=0?1:-1;
       object.rotation=parent.rotation;object.normal=floorTiltNormal([0,1,0],r.direction,r.tilt??0,parent.rotation);object.position=[parent.position[0]+s*1.5*side,parent.position[1]+height,parent.position[2]+c*1.5*side];object.support={kind:'wall',id:parent.id,socket:'top'};
     }else if(hit.solid)return fail('support','Floors need ground, a wall top, or a floor edge');
-    if(d.frame==='deck'){
+    if(d.frame==='hatch'){
+      if(!anchor||object.normal[1]<.99999)return fail('support','Fit the hatch to a level upper floor or wall top');
+      if(object.position[1]-scene.groundSurface(object.position[0],object.position[2],object.position[1]).height<.65)
+        return fail('ground','Leave clearance underneath the hatch');
+      object.state={open:false};
+    }else if(d.frame==='deck'){
       if(anchor&&object.normal[1]<.99999)return fail('slope','Connect deck posts to a level floor');
       object.normal=[0,1,0];
       const heights=footprint(3,3,object).map(([x,,z])=>scene.groundSurface(x,z,object.position[1]).height);
@@ -159,7 +164,7 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
     const alongX=Math.abs(z)>=Math.abs(x),side=(alongX?z:x)>=0?1:-1;
     object.rotation=parent.rotation+(alongX?0:Math.PI/2)+r.rotation;object.position=[parent.position[0]+(alongX?s:c)*1.5*side,parent.position[1]+slab.height,parent.position[2]+(alongX?c:-s)*1.5*side];object.support={kind:'floor',id:parent.id,socket:alongX?(side>0?'front':'back'):(side>0?'right':'left')};
   }else{
-    if(hit.solid){anchor=hit.solid;const pd=anchor.object&&objectDefinition(anchor.object.definitionId);if(!pd||!pd.slab||pd.family==='roof'&&pd.frame)return fail('support','Furniture needs ground or a floor');object.position[1]=anchor.collider.top;object.support={kind:pd.family as 'floor'|'roof',id:anchor.id,socket:'top'};}
+    if(hit.solid){anchor=hit.solid;const pd=anchor.object&&objectDefinition(anchor.object.definitionId);if(!pd||!pd.slab||pd.family==='roof'&&pd.frame||pd.frame==='hatch')return fail('support','Furniture needs ground or a floor');object.position[1]=anchor.collider.top;object.support={kind:pd.family as 'floor'|'roof',id:anchor.id,socket:'top'};}
     // Use the rotated base of the legs. A blanket radius enclosing a back
     // rest or a tabletop makes a narrow bed need a square clearing.
     const boxes=d.boxes?.filter(b=>b.center[1]-b.size[1]*.5<.06);

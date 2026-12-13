@@ -1,3 +1,4 @@
+import {poseKit} from './access';
 import {treeForm} from './tree-form';
 import {isTreeKind,isForestSpecies} from './species';
 import {kitSource} from './joinery';
@@ -56,7 +57,8 @@ export function destructionRule(p:Prop){return p.kind==='terrain'?{mode:'voxel' 
 // Hands dismantle a kit in one action. Work tools cut through individual
 // parts. The hand action remains usable after a partial cut or repair.
 export function toolMode(p:Prop,tool?:WorkTool){
-  const family=objectRegistry.get(p.kind)?.family;
+  const definition=objectRegistry.get(p.kind),family=definition?.family;
+  if(definition?.openBoxes)return 'whole';
   return tool&&tool!=='hands'&&(family==='furniture'||family==='floor')?'voxel':destructionRule(p)?.mode;
 }
 export function carvedSurface(r:SolidRecord){
@@ -83,7 +85,7 @@ export function localDirection(r:Pick<SolidRecord,'prop'|'pose'>,p:Point3):Point
 // fracture planes. Computing it once per world also keeps aim queries cheap.
 const rockSources=new WeakMap<Point3[],SolidSource>();
 export function sourceFor(prop:Prop,rocks:Point3[][]):SolidSource {
-  const kit=kitSource(prop.kind);if(kit)return kit;
+  const kit=kitSource(poseKit(prop.kind,prop.variant));if(kit)return kit;
   const d=objectRegistry.get(prop.kind),w=d?.wall,s=d?.slab;
   if(w){if(prop.kind==='wall-log'){const primitives:SolidPrimitive[]=[{type:'box',center:[0,w.height/2,0],half:[w.width/2,w.height/2,.02],material:'oak-bark'}];for(let y=.12;y<w.height;y+=.24)primitives.push({type:'cylinder',a:[-1.5,y,0],b:[1.5,y,0],r0:.15,r1:.15,material:'oak-bark'});return solidSource(primitives);}return solidSource([{type:'box',center:[0,w.height/2,0],half:[w.width/2,w.height/2,w.depth/2],material:d.material??prop.kind}]);}
   if(s)return solidSource([{type:'box',center:[0,s.height/2,0],half:[s.width/2,s.height/2,s.depth/2],material:d!.material!}]);

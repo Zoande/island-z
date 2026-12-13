@@ -26,7 +26,7 @@ export function lodge():BuildObject[]{
       place('torch-wall',x-.948,1.635,.78,0,{kind:'wall',id:wall,socket:'mount'});
       place('porch-steps',x,4.5,0,0,{kind:'floor',id:porch,socket:'front'});
     }else{
-      place('window',x,1.5,1.05,0,opening(wall));
+      place('shutters',x,1.5,1.05,0,opening(wall));
       place('porch-rail',x,4.5,0,0,{kind:'floor',id:porch,socket:'front'});
       place('chair',-2.16,2.69,0,.91,{kind:'floor',id:porch,socket:'top'});
       place('table',-1.11,3.55,0,.04,{kind:'floor',id:porch,socket:'top'});

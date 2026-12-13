@@ -30,3 +30,7 @@ Object.assign(icons,{
   'porch-steps':'<path d="M4 33v-7h9v-7h9v-7h14v6h-8v7h-9v7Zm0-7 7-5h2M13 19l7-5h2m0-2 6-5h8v5"/>',
   stairs:'<path d="M4 35v-6h7v-6h7v-6h7v-6h10M6 22 28 4h7M6 22v7m12-17v6m10-14v7M10 35l23-20"/>',
 });
+Object.assign(icons,{
+  shutters:'<path d="M5 6h30v28H5zM20 6v28M9 12h7m8 0h7M9 17h7m8 0h7M9 22h7m8 0h7M9 27h7m8 0h7"/>',
+  'loft-hatch':'<path d="M3 19 20 9l17 10-17 11ZM3 19v4l17 11 17-11v-4M11 19l9-5 9 5-9 5ZM16 16l9 5"/>',
+});

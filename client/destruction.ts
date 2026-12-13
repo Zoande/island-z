@@ -10,7 +10,7 @@ import type {IslandRenderer} from './renderer';
 import {toolMode,carvedSurface,solidCells,recordFor,volumeRay,brushSeed,treeSolidAssets,destructionRule,actionBrush,openingBrush,localPoint,sameSolidVolume,sameSolidSnapshot,needsSolidGeometry,DESTRUCTION,isTree,type SolidRecord,type WorldAction,type WorldPatch,type ActionResult} from '../shared/destruction';
 import {SparseVolume,brushRegion,volumeBrickRegions,mergeVolumeRegions,type VolumeMesh} from '../shared/volume';
 import type {Point3} from '../shared/rocks';
-import {buildProp,objectDefinition,objectRegistry} from '../shared/object-registry';
+import {buildProp,canToggle,objectDefinition,objectRegistry} from '../shared/object-registry';
 import type {CollisionBox} from '../shared/volume-collision';
 import {describeTargetAction,shouldSampleTarget,targetSampleKey} from './interaction-context';
 export class DestructionController {
@@ -233,7 +233,7 @@ export class DestructionController {
     const hit=this.building.scene.raycast([...eye]as Point3,this.camera.forward,DESTRUCTION.reach,this.repair,true),solid=hit?.solid;
     if(!solid){this.targetContext=this.building.connectionState!=='Connected'?this.building.connectionState==='Connecting'?'Waiting for the world':'Reconnecting':this.repair?'No repair target within 4 m':'No target within 4 m · Right-click gather';return;}
     const rule=destructionRule(solid.prop),name=solid.object?objectDefinition(solid.object.definitionId).label:objectRegistry.get(solid.prop.kind)?.label??(solid.prop.kind==='terrain'?'Ground':solid.prop.kind==='rock'?'Rock':isTree(solid.prop)?'Tree':'Solid');
-    const attachment=solid.object&&objectDefinition(solid.object.definitionId).attachment;
+    const toggle=solid.object&&canToggle(objectDefinition(solid.object.definitionId));
     if(solid.prop.kind==='terrain'&&effects.rightArmUsable&&this.building.connectionState==='Connected'){
       const field=solid.record?.source.primitives[0],p=solid.prop;
       const layer=field?.type==='heightfield'?groundLayer(field,hit!.point[0]-p.x,hit!.point[1]-p.y,hit!.point[2]-p.z).name:'Ground';
@@ -243,7 +243,7 @@ export class DestructionController {
         layer+' · Right-click '+verb.toLowerCase()+(fill?' · R backfill':'');
       return;
     }
-    this.targetContext=describeTargetAction({name,kind:solid.prop.kind==='terrain'?'terrain':solid.prop.kind==='rock'?'rock':isTree(solid.prop)?'tree':'solid',mode:toolMode(solid.prop,this.tool),repairable:!!solid.object&&!!rule?.repairable,desk:solid.prop.kind==='crafting-desk'||solid.object?.definitionId==='crafting-desk',doorOpen:attachment==='door'?!!solid.object?.state?.open:undefined,interactionOutOfReach:hit!.distance>3&&(solid.object?.definitionId==='crafting-desk'||attachment==='door')},{repair:this.repair,rightArmUsable:effects.rightArmUsable,canBuild:effects.canBuild,worldIdentity:this.building.worldIdentity,connectionState:this.building.connectionState});
+    this.targetContext=describeTargetAction({name,kind:solid.prop.kind==='terrain'?'terrain':solid.prop.kind==='rock'?'rock':isTree(solid.prop)?'tree':'solid',mode:toolMode(solid.prop,this.tool),repairable:!!solid.object&&!!rule?.repairable,desk:solid.prop.kind==='crafting-desk'||solid.object?.definitionId==='crafting-desk',doorOpen:toggle?!!solid.object?.state?.open:undefined,interactionOutOfReach:hit!.distance>3&&(solid.object?.definitionId==='crafting-desk'||toggle)},{repair:this.repair,rightArmUsable:effects.rightArmUsable,canBuild:effects.canBuild,worldIdentity:this.building.worldIdentity,connectionState:this.building.connectionState});
   }
   update(){
     if(this.renderer.work)this.renderer.work.tool=this.building.menuOpen||!this.camera.character.effects.rightArmUsable?'hands':this.tool;

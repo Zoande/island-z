@@ -18,6 +18,7 @@ export function objectBoxes(prop:Prop):readonly ObjectBox[]|undefined {
     ];
     if(o.bottom>0)boxes.push({center:[0,o.bottom/2,0],size:[o.width,o.bottom,w.depth]});return boxes;
   }
+  if(definition.openBoxes&&prop.variant===1)return definition.openBoxes;
   if(definition.boxes)return definition.boxes;
   const slab=definition.slab;if(slab)return [{center:[0,slab.height/2,0],size:[slab.width,slab.height,slab.depth]}];
 }

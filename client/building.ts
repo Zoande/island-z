@@ -4,7 +4,7 @@ import type {IslandRenderer} from './renderer';
 import type {WorldGenerator} from '../shared/world';
 import {BuildScene} from '../shared/build-scene';
 import {solvePlacement,type Placement} from '../shared/build-placement';
-import {BUILD_CELL,buildCell,buildProp,objectRegistry,objectDefinition,inventoryItem,validBuildObject,type BuildObject,type BuildRequest,type BuildResult,type DoorRequest} from '../shared/object-registry';
+import {canToggle,BUILD_CELL,buildCell,buildProp,objectRegistry,objectDefinition,inventoryItem,validBuildObject,type BuildObject,type BuildRequest,type BuildResult,type DoorRequest} from '../shared/object-registry';
 import {qualities} from './quality';
 import {DestructionController} from './destruction';
 import type {WorldPatch} from '../shared/destruction';
@@ -63,7 +63,7 @@ export class BuildingController {
       if(this.preview&&this.connection!=='Connected'){this.preview.valid=false;this.preview.reason=this.connection==='Connecting'?'Connecting building service':this.worldChanged?'World changed · refresh to build':'Building unavailable · retrying';}
     }
     const interactionSignature=`${look}/${this.scene.revision}`;if(interactionSignature!==this.interactionSignature){this.interactionSignature=interactionSignature;this.interaction=null;
-      const interactive=(o:BuildObject)=>o.definitionId==='crafting-desk'||objectDefinition(o.definitionId).attachment==='door';
+      const interactive=(o:BuildObject)=>o.definitionId==='crafting-desk'||canToggle(objectDefinition(o.definitionId));
       if(this.scene.placed.query(this.camera.position[0],this.camera.position[2],4).some(s=>s.object&&interactive(s.object))){const hit=this.scene.raycast([...this.camera.position]as [number,number,number],this.camera.forward,3);this.interaction=hit?.solid?.object&&interactive(hit.solid.object)?hit.solid.object:null;}
     }
     this.renderer.buildPreview=this.preview?{prop:buildProp(this.preview.object),valid:this.preview.valid,motion:Math.max(0,1-(now-this.lastMotion)/450)}:null;
@@ -74,7 +74,7 @@ export class BuildingController {
     const cells=this.wantedCells().join(',');if(this.network&&!this.network.connected)this.connection='Disconnected';if(!this.polling&&!this.worldChanged&&(cells!==this.lastCellSignature||this.connection!=='Connected'&&now-this.lastPoll>2000))void this.sync();
   }
   private updateHud(now:number) {
-    const id=this.definitionId,notice=now<this.noticeUntil?this.notice:'',desk=this.interaction?.definitionId==='crafting-desk'?'E use crafting desk':'',door=this.interaction&&!desk?`F ${this.interaction.state?.open?'close':'open'} door`:'',interaction=desk||door,reason=notice||this.preview?.reason||(!this.worldKey?'Connecting building service':'');
+    const id=this.definitionId,notice=now<this.noticeUntil?this.notice:'',desk=this.interaction?.definitionId==='crafting-desk'?'E use crafting desk':'',door=this.interaction&&!desk?`F ${this.interaction.state?.open?'close':'open'} ${objectDefinition(this.interaction.definitionId).label.toLowerCase()}`:'',interaction=desk||door,reason=notice||this.preview?.reason||(!this.worldKey?'Connecting building service':'');
     const target=this.destruction.targetContext,signature=`${this.selected}/${this.selectedStack?.item}/${id}/${reason}/${interaction}/${target}/${this.preview?.valid}/${this.pending.size}/${this.menuOpen}`;if(signature===this.hudSignature)return;this.hudSignature=signature;
     const controls=document.getElementById('build-controls')!;
     let buildControls:string|undefined;
@@ -110,7 +110,7 @@ export class BuildingController {
     const dependent=[...this.pending.values()].filter(o=>o.support.kind!=='terrain'&&o.support.id===id);
     this.pending.delete(id);this.scene.remove(id);for(const o of dependent)this.undo(o.id);this.previewSignature='';
   }
-  toggleDoor(){this.update(0);const original=this.interaction;if(!original||objectDefinition(original.definitionId).attachment!=='door'||this.pending.has(original.id)||this.doorBusy.has(original.id)||this.connection!=='Connected'||!this.transport.door)return;
+  toggleDoor(){this.update(0);const original=this.interaction;if(!original||!canToggle(objectDefinition(original.definitionId))||this.pending.has(original.id)||this.doorBusy.has(original.id)||this.connection!=='Connected'||!this.transport.door)return;
     const object={...original,state:{open:!original.state?.open}},request:DoorRequest={action:'door',requestId:crypto.randomUUID(),worldKey:this.worldKey,objectId:object.id,open:object.state.open,eye:[...this.camera.position]as [number,number,number],direction:this.camera.forward};
     const validation=doorChange(this.scene,request);if(!validation.ok){this.notify(validation.error);return;}
     this.doorBusy.add(object.id);this.pending.set(object.id,object);this.scene.add(object);this.previewSignature='';

@@ -7,7 +7,7 @@ import type {Prop} from './world';
 import type {Point3} from './rocks';
 
 export const OBJECT_SCHEMA_VERSION=1;
-export type BuiltKind=BuildModule|'wall-wood'|'wall-stone'|'wall-log'|'wall-brick'|'floor-wood'|'floor-stone'|'roof-wood'|'roof-stone'|'torch'|'torch-wall'|'campfire'|'bed'|'table'|'crafting-desk'|'chair'|'door-wood'|'door-reinforced'|'window';
+export type BuiltKind=BuildModule|'shutters'|'loft-hatch'|'wall-wood'|'wall-stone'|'wall-log'|'wall-brick'|'floor-wood'|'floor-stone'|'roof-wood'|'roof-stone'|'torch'|'torch-wall'|'campfire'|'bed'|'table'|'crafting-desk'|'chair'|'door-wood'|'door-reinforced'|'window';
 /** Inventory-only items are not world objects and cannot be placed as props. */
 export interface InventoryItemDefinition {readonly id:'crutches'|'bandage'|ToolId;readonly label:string;readonly icon:string;readonly stackLimit:number;readonly offhand:boolean}
 const inventoryItemDefinitions:readonly InventoryItemDefinition[]=Object.freeze([
@@ -20,13 +20,14 @@ export function inventoryItem(id:string):InventoryItemDefinition|undefined{retur
 export type {Box as ObjectBox} from './inclined-box';
 export interface ObjectVariant {kind:Prop['kind'];model:number;scale:number}
 export interface ObjectDefinition {
-  readonly id:string;readonly label:string;readonly frame?:FrameFit;readonly family:'frame'|'rock'|'tree'|'wall'|'fixture'|'floor'|'roof'|'furniture'|'attachment';
+  readonly id:string;readonly label:string;readonly frame?:FrameFit|'hatch';readonly family:'frame'|'rock'|'tree'|'wall'|'fixture'|'floor'|'roof'|'furniture'|'attachment';
   readonly icon:string;readonly variants:readonly ObjectVariant[];
   readonly wall?:{width:number;height:number;depth:number};
   readonly fixture?:{radius:number;height:number};
   readonly light?:{height:number;radius:number;color:readonly[number,number,number];power:number;offset?:readonly[number,number,number]};
   readonly slab?:{width:number;depth:number;height:number};
   readonly boxes?:readonly ObjectBox[];
+  readonly openBoxes?:readonly ObjectBox[];
   readonly asset?:'blender';readonly material?:string;
   readonly attachment?:'door'|'window'|'mount';
   readonly supportSamples?:readonly Point3[];
@@ -54,18 +55,41 @@ definitions.push(
   ...(['door-wood','door-reinforced']as const).map(id=>({id,label:id==='door-wood'?'Timber door':'Braced door',family:'attachment' as const,icon:'door',variants:one(id),attachment:'door' as const,boxes:[{center:[0,1.14,0]as Point3,size:[1.10,2.28,.08]as Point3}],asset:'blender' as const})),
   {id:'window',label:'Window',family:'attachment',icon:'window',variants:one('window'),attachment:'window',supportSamples:[[-.65,.2,0],[-.65,.8,0],[.65,.2,0],[.65,.8,0],[0,0,0],[0,1.05,0]],boxes:[{center:[-.60,.525,0],size:[.10,1.05,.14]},{center:[.60,.525,0],size:[.10,1.05,.14]},{center:[0,.05,0],size:[1.3,.10,.14]},{center:[0,1,0],size:[1.3,.10,.14]},{center:[0,.525,0],size:[.045,.95,.07]}],asset:'blender'},
 );
+function kitBoxes(id:string){
+  return partsFor(id)!.filter(p=>!p.detail).map(({center,size,incline})=>({center,size,incline}));
+}
+definitions.push(
+  {id:'shutters',label:'Folding shutters',icon:'shutters',family:'attachment',attachment:'window',
+    variants:one('shutters'),boxes:kitBoxes('shutters'),openBoxes:kitBoxes('shutters-open'),
+    supportSamples:[[-.65,.17,0],[-.65,.89,0],[.65,.17,0],[.65,.89,0]]},
+  {id:'loft-hatch',label:'Sliding loft hatch',icon:'loft-hatch',family:'floor',frame:'hatch',
+    variants:one('loft-hatch'),boxes:kitBoxes('loft-hatch'),openBoxes:kitBoxes('loft-hatch-open'),
+    slab:{width:3,depth:3,height:.2}},
+);
 for(const {id,label,fit} of construction){
   const deck=fit==='deck',roof=fit==='ridge'||fit==='shed';
   definitions.push({id,label,icon:id,family:deck?'floor':roof?'roof':'frame',variants:one(id),material:'wall-wood',frame:fit,
     slab:deck||roof?{width:3,depth:3,height:.20}:undefined,
-    boxes:partsFor(id)!.filter(p=>!p.detail).map(({center,size,incline})=>({center,size,incline})),
+    boxes:kitBoxes(id),
   });
 }
-for(const d of definitions){const voxel=['frame','rock','tree','wall','roof'].includes(d.family);Object.assign(d,{destruction:{mode:voxel?'voxel':'whole',hardness:d.family==='rock'||d.id.includes('stone')?2.5:d.id.includes('brick')?2:1,repairable:['frame','wall','roof','floor','furniture'].includes(d.family),tree:d.family==='tree'}});}
+for(const d of definitions){const voxel=['frame','rock','tree','wall','roof'].includes(d.family);Object.assign(d,{destruction:{mode:voxel?'voxel':'whole',hardness:d.family==='rock'||d.id.includes('stone')?2.5:d.id.includes('brick')?2:1,repairable:!d.openBoxes&&['frame','wall','roof','floor','furniture'].includes(d.family),tree:d.family==='tree'}});}
 /** Stable save/network IDs. New object types register dimensions, assets and rules here. */
-export const objectRegistry:ReadonlyMap<string,ObjectDefinition>=new Map(definitions.map(definition=>[definition.id,Object.freeze({...definition,variants:Object.freeze(definition.variants.map(v=>Object.freeze(v))),wall:definition.wall&&Object.freeze(definition.wall),slab:definition.slab&&Object.freeze(definition.slab),boxes:definition.boxes&&Object.freeze(definition.boxes.map(b=>Object.freeze({incline:b.incline&&Object.freeze(b.incline),center:Object.freeze(b.center)as unknown as Point3,size:Object.freeze(b.size)as unknown as Point3}))),fixture:definition.fixture&&Object.freeze(definition.fixture),light:definition.light&&Object.freeze({...definition.light,color:Object.freeze(definition.light.color),offset:definition.light.offset&&Object.freeze(definition.light.offset)})})]));
+function freezeBoxes(boxes?:readonly ObjectBox[]){
+  return boxes&&Object.freeze(boxes.map(b=>Object.freeze({
+    incline:b.incline&&Object.freeze(b.incline),
+    center:Object.freeze(b.center)as unknown as Point3,size:Object.freeze(b.size)as unknown as Point3,
+  })));
+}
+export const objectRegistry:ReadonlyMap<string,ObjectDefinition>=new Map(definitions.map(d=>[d.id,Object.freeze({
+  ...d,variants:Object.freeze(d.variants.map(v=>Object.freeze(v))),wall:d.wall&&Object.freeze(d.wall),
+  slab:d.slab&&Object.freeze(d.slab),boxes:freezeBoxes(d.boxes),openBoxes:freezeBoxes(d.openBoxes),
+  fixture:d.fixture&&Object.freeze(d.fixture),light:d.light&&Object.freeze({...d.light,
+    color:Object.freeze(d.light.color),offset:d.light.offset&&Object.freeze(d.light.offset)}),
+})]));
+export function canToggle(d:ObjectDefinition){return d.attachment==='door'||!!d.openBoxes;}
 export const hotbarSlots:readonly(readonly string[]|null)[]=Object.freeze([
-  ['rock'],['tree'],['wall-wood','wall-stone','wall-log','wall-brick'],['floor-wood','floor-stone',...construction.filter(d=>!['ridge','shed','gable'].includes(d.fit)).map(d=>d.id)],['roof-wood','roof-stone','roof-cedar','roof-lean','gable-vent'],['torch','torch-wall','campfire'],['bed','table','crafting-desk','chair'],['door-wood','door-reinforced','window'],null,
+  ['rock'],['tree'],['wall-wood','wall-stone','wall-log','wall-brick'],['floor-wood','floor-stone','loft-hatch',...construction.filter(d=>!['ridge','shed','gable'].includes(d.fit)).map(d=>d.id)],['roof-wood','roof-stone','roof-cedar','roof-lean','gable-vent'],['torch','torch-wall','campfire'],['bed','table','crafting-desk','chair'],['door-wood','door-reinforced','window','shutters'],null,
 ].map(group=>group&&Object.freeze(group)));
 export function catalogueChoices(slot:number):{definitionId:string;variant:number}[]{return (hotbarSlots[slot]??[]).flatMap(definitionId=>objectDefinition(definitionId).variants.map((_,variant)=>({definitionId,variant})));}
 export function objectDefinition(id:string):ObjectDefinition {const definition=objectRegistry.get(id);if(!definition)throw new Error(`Unknown object type: ${id}`);return definition;}
@@ -90,7 +114,7 @@ export function buildProp(object:BuildObject):Prop {
   if(!v)throw new Error('Unknown object variant');
   let [x,y,z]=object.position,rotation=object.rotation;
   if(objectDefinition(object.definitionId).attachment==='door'&&object.state?.open){x+=-.55*Math.cos(rotation)+.55*Math.sin(rotation);z+=.55*Math.sin(rotation)+.55*Math.cos(rotation);rotation+=Math.PI/2;}
-  return {kind:v.kind,x,y,z,rotation,normal:object.normal,scale:v.scale,variant:v.model};
+  return {kind:v.kind,x,y,z,rotation,normal:object.normal,scale:v.scale,variant:object.state?.open&&objectDefinition(object.definitionId).openBoxes?1:v.model};
 }
 export function buildCell(x:number,z:number):string {return `${Math.floor(x/BUILD_CELL)}:${Math.floor(z/BUILD_CELL)}`;}
 export function validBuildObject(value:unknown):value is BuildObject {
@@ -99,8 +123,8 @@ export function validBuildObject(value:unknown):value is BuildObject {
   const vector=(v:unknown)=>Array.isArray(v)&&v.length===3&&v.every(n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<1e9);
   return !!definition&&Number.isInteger(o.variant)&&!!definition.variants[o.variant]&&vector(o.position)&&vector(o.normal)
     &&Math.abs(Math.hypot(...o.normal)-1)<.001&&Number.isFinite(o.rotation)&&!!o.support
-    &&(definition.family!=='floor'||o.normal[1]>=.5)
-    &&(o.state===undefined||!!o.state&&typeof o.state.open==='boolean'&&definition.attachment==='door')
+    &&(definition.family!=='floor'||o.normal[1]>=(definition.frame?.99999:.5))
+    &&(o.state===undefined||!!o.state&&typeof o.state.open==='boolean'&&canToggle(definition))
     &&(o.support.kind==='terrain'||o.support.kind==='rock'&&typeof o.support.id==='string'||['wall','floor','roof'].includes(o.support.kind)&&'id'in o.support&&typeof o.support.id==='string'&&'socket'in o.support&&['left','right','top','front','back','opening','mount'].includes(o.support.socket));
 }
 export interface DoorRequest {action:'door';requestId:string;worldKey?:string;objectId:string;open:boolean;eye:Point3;direction:Point3}

@@ -44,7 +44,8 @@ export class DestructionStore {
   place(value:unknown,inventory?:import('./journal').WorldCommit['inventory']):Promise<import('../shared/object-registry').BuildResult>{const task=this.queue.then(async()=>{
     const input=value as any;if(Array.isArray(input?.eye))await this.hydrateNear(input.eye[0],input.eye[2]);
     await this.prepareCollisions([...this.builds.scene.edits.values()].filter(r=>{const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];return !r.removed&&Math.hypot(p[0]-(input.eye?.[0]??0),p[2]-(input.eye?.[2]??0))<40;}));
-    const prepared=this.builds.prepare(value),result=prepared.result;if(!result.ok||!prepared.fresh)return result;
+    const occupants=input?.action==='door'?[...this.actors.values()].filter(p=>Date.now()-p.touched<5000).map(p=>p.feet):[];
+    const prepared=this.builds.prepare(value,occupants),result=prepared.result;if(!result.ok||!prepared.fresh)return result;
     const patch=this.placementPatch(result.object);patch.objects=[result.object];await this.cookCollisions(patch.solids);
     try{await this.persistence.append({kind:'build',object:result.object,patch,inventory,requestId:input.requestId,fingerprint:prepared.fingerprint,result});}catch{return {ok:false,code:'save',error:'The server could not save this placement'}as const;}
     await this.activate(()=>{this.builds.accept(result.object);this.builds.remember(input.requestId,prepared.fingerprint!,result);this.placementEpoch++;this.apply(patch);});return result;

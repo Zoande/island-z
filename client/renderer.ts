@@ -1,3 +1,4 @@
+import {poseKit} from '../shared/access';
 import {terrainId} from '../shared/terrain-volume';
 import {groundCover,understorey} from '../shared/flora';
 import {coverGeometry,shrubGeometry} from './understorey';
@@ -389,8 +390,9 @@ export class IslandRenderer {
     for(const definition of objectRegistry.values()){
       if(definition.wall&&definition.asset!=='blender')for(const opening of [undefined,'door','window']as const){const stem=`${definition.id}${opening?'-'+opening:''}-0-lod0`,data=cladWall(definition.id,opening);this.meshes.set(stem,data.map(d=>this.mesh(d)));this.modelBounds.set(stem,modelBounds(data));}
       if(definition.slab&&!definition.frame){const data=slabGeometry(definition.id);this.meshes.set(`${definition.id}-0-lod0`,data.map(d=>this.mesh(d)));this.modelBounds.set(`${definition.id}-0-lod0`,modelBounds(data));}
-      if(definition.family==='furniture'||definition.frame){
-        const data=mergeGeometry(kitGeometry(definition.id)),id=definition.id+'-0-lod0';
+      if(definition.family==='furniture'||definition.frame||definition.openBoxes)
+      for(const model of definition.openBoxes?[0,1]:[0]){
+        const data=mergeGeometry(kitGeometry(poseKit(definition.id,model))),id=definition.id+'-'+model+'-lod0';
         this.meshes.set(id,data.map(d=>this.mesh(d)));this.modelBounds.set(id,modelBounds(data));
       }
     }
@@ -510,6 +512,7 @@ export class IslandRenderer {
     }
     add('algae',grass,flat,[0,0,1,1],[4,1,1.1,.36],[.42,.70,.34,1]);
     add('wood-interior',wood,woodNormal,[0,2,1,1],[1,1,0,0],[1.42,.84,.387,1]);
+    add('paint-sea',wood,woodNormal,[0,1,1,1],[1,.81,0,0],[.098,.486,.466,1]);
     add('wood-shake',wood,woodNormal,[0,1,1,1],[1,.93,0,0],[.345,.256,.238,1]);
     add('wood-shake-light',wood,woodNormal,[0,1,1,1],[1,.91,0,0],[.475,.339,.28,1]);
     add('deck-cedar',wood,woodNormal,[0,1,1,1],[1,.97,0,0],[.64,.455,.337,1]);
@@ -595,7 +598,7 @@ export class IslandRenderer {
     const radius=wall?Math.hypot(wall.width/2,wall.height/2,wall.depth/2):fixture?1.15:bounds?Math.hypot(bounds.radius,(bounds.top-bounds.bottom)/2)*prop.scale+.8:prop.kind==='rock'?12*prop.scale:prop.kind==='bush'?4*prop.scale:2*prop.scale;
     const rockDistance=prop.scale>3.5?900:prop.scale>1.6?520:280;
     const boundaries=structure?[]:tree?built?settings.treeLod.slice(0,2):settings.treeLod:prop.kind==='bush'?settings.shrubLod:prop.kind==='rock'||prop.kind==='pebble'?[{distance:radius*this.size[1]/28*settings.rockDetail,width:radius*this.size[1]/70*settings.rockDetail},{distance:radius*this.size[1]/9*settings.rockDetail,width:radius*this.size[1]/30*settings.rockDetail}]:settings.grassLod;
-    const stem=structure?`${prop.kind}${prop.aperture?'-'+prop.aperture:''}-0`:tree?`${prop.kind}-${prop.variant}`:prop.kind==='bush'?`bush-${prop.variant}`:prop.kind==='rock'||prop.kind==='pebble'?`rock-${prop.variant}`:prop.kind==='algae'?'algae-0':`grass-${prop.variant}`;
+    const stem=structure?`${prop.kind}${prop.aperture?'-'+prop.aperture:''}-${prop.variant}`:tree?`${prop.kind}-${prop.variant}`:prop.kind==='bush'?`bush-${prop.variant}`:prop.kind==='rock'||prop.kind==='pebble'?`rock-${prop.variant}`:prop.kind==='algae'?'algae-0':`grass-${prop.variant}`;
     const info:PropRenderInfo={tree,radius,centerY:prop.y+(wall?wall.height/2:fixture?1:bounds?(bounds.top+bounds.bottom)/2:prop.kind==='bush'?1.5:.6)*prop.scale,
       range:structure||tree&&built?settings.trees:tree?settings.treeLod[2].distance+settings.treeLod[2].width/2:prop.kind==='bush'?520:prop.kind==='rock'?rockDistance:prop.kind==='algae'?60:settings.grass,
       boundaries,shadowBoundaries:tree?settings.treeLod.slice(settings.shadowLodOffset,2):boundaries,meshes:Array.from({length:tree?3:boundaries.length+1},(_,i)=>this.meshes.get(`${stem}-lod${i}`)!)};

@@ -36,6 +36,8 @@ const recipeDefs:Recipe[]=[
  {id:'chair',label:'Chair',output:{item:'chair',count:1},cost:{wood:3},station:'desk'},
  {id:'door-wood',label:'Wood door',output:{item:'door-wood',count:1},cost:{wood:6},station:'desk'},
  {id:'door-reinforced',label:'Reinforced door',output:{item:'door-reinforced',count:1},cost:{wood:4,stone:6},station:'desk'},
+ {id:'shutters',label:'Folding shutters',output:{item:'shutters',count:1},cost:{wood:5},station:'desk'},
+ {id:'loft-hatch',label:'Sliding loft hatch',output:{item:'loft-hatch',count:1},cost:{wood:9},station:'desk'},
  {id:'window',label:'Window',output:{item:'window',count:1},cost:{wood:4,stone:2,sand:3},station:'desk'},
 ];
 export const recipesList:readonly Recipe[]=Object.freeze(recipeDefs.map(r=>Object.freeze({...r,output:Object.freeze({...r.output}),cost:Object.freeze({...r.cost})})));
