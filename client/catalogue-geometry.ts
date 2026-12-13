@@ -1,4 +1,4 @@
-import {kitGeometry} from './joinery-geometry';
+import {kitGeometry,dressedBoard} from './joinery-geometry';
 import type {GeometryData} from './geometry';
 import {objectDefinition} from '../shared/object-registry';
 import {torchGeometry} from './torch-geometry';
@@ -7,12 +7,41 @@ export function mergeGeometry(parts:GeometryData[]):GeometryData[]{
   const groups=new Map<string,GeometryData[]>();for(const p of parts){let g=groups.get(p.material);if(!g){g=[];groups.set(p.material,g);}g.push(p);}
   return [...groups].map(([material,group])=>{const vertices=new Float32Array(group.reduce((n,p)=>n+p.vertices.length,0)),indices=new Uint32Array(group.reduce((n,p)=>n+p.indices.length,0));let v=0,i=0;for(const p of group){vertices.set(p.vertices,v);for(const index of p.indices)indices[i++]=index+v/16;v+=p.vertices.length;}return {material,vertices,indices};});
 }
+/** Overlapping tongue closes the gaps at grazing angles. No light leaks, even
+ * when a board crosses a seam between two floor pieces. */
 export function slabGeometry(id:string):GeometryData[]{
-  const d=objectDefinition(id),slab=d.slab!,wood=d.material==='wall-wood';
-  const parts:GeometryData[]=[];
-  // Separate planks/flagstones add small joints without increasing material count.
-  const cols=wood?12:4,rows=wood?1:4;
-  for(let ix=0;ix<cols;ix++)for(let iz=0;iz<rows;iz++)parts.push(boxGeometry([(ix+.5)*slab.width/cols-slab.width/2,slab.height/2,(iz+.5)*slab.depth/rows-slab.depth/2],[slab.width/cols-.002,slab.height,slab.depth/rows-.002],d.material!));
+  const d=objectDefinition(id),{width:w,depth:l,height:h}=d.slab!,wood=d.material==='wall-wood';
+  const base=h*(wood?.62:.53),material=wood?'wood-oiled':'wall-stone';
+  const parts:GeometryData[]=[boxGeometry([0,base/2,0],[w,base,l],material)];
+  if(wood){
+    const count=14,step=w/count;
+    for(let i=0;i<count;i++){
+      const x=-w/2+step*(i+.5);
+      const split=i%4===0?-.92:i%4===3?.67:0;
+      const ends=split?[-l/2,split,l/2]:[-l/2,l/2];
+      for(let j=1;j<ends.length;j++){
+        const a=ends[j-1],b=ends[j],z=(a+b)*.5;
+        parts.push(dressedBoard({
+          center:[x,(h+base)/2-.005,z],size:[step-.003,h-base+.01,b-a-.003],
+          bevel:.0045,material:'deck-cedar'
+        },i*5+j));
+        for(const end of [a+.058,b-.058]){
+          // Recessed square nails, carried in a single instanced iron batch.
+          const pin=boxGeometry([x+(end<z?-.047:.047),h-.004,end],[.014,.009,.014],'iron');
+          parts.push(pin);
+        }
+      }
+    }
+  }else{
+    for(let row=0;row<5;row++){
+      const step=w/4,offset=row%2?step*.5:0;
+      for(let column=0;column<(offset?5:4);column++){
+        const a=Math.max(0,column*step-offset),b=Math.min(w,(column+1)*step-offset);
+        parts.push(dressedBoard({center:[(a+b-w)/2,(h+base)/2-.005,l*((row+.5)/5-.5)],
+          size:[b-a-.007,h-base+.01,l/5-.007],material:'wall-stone',bevel:.013},row*5+column));
+      }
+    }
+  }
   return mergeGeometry(parts);
 }
 export function craftingDeskGeometry():GeometryData[]{return mergeGeometry(kitGeometry('crafting-desk'));}

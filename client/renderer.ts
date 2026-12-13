@@ -470,27 +470,28 @@ export class IslandRenderer {
     add('palm-dry-foliage', frond, flat, [0,0,1,1], [2,1,.30,.38], [.85,.65,.38,1]);
     for (let i = 0; i < 4; i++) add(`grass-${i}`, grass, flat, [i, 0, 1, 1], [4, 1, 1.7, .36]);
     add('algae',grass,flat,[0,0,1,1],[4,1,1.1,.36],[.42,.70,.34,1]);
-    add('wood-interior',wood,woodNormal,[0,0,1,1],[1,1,0,0],[1.05,.78,.51,1]);
-    add('wall-wood',wood,woodNormal,[0,0,1,1],[1,1,0,0],[.90,.87,.80,1]);
-    add('wood-honey',wood,woodNormal,[0,0,1,1],[1,.84,0,0],[1.22,.91,.61,1]);
-    add('wood-oiled',wood,woodNormal,[0,0,1,1],[1,.76,0,0],[.54,.34,.23,1]);
-    add('canvas-blue',linen,linenNormal,[0,0,1,1],[1,.94,0,0],[.15,.39,.45,1]);
-    add('brass',terrain,terrainNormal,[3,0,1,1],[3,.41,0,0],[.97,.49,.136,1]);
+    add('wood-interior',wood,woodNormal,[0,2,1,1],[1,1,0,0],[1.42,.84,.387,1]);
+    add('deck-cedar',wood,woodNormal,[0,1,1,1],[1,.97,0,0],[.64,.455,.337,1]);
+    add('wall-wood',wood,woodNormal,[0,1,1,1],[1,1,0,0],[.98,.712,.466,1]);
+    add('wood-honey',wood,woodNormal,[0,1,1,1],[1,.84,0,0],[1.23,.727,.33,1]);
+    add('wood-oiled',wood,woodNormal,[0,1,1,1],[1,.76,0,0],[.456,.227,.125,1]);
+    add('canvas-blue',linen,linenNormal,[0,4,1,1],[1,.94,0,0],[.073,.263,.35,1]);
+    add('brass',terrain,terrainNormal,[3,3,1,1],[3,.41,0,0],[1.55,.741,.183,1]);
     add('wall-stone',terrain,terrainNormal,[3,0,1,1],[3,1,0,0],[.86,.89,.90,1]);
     add('torch-wood',wood,woodNormal,[0,0,1,1],[1,1,0,0],[.52,.40,.28,1]);
     add('torch-head',terrain,terrainNormal,[3,0,1,1],[3,.7,0,0],[.20,.14,.10,1]);
     add('torch-flame',wood,flat,[0,0,1,1],[6,1,1,0]);
-    add('linen',linen,linenNormal,[0,0,1,1],[1,1,0,0],[.90,.93,.94,1]);
-    add('tool-ash',wood,woodNormal,[0,0,1,1],[1,.85,0,0],[1.20,.85,.53,1]);
-    add('binding',linen,linenNormal,[0,0,1,1],[1,1,0,0],[.86,.34,.10,1]);
+    add('linen',linen,linenNormal,[0,5,1,1],[1,1,0,0],[.90,.93,.94,1]);
+    add('tool-ash',wood,woodNormal,[0,1,1,1],[1,.85,0,0],[1.20,.85,.53,1]);
+    add('binding',linen,linenNormal,[0,5,1,1],[1,1,0,0],[.86,.34,.10,1]);
     add('hide',linen,linenNormal,[0,0,1,1],[1,.8,0,0],[.12,.064,.043,1]);
     add('glove',linen,linenNormal,[0,0,1,1],[1,.86,0,0],[.35,.17,.073,1]);
-    add('oilskin',linen,linenNormal,[0,0,1,1],[1,.94,0,0],[.083,.18,.16,1]);
+    add('oilskin',linen,linenNormal,[0,5,1,1],[1,.94,0,0],[.083,.18,.16,1]);
     add('chert',terrain,terrainNormal,[3,0,1,1],[3,.65,0,0],[.27,.33,.41,1]);
     add('chert-edge',terrain,terrainNormal,[3,0,1,1],[3,.41,0,0],[.85,.91,.93,1]);
     add('sand-chip',terrain,terrainNormal,[0,0,1,1],[3,1,0,0]);
     add('dirt-chip',terrain,terrainNormal,[2,0,1,1],[3,1,0,0]);
-    add('iron',terrain,terrainNormal,[3,0,1,1],[3,.45,0,0],[.12,.13,.14,1]);
+    add('iron',terrain,terrainNormal,[3,3,1,1],[3,.45,0,0],[.29,.34,.37,1]);
     add('ember',wood,flat,[0,0,1,1],[1,1,0,0],[.22,.06,.02,1]);
     add('brick',terrain,terrainNormal,[3,0,1,1],[3,1,0,0],[.85,.43,.29,1]);
   }
@@ -1023,7 +1024,7 @@ export class IslandRenderer {
     const staticKey=geometryKey+'/'+distant.key;
     const staticChanged=!this.cacheStaticShadows||staticKey!==this.staticShadowSignature;
     this.staticShadowSignature=staticKey;
-    const staticCaster=(batch:{mesh:Mesh})=>batch.mesh.material==='oak-bark'||batch.mesh.material==='birch-bark'||batch.mesh.material==='rock'||batch.mesh.material.startsWith('wall-')||batch.mesh.material.startsWith('wood-')||['brass','canvas-blue','binding','torch-wood','torch-head','linen','iron','brick','ember'].includes(batch.mesh.material);
+    const staticCaster=(batch:{mesh:Mesh})=>batch.mesh.material==='oak-bark'||batch.mesh.material==='birch-bark'||batch.mesh.material==='rock'||batch.mesh.material.startsWith('wall-')||batch.mesh.material.startsWith('wood-')||['deck-cedar','brass','canvas-blue','binding','torch-wood','torch-head','linen','iron','brick','ember'].includes(batch.mesh.material);
     if(staticChanged||this.gpuProfiler?.sampling) {
       const pass=encoder.beginRenderPass({label:'Static sun casters',timestampWrites:this.gpuProfiler?.pass(0),colorAttachments:[],depthStencilAttachment:{view:this.staticShadowTexture.createView(),depthClearValue:1,depthLoadOp:staticChanged?'clear':'load',depthStoreOp:'store'}});
       if(staticChanged) {

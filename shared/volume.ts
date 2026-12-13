@@ -2,6 +2,11 @@ import {groundSamples,groundSample} from './terrain-field';
 import {simplifyPlanar} from './planar-mesh';
 import type {Point3} from './rocks';
 
+function cutMaterial(material:string,distance:number){
+  if(distance<-.016&&(material.endsWith('-bark')||material==='wall-wood'||material==='wood-honey'||material==='wood-oiled'))return 'wood-interior';
+  return material;
+}
+
 export const VOLUME_VERSION=1, VOXEL_SIZE=.025, BRICK_SIZE=8, DISTANCE_UNIT=.0001;
 export type SolidPrimitive={type:'box';center:Point3;half:Point3;material:string}|{type:'capsule'|'cylinder';a:Point3;b:Point3;r0:number;r1:number;material:string;branch?:number}|{type:'planes';planes:number[][];bounds:[Point3,Point3];material:string}|{type:'heightfield';origin?:Point3;heights:number[];grid:number;spacing:number;bounds:[Point3,Point3];material:string;terrain?:boolean;weights?:number[][]};
 export interface SolidSource {version:1;primitives:SolidPrimitive[];bounds:[Point3,Point3]}
@@ -245,7 +250,7 @@ export function meshVolume(source:SolidSource,state:VolumeState):VolumeMesh[] {
     // sourceDistance falls back to all primitives only when every local signed
     // distance is outside the half-meter band. Reuse that exact signed minimum.
     if(candidates&&base>.5)for(const primitive of source.primitives)base=Math.min(base,primitiveDistance(point,primitive));
-    const normal=gradient(q);updatedCells.add(`${x}:${y}:${z}`);setCell(`${x}:${y}:${z}`,{point,normal,material:closest.material.endsWith("-bark")&&base<-.02?"wood-interior":closest.material});
+    const normal=gradient(q);updatedCells.add(`${x}:${y}:${z}`);setCell(`${x}:${y}:${z}`,{point,normal,material:cutMaterial(closest.material,base)});
   }}
   if(state.clips?.length)for(const [key,c]of cells)if(state.clips.some(p=>dot(c.point,p.normal)>p.offset+.025))cells.delete(key);
   if(pristine&&!cached){contourCache.set(cacheKey,{cells:new Map(cells),samples:new Map(samples)});trimContourCache();}
@@ -310,7 +315,7 @@ export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:Vol
   for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
     const id=sampleIndex(x,y,z);let signs=0;for(let i=0;i<8;i++){d[i]=samples[id+offsets[i]];if(d[i]<0)signs|=1<<i;}if(!signs||signs===255)continue;
     const q=localQef(d),point:Point3=[(q[0]+x)*spacing,(q[1]+y)*spacing,(q[2]+z)*spacing];let closest=primitives[0],distance=Infinity,base=Infinity;for(const primitive of primitives){const signed=primitiveDistance(point,primitive);base=Math.min(base,signed);if(Math.abs(signed)<distance){closest=primitive;distance=Math.abs(signed);}}
-    cells[id]={point,normal:localGradient(d,q[0],q[1],q[2]),material:closest.material.endsWith('-bark')&&base<-.02?'wood-interior':closest.material};
+    cells[id]={point,normal:localGradient(d,q[0],q[1],q[2]),material:cutMaterial(closest.material,base)};
   }
   const extracted=performance.now();
   const groups=new Map<string,{vertices:number[];indices:number[]}>();

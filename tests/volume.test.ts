@@ -44,7 +44,13 @@ describe('shared sparse solid editing',()=>{
     const a=new SparseVolume(source);a.edit(cut);const snapshot=JSON.stringify(a.state),b=new SparseVolume(source,a.state);b.edit({...cut,center:[-.2,.2,.11]});expect(JSON.stringify(a.state)).toBe(snapshot);const c=new SparseVolume(source,JSON.parse(JSON.stringify(b.state)));for(const p of [[-.2,.2,0],[.01,.3,.1],[0,0,0]]as [number,number,number][])expect(c.distance(p)).toBe(b.distance(p));
   });
   it('meshes finite outward surfaces and retains material ownership',()=>{
-    const v=new SparseVolume(source);v.edit(cut);const meshes=meshVolume(source,v.state);expect(meshes).toHaveLength(1);expect(meshes[0].material).toBe('wall-wood');expect(meshes[0].indices.length).toBeGreaterThan(100);expect([...meshes[0].vertices].every(Number.isFinite)).toBe(true);expect(Math.max(...meshes[0].indices)).toBeLessThan(meshes[0].vertices.length/16);
+    const v=new SparseVolume(source);v.edit(cut);const meshes=meshVolume(source,v.state);
+    expect(meshes.map(m=>m.material).sort()).toEqual(['wall-wood','wood-interior']);
+    for(const mesh of meshes){
+      expect(mesh.indices.length).toBeGreaterThan(100);
+      expect(mesh.vertices.every(Number.isFinite)).toBe(true);
+      expect(Math.max(...mesh.indices)).toBeLessThan(mesh.vertices.length/16);
+    }
   });
   it('keeps closed manifold edges and deterministic meshing after planar simplification',()=>{
     const v=new SparseVolume(source);v.edit({...cut,depth:.4});const a=meshVolume(source,v.state),b=meshVolume(JSON.parse(JSON.stringify(source)),JSON.parse(JSON.stringify(v.state)));

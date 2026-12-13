@@ -261,6 +261,36 @@ fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, 
     if (base.a < material.flags.w) { discard; }
     let normalLayer = select(i32(material.tile.x), 0, material.flags.x == 2.0 || material.flags.x == 4.0);
     details = textureSampleGrad(normalRoughness, materialSampler, v.uv, normalLayer, uvDx, uvDy);
+    // The second tile component identifies the finish of a crafted part.
+    let finish=material.tile.y;
+    if(finish==1.0){
+      let pore=worldNoise(v.uv*vec2f(58.0,3.8),461u);
+      let band=worldNoise(v.uv*vec2f(17.0,1.35),674u);
+      let fibre=sin(v.uv.x*310.0+band*14.0+sin(v.uv.y*8.0)*1.3);
+      let resolved=1.0-smoothstep(.002,.017,max(length(uvDx),length(uvDy)));
+      let grade=(band-.5)*.24+((pore-.5)*.19+fibre*.035)*resolved;
+      base=vec4f(base.rgb*(1.0+grade),base.a);
+      details.x+=grade*.34;
+    }else if(finish==2.0){
+      // Growth rings on the exposed cross-grain, fibres on the vertical cut.
+      let radial=length(v.uv+vec2f(.014,.007));
+      let grain=worldNoise(v.uv*vec2f(53.0,8.0),91u);
+      let rings=sin(radial*354.0+worldNoise(v.uv*9.0,109u)*6.0);
+      let resolved=1.0-smoothstep(.003,.018,max(length(uvDx),length(uvDy)));
+      let line=mix((grain-.5)*.36,rings*.14,smoothstep(.22,.85,abs(normal.y)));
+      base=vec4f(base.rgb*(1.0+line*resolved),base.a);
+      details.y+=line*.55*resolved;
+    }else if(finish>=4.0 && finish<6.0){
+      // Threads disappear under minification. Indigo cloth has a narrow gold
+      // stripe, offset by a matching pair of lighter yarns.
+      let cycles=fract(v.uv.x*1.72);
+      let t=abs(cycles-.5);
+      let resolved=1.0-smoothstep(.01,.045,max(length(uvDx),length(uvDy)));
+      let stripe=(1.0-smoothstep(.016,.022,t))+.7*(1.0-smoothstep(.005,.011,abs(t-.047)));
+      let weave=sin(v.uv.x*694.0)*sin(v.uv.y*747.0)*(1.0-smoothstep(.001,.005,max(length(uvDx),length(uvDy))));
+      base=vec4f(base.rgb*(1.0+weave*.11),base.a);
+      if(finish==4.0){base=vec4f(mix(base.rgb,vec3f(2.6,.97,.45),stripe*resolved*.68),base.a);}
+    }
   }
   if (base.a < material.flags.w) { discard; }
   if (material.flags.w > 0.0) { base = vec4f(base.rgb / max(base.a, 0.001), base.a); }
@@ -277,6 +307,15 @@ fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, 
   // A backlit surface has zero direct sunlight; its shadow lookup cannot affect the result.
   if(dot(normal,frame.sun.xyz)>0.0) { visibility=shadow(v.position,normal); }
   var light = pbr(base.rgb * material.tint.rgb, clamp(details.a * material.flags.y, 0.35, 1.0), normal, v.position, visibility, leaf);
+  if(material.tile.y==3.0){
+    let view=normalize(-v.position);
+    let reflectDir=reflect(-view,normal);
+    let edge=pow(1.0-max(0.0,dot(view,normal)),3.0);
+    let reflection=mix(lighting.ambientGround.rgb,lighting.zenith.rgb,smoothstep(-.24,.35,reflectDir.y));
+    let highlight=primaryRadiance()*pow(max(0.0,dot(reflectDir,frame.sun.xyz)),64.0)*visibility;
+    let steel=mix(reflection,vec3f(dot(reflection,vec3f(.22,.67,.11))),.7);
+    light=light*.76+(steel*(.32+edge*.65)+highlight*.35)*material.tint.rgb;
+  }
   if(material.flags.x==6.0) {
     let phase=frame.time.x*5.0+v.world.x*.71+v.world.z*.37;
     let bend=sin(phase-v.uv.y*8.0)*.10*v.uv.y;

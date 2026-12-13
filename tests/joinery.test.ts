@@ -1,11 +1,12 @@
 import {describe,it,expect} from 'vitest';
 import {BuildStore} from '../server/build-store';
 import {DestructionStore} from '../server/destruction-store';
+import {slabGeometry} from '../client/catalogue-geometry';
 import {kitGeometry} from '../client/joinery-geometry';
 import {partsFor,kitSource} from '../shared/joinery';
 import {recordFor,toolMode,volumeRay,worldPoint,type WorldAction} from '../shared/destruction';
 import {solidComponents} from '../shared/solid-components';
-import {emptyVolume,SparseVolume} from '../shared/volume';
+import {emptyVolume,SparseVolume,meshVolumeRegion} from '../shared/volume';
 import {solidStroke,replaySolid} from '../shared/solid-stroke';
 import type {Point3} from '../shared/rocks';
 
@@ -37,6 +38,18 @@ describe('carveable joinery',()=>{
     expect(chair.distance([.22,.09,.22])).toBeLessThan(0);
   });
 
+  it('keeps the deck and stonework within the modular grid and bounds material draws',()=>{
+    for(const id of ['floor-wood','floor-stone','roof-wood','roof-stone']){
+      const groups=slabGeometry(id);
+      expect(groups.length).toBeLessThanOrEqual(3);
+      for(const {vertices:v,indices}of groups){
+        expect(v.every(Number.isFinite)).toBe(true);
+        expect(indices.every(i=>i<v.length/16)).toBe(true);
+        for(let i=0;i<v.length;i+=16)if(Math.abs(v[i])>1.5||Math.abs(v[i+2])>1.5||v[i+1]<-.0001||v[i+1]>.201)throw Error(id+' exceeds grid');
+      }
+    }
+  });
+
   it('cuts one table leg through the server, mirrors it at a peer, repairs, and still dismantles by hand',async()=>{
     const config={seed:'furniture-test',islandSizeMeters:1024};
     const store=new BuildStore(config),peer=new BuildStore(config);
@@ -61,6 +74,8 @@ describe('carveable joinery',()=>{
         expect(volumeRay(changed,origin,direction,4)!.distance).toBeGreaterThan(hit.distance+.08);
         expect(new SparseVolume(changed.source,changed.volume).distance([-.65,.425,.30])).toBeLessThan(0);
       }
+      const patch=meshVolumeRegion(cut.source,cut.volume,[[.54,.18,.18],[.79,.74,.43]]);
+      expect(patch.some(g=>g.material==='wood-interior')).toBe(true);
       await edits.flushSupport();
       expect(scene.placed.get(r.id)).toBeDefined();
       const fix=await act('repair','hammer');
