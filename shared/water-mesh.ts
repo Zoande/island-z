@@ -1,3 +1,4 @@
+import type {SpringRow} from './spring';
 import { VERTEX_FLOATS, BASE_CHUNK, type ChunkRequest } from './mesh';
 import type { WaterNetwork } from './water';
 export interface WaterGeometry { vertices: Float32Array; indices: Uint32Array }
@@ -54,6 +55,42 @@ export function waterGeometry(network: WaterNetwork, request: ChunkRequest): Wat
     for(const [left,right] of [[-1,0],[0,1]]) {
       const al=row(a,da,left),ar=row(a,da,right),bl=row(b,db,left),br=row(b,db,right);
       triangle(al,bl,ar);triangle(ar,bl,br);
+    }
+  }
+  const spring=network.spring;
+  if(spring){
+    const row=(p:SpringRow,side:number)=>vertex(p.x,p.level,p.z+p.width*side,
+      p.phase,side,...p.flow,1,.42+Math.sqrt(p.slope)*4.1,-p.slope,0,[p.mouth,0,-p.aeration,p.width]);
+    for(const rows of spring.reaches){
+      if(rows[0].x>x1||rows.at(-1)!.x<x0)continue;
+      for(let i=1;i<rows.length;i++){
+        const a=rows[i-1],b=rows[i];
+        if(a.x>x1||b.x<x0||Math.min(a.z-a.width,b.z-b.width)>z1||Math.max(a.z+a.width,b.z+b.width)<z0)continue;
+        for(const [left,right] of [[-1,0],[0,1]]){
+          const al=row(a,left),ar=row(a,right),bl=row(b,left),br=row(b,right);
+          triangle(al,bl,ar);triangle(ar,bl,br);
+        }
+      }
+    }
+    for(const {lip,run,height} of spring.falls){
+      if(lip.x<x0||lip.x-run*1.35>x1||lip.z+lip.width*1.3<z0||lip.z-lip.width*1.3>z1)continue;
+      const arc=(t:number,side:number)=>{
+        const billow=.042*Math.sin(13*side+2*t)+.06*Math.sin(7*side-1.6*t)+.022*Math.sin(28*side);
+        const x=lip.x-run*t*(1+billow),y=lip.level-height*t*t;
+        const z=lip.z+side*lip.width*(.72+.21*t*t)+.17*t*Math.sin(9*side);
+        return vertex(x,y,z,t,side,-1,0,3,run,-2*height*t/run,0,[height,0,0,lip.width]);
+      };
+      // Parameterise by flight time. The streaks accelerate along the same
+      // parabola as the geometry, down through the receiving pool.
+      for(let j=0;j<20;j++){
+        const t=j/19.5;
+        let a=arc(t,-1),b=arc(t+1/19.5,-1);
+        for(let i=1;i<=24;i++){
+          const side=i/12-1,c=arc(t,side),d=arc(t+1/19.5,side);
+          triangle(a,b,c);triangle(c,b,d);
+          a=c;b=d;
+        }
+      }
     }
   }
   return {vertices:new Float32Array(vertices),indices:new Uint32Array(indices)};

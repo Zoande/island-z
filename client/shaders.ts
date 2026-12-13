@@ -509,6 +509,11 @@ fn waveAt(xz: vec2f) -> vec3f {
     out.position = vec3f(xz.x,wave.x-frame.camera.y,xz.y);
     out.waveNormal = normalize(vec3f(-wave.y,1.0,-wave.z));
     out.transitions = vec4f(1.0,0.0,0.0,0.0);
+  } else if(v.water.z > 2.5) {
+    out.position = v.position + v.instance.xyz;
+    let flutter = sin(v.uv.x*38.0-frame.time.x*22.0+v.uv.y*8.0);
+    out.position.x += flutter*.044*v.uv.x;
+    out.waveNormal = normalize(v.normal);
   } else {
     out.position = v.position + v.instance.xyz;
     let world = out.position.xz + frame.camera.xz;
@@ -535,6 +540,22 @@ fn waveAt(xz: vec2f) -> vec3f {
   let path=length(ground-v.position);
   let thickness=select(clamp(max(path*.085,v.position.y-ground.y),0.0,80.0),80.0,depth>=1.0);
   let world = v.position.xz + frame.camera.xz;
+  if(v.water.z>2.5){
+    let t=v.flowUV.x;let side=v.flowUV.y;
+    let travel=frame.time.x*sqrt(4.905/v.transitions.x);
+    let crossStream=side*v.transitions.w;
+    let strand=worldNoise(vec2f(crossStream*1.4,t*2.7),152u);
+    let current=vec2f(crossStream*3.1+strand*.36,(t-travel)*7.4);
+    let streak=worldNoise(current,382u);
+    let lace=worldNoise(current*vec2f(3.9,1.7),946u);
+    let froth=.45*streak+.33*strand+.22*lace;
+    if(abs(side)>.64+froth*.61||froth<.18*t){discard;}
+    let sun=shadow(v.position,v.waveNormal);
+    let ice=mix(vec3f(.048,.258,.28),vec3f(.46,.79,.78),smoothstep(.15,.65,froth+t*.19));
+    let white=smoothstep(.43,.84,froth+sqrt(t)*.18+t*t*.19);
+    let color=mix(ice,vec3f(.91,.995,1.0),white)*environmentBrightness()*(.62+.38*sun);
+    return vec4f(fog(color,v.position),0.0);
+  }
   let ocean = v.water.z < .5; let river = v.water.z > .5 && v.water.z < 1.5;
   let oceanAmount = clamp(v.transitions.x,0.0,1.0); let lakeAmount = clamp(v.transitions.y,0.0,1.0);
   let riverAmount = select(0.0,(1.0-oceanAmount)*(1.0-lakeAmount),river);
@@ -592,8 +613,13 @@ fn waveAt(xz: vec2f) -> vec3f {
   foam=max(foam,line*oceanAmount*smoothstep(.32,.79,foamNoise)*.67);
   if(river) {
     let streak = smoothstep(.52,.77,foamNoise+sin(v.flowUV.x*.38-frame.time.x*(2.0+v.water.w)*2.3)*.15);
-    foam=max(foam,streak*smoothstep(.75,2.5,v.water.w)*.85*riverAmount*(1.0-v.transitions.z*.5));
+    foam=max(foam,streak*smoothstep(.75,2.5,v.water.w)*.85*riverAmount*(1.0-max(0.0,v.transitions.z)*.5));
     foam=max(foam,smoothstep(.65,.97,abs(v.flowUV.y))*streak*.25*riverAmount);
+    if(v.transitions.z<0.0){
+      let impact=-v.transitions.z*(1.0-smoothstep(.14,.81,abs(v.flowUV.y)));
+      let bubbles=worldNoise(world*4.4+vec2f(frame.time.x*2.0,0.0),171u);
+      foam=max(foam,smoothstep(.52,1.27,impact+foamNoise*.51+bubbles*.37));
+    }
   }
   foam=max(foam,smoothstep(.14,.23,length(n.xz))*smoothstep(.63,.82,foamNoise)*.20*oceanAmount);
   let caustic = pow(max(0.0,sin(world.x*2.1+sin(world.y*1.9+frame.time.x)) * sin(world.y*2.3-world.x*.3)),10.0);

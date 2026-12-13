@@ -1,3 +1,4 @@
+import {Spring} from './spring';
 import type {Cove} from './landforms';
 import { hash, noise, smooth } from './noise';
 import { buildDrainage, drainagePath } from './drainage';
@@ -7,13 +8,14 @@ import { fitChannels } from './channel-fit';
 export interface Lake { x: number; z: number; radius: number; level: number; depth: number; salt: number; radii?:number[] }
 export interface RiverPoint { x: number; z: number; level: number; width: number; distance: number; depth?:number; speed?:number; phase?:number; mouth?:number; lake?:number; junction?:number; basinLevel?:number; bankCap?:number }
 export interface River { points: RiverPoint[]; kind?:'main'|'tributary'; outlet?:'ocean'|'river'; parent?:number; joinIndex?:number }
-export interface WaterSample { level: number; bed: number; bank: number; shore: number; kind: 'lake' | 'river'; flow: [number, number] }
+export interface WaterSample { spring?:true; level: number; bed: number; bank: number; shore: number; kind: 'lake' | 'river'; flow: [number, number] }
 interface Segment { a: RiverPoint; b: RiverPoint }
 type Feature = { lake: Lake } | { segment: Segment };
 /** A small deterministic drainage skeleton, queried through a fixed-meter spatial index.
  * Only local waterbeds alter the existing heightfield; no global erosion simulation.
  */
 export class WaterNetwork {
+  readonly spring?:Spring;
   readonly lakes: Lake[] = [];
   readonly rivers: River[] = [];
   private bins = new Map<string, Feature[]>();
@@ -150,6 +152,14 @@ export class WaterNetwork {
       const a=river.points[i-1],b=river.points[i],width=Math.max(a.width,b.width),r=width+Math.max(12,width*.2);
       add({segment:{a,b}},Math.min(a.x,b.x)-r,Math.min(a.z,b.z)-r,Math.max(a.x,b.x)+r,Math.max(a.z,b.z)+r);
     }
+    if(cove&&cove.scale>.70){
+      const spring=new Spring(cove,seed);
+      // A rare main river can already occupy the gorge. Preserve its basin,
+      // including its banks, rather than criss-cross two water planes.
+      const collision=spring.reaches.some(rows=>rows.some((p,i)=>!(i%3)&&
+        [-1,0,1].some(k=>(this.sample(p.x,p.z+k*(p.width+6))?.bank??0)>.02)));
+      if(!collision)this.spring=spring;
+    }
   }
   private lakeSequenceValid(lakes:Lake[]):boolean {
     const plane=(p:RiverPoint)=>lakes.find(l=>Math.hypot(p.x-l.x,p.z-l.z)<=this.lakeRadius(l,Math.atan2(p.z-l.z,p.x-l.x)))?.level;
@@ -217,6 +227,8 @@ export class WaterNetwork {
     return lake.radius*(.86+noise(Math.cos(angle)*2.2+17,Math.sin(angle)*2.2-9,lake.salt)*.28);
   }
   sample(x:number,z:number,ground?:number):WaterSample|null {
+    const spring=this.spring?.sample(x,z,ground);
+    if(spring)return spring;
     const features=this.bins.get(`${Math.floor(x/this.binSize)}:${Math.floor(z/this.binSize)}`);
     if(!features)return null;
     // Wide tidal ribbons extend into the ocean for a seamless wave blend.

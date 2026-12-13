@@ -83,7 +83,14 @@ export class WorldGenerator {
   surfaceWater(x:number,z:number,time?:number):CharacterWater|null {
     const water=this.water.sample(x,z);
     if(water) {
-      const ground=this.terrainHeight(x,z),bed=ground+(Math.min(ground,water.bed)-ground)*water.bank;
+      const ground=this.terrainHeight(x,z);
+      const floor=water.spring?water.bed:Math.min(ground,water.bed);
+      const bed=ground+(floor-ground)*water.bank;
+      if(water.spring&&(!water.shore||water.level===0||water.bank<.99)){
+        const inland=this.coastDistance(x,z);
+        if(inland<0)return {level:time===undefined?0:oceanWaveHeight(x,z,time),kind:'ocean',offshoreMeters:-inland};
+        return null;
+      }
       if(bed<water.level-.02)return {level:water.level,kind:water.kind};
     }
     const inland=this.coastDistance(x,z);
@@ -188,6 +195,7 @@ export class WorldGenerator {
   }
   region(x:number,z:number,s=this.sample(x,z)):string{
     const water=this.water.sample(x,z);
+    if(water?.spring&&water.bank>.35)return 'Twin Falls';
     if(water&&water.bank>.6)return water.kind==='lake'?'Inland lake':'Flowing stream';
     if(this.relief){
       const c=this.relief.cove;
