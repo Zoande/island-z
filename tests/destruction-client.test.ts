@@ -155,3 +155,29 @@ it('limits a patch rebase to changed solids and pending strokes',()=>{
   expect(scene.applyRecord.mock.calls).toEqual([[updated]]);
   controller.dispose();
 });
+
+it('batches the closest cells and retries only a superseded member of an atomic cut',()=>{
+  const {controller,renderer,cell,receive}=groundStreaming();
+  const postMessage=vi.fn();
+  controller['worker']={postMessage,terminate:vi.fn()} as any;
+  const cells=[3,4,0,6,7,5,2,1].map(cell);
+  controller.accept({revision:2,actionId:'scoop',solids:cells,removedBuilds:[],leveling:[],openings:[]});
+  const first=postMessage.mock.lastCall![0];
+  expect(first.task).toBe('ground');
+  expect(first.cells.map((c:any)=>c.source.primitives[0].origin[0])).toEqual([0,1,2,3,4,5]);
+  const newest={...cells[0],revision:2};
+  receive(newest);
+  controller['complete']({id:first.id,results:first.cells.map(()=>[]),milliseconds:2});
+  expect(renderer.setDamagedMesh).not.toHaveBeenCalled();
+  const last=postMessage.mock.lastCall![0];
+  expect(last.cells.map((c:any)=>c.source.primitives[0].origin[0])).toEqual([3,6,7]);
+  // Duplicate replies must not be interpreted as the next job.
+  controller['complete']({id:first.id,results:first.cells.map(()=>[]),milliseconds:2});
+  expect(renderer.setDamagedMesh).not.toHaveBeenCalled();
+  controller['complete']({id:last.id,results:last.cells.map(()=>[]),milliseconds:2});
+  expect(renderer.setDamagedMesh).toHaveBeenCalledTimes(8);
+  expect(renderer.setDamagedMesh).toHaveBeenCalledWith(newest,[],[]);
+  expect(controller['tasks'].size).toBe(0);
+  expect(controller['workerBusy']).toBe(false);
+  controller.dispose();
+});

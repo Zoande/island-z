@@ -1,4 +1,4 @@
-import {isTerrainSource} from '../shared/terrain-volume';
+import {isTerrainSource,terrainMeshes} from '../shared/terrain-volume';
 import {initializeMeshRefinement,refineVolumeMeshes,mergeVolumeMeshes} from '../shared/mesh-refinement';
 import {runVolumeJob,type VolumeJob} from '../shared/volume-jobs';
 import {contourCacheStats,meshVolumeRegion,type VolumeMesh} from '../shared/volume';
@@ -7,10 +7,20 @@ import {isTimber,timberRegions} from '../shared/timber';
 // Install the handler before asynchronous WASM initialization. A message sent
 // immediately after new Worker must be queued, never lost during startup.
 let queue=Promise.resolve();
-self.onmessage=(event:MessageEvent<VolumeJob>)=>{
+export type GroundMeshJob={id:number;task:'ground';cells:Pick<VolumeJob,'source'|'state'>[]};
+self.onmessage=(event:MessageEvent<VolumeJob|GroundMeshJob>)=>{
   queue=queue.then(async()=>{
     const job=event.data;
     try{
+      if(job.task==='ground'){
+        // Already indexed on the field grid. Neither refinement nor a round
+        // trip to the main thread is needed between neighbouring cells.
+        const start=performance.now();
+        const results=job.cells.map(c=>terrainMeshes(c.source,c.state));
+        const transfer=results.flatMap(meshes=>meshes.flatMap(m=>[m.vertices.buffer,m.indices.buffer]));
+        self.postMessage({id:job.id,results,milliseconds:performance.now()-start},{transfer:[...new Set(transfer)]});
+        return;
+      }
       await initializeMeshRefinement();
       const start=performance.now(),wood=job.task==='mesh'&&isTimber(job.source);
       // The tree skin stays resident on the GPU. Only contour the blocks
