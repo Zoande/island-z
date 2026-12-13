@@ -9,10 +9,11 @@ struct Frame {
 @group(0) @binding(0) var<uniform> frame: Frame;
 struct PointLight {positionRadius:vec4f,colorPower:vec4f};
 struct LightWall {centerYaw:vec4f,halfSize:vec4f};
+struct WallAxes {x:vec4f,y:vec4f};
 struct Lighting {
   sunDirection:vec4f,sunColor:vec4f,moonDirection:vec4f,moonColor:vec4f,
   ambientSky:vec4f,ambientGround:vec4f,zenith:vec4f,horizon:vec4f,counts:vec4f,
-  lights:array<PointLight,24>,walls:array<LightWall,16>,coast:vec4f,weather:vec4f,climate:vec4f,
+  lights:array<PointLight,24>,walls:array<LightWall,16>,wallAxes:array<WallAxes,16>,coast:vec4f,weather:vec4f,climate:vec4f,
 };
 @group(0) @binding(3) var<uniform> lighting:Lighting;
 fn worldHash(p: vec2i, seed: u32) -> f32 {
@@ -69,17 +70,15 @@ fn primaryRadiance()->vec3f {
   return select(lighting.moonColor.rgb*lighting.moonDirection.w,lighting.sunColor.rgb*lighting.sunDirection.w,lighting.sunColor.w>.5)*(1.0-overcast()*.84);
 }
 fn environmentBrightness()->f32 {return mix(.075,1.0,lighting.ambientSky.w);}
-fn wallBlocks(origin:vec3f,destination:vec3f,wall:LightWall)->bool {
-  let c=cos(wall.centerYaw.w);let s=sin(wall.centerYaw.w);
-  let delta=origin-wall.centerYaw.xyz;let direction=destination-origin;
-  let p=vec3f(delta.x*c-delta.z*s,delta.y,delta.x*s+delta.z*c);
-  let d=vec3f(direction.x*c-direction.z*s,direction.y,direction.x*s+direction.z*c);
-  var near=0.0;var far=1.0;
-  for(var axis=0u;axis<3u;axis++) {
-    if(abs(d[axis])<.00001){if(abs(p[axis])>wall.halfSize[axis]){return false;}}
-    else {let a=(-wall.halfSize[axis]-p[axis])/d[axis];let b=(wall.halfSize[axis]-p[axis])/d[axis];near=max(near,min(a,b));far=min(far,max(a,b));}
-  }
-  return near<far&&far>.002&&near<.998;
+fn wallBlocks(origin:vec3f,destination:vec3f,wall:LightWall,basis:WallAxes)->bool {
+  let axes=mat3x3f(basis.x.xyz,basis.y.xyz,cross(basis.x.xyz,basis.y.xyz));
+  let p=(origin-wall.centerYaw.xyz)*axes;
+  let d=(destination-origin)*axes;
+  let inv=select(vec3f(-1.0),vec3f(1.0),d>=vec3f(0.0))/max(abs(d),vec3f(.000001));
+  let h=max(vec3f(.003),wall.halfSize.xyz-.006);
+  let a=(-h-p)*inv;let b=(h-p)*inv;
+  let lo=min(a,b);let hi=max(a,b);
+  return max(.003,max(lo.x,max(lo.y,lo.z)))<min(.998,min(hi.x,min(hi.y,hi.z)));
 }
 fn localLighting(base:vec3f,roughness:f32,n:vec3f,position:vec3f,foliage:f32)->vec3f {
   // Light counts are uniform for the frame. Most scenes have no local lights,
@@ -93,7 +92,12 @@ fn localLighting(base:vec3f,roughness:f32,n:vec3f,position:vec3f,foliage:f32)->v
     let direction=offset*inverseSqrt(max(distance2,.0001));let nl=max(dot(n,direction),0.0);
     if(nl<=0.0&&foliage<=0.0){continue;}
     var blocked=false;
-    for(var j=0u;j<u32(lighting.counts.y);j++){if(wallBlocks(position+n*.035,light.positionRadius.xyz,lighting.walls[j])){blocked=true;break;}}
+    let member=1u<<i;
+    for(var j=0u;j<u32(lighting.counts.y);j++){
+      let wall=lighting.walls[j];
+      if((u32(wall.halfSize.w)&member)==0u){continue;}
+      if(wallBlocks(position+n*.039,light.positionRadius.xyz,wall,lighting.wallAxes[j])){blocked=true;break;}
+    }
     if(blocked){continue;}
     let cutoff=pow(1.0-distance2/(radius*radius),2.0);
     let radiance=light.colorPower.rgb*light.colorPower.w*cutoff/(1.0+distance2);

@@ -45,3 +45,25 @@ describe('registry-driven torch lighting',()=>{
     expect(packLighting(values,daylightLighting(12),[0,2,0],objects,24,2)).toBe(0);expect(values[33]).toBe(0);expect(values.slice(36).every(v=>v===0)).toBe(true);
   });
 });
+
+it('reserves light blockers for structure and packs true roof axes behind a crowded porch',()=>{
+  const s=scene(),values=new Float32Array(LIGHTING_FLOATS);
+  s.add(torch('local',0));s.add(torch('remote',40));
+  for(const id of ['stilt-deck','roof-cedar','wall-wood','chair','table','bed']){
+    s.add({...torch(id,0),definitionId:id,position:[0,id==='stilt-deck'?-1:id==='roof-cedar'?2.5:0,id==='wall-wood'?1.5:0]});
+  }
+  const solids=s.placed.values();
+  packLighting(values,daylightLighting(12),[0,1,1],solids,2,1.3);
+  const midDay=values[43];
+  packLighting(values,daylightLighting(0),[0,1,1],solids,2,1.3);
+  expect(values[43]).toBeGreaterThan(midDay*3);
+  const axes=36+MAX_POINT_LIGHTS*8+MAX_LIGHT_WALLS*8;
+  let angled=false,wall=false;
+  for(let i=0;i<values[33];i++){
+    const at=36+MAX_POINT_LIGHTS*8+i*8;
+    expect(values[at+7]).toBe(1);
+    if(values[at+4]===1.5&&values[at+5]===1.25)wall=true;
+    if(Math.abs(values[axes+8*i+6])>.5)angled=true;
+  }
+  expect(wall&&angled).toBe(true);
+});
