@@ -209,7 +209,7 @@ export class WorldGenerator {
       const landmark=this.welcome.get(cx+':'+cz);
       if(landmark)return landmark;
       const chance=hash(cx,cz,s+104);
-      if(inland<4||chance>.875)return null;
+      if(inland<4||chance>.875||this.relief.trailDistance(x,z)<2.05)return null;
       const [lx,lz]=this.relief.landing;
       if(Math.abs(x-lx)<5&&z>lz-30&&z<lz+5)return null;
       if(this.welcome.size&&Math.abs(x-lx)<40&&Math.abs(z-lz)<52){
@@ -292,6 +292,7 @@ export class WorldGenerator {
         const x = (cx + 0.1 + hash(cx, cz, this.seed + salt) * 0.8) * spacing;
         const z = (cz + 0.1 + hash(cx, cz, this.seed + salt + 1) * 0.8) * spacing;
         if (x < x0 || x >= endX || z < z0 || z >= endZ) continue;
+        if(this.relief&&this.relief.trailDistance(x,z)<(kind==='grass'?1.04:kind==='bush'?1.95:3.5))continue;
         const surface = kind==='grass'&&this.relief?groundPatch(x,z):this.sample(x,z);
         const chance = hash(cx, cz, this.seed + salt + 2);
         const water = this.water.sample(x,z);
@@ -319,7 +320,7 @@ export class WorldGenerator {
             shrubVariant(x,z,this.seed,this.config.islandSizeMeters,surface,this.coastDistance(x,z),hash(cx,cz,this.seed+salt+5))
           : kind === 'bush' ? Math.floor(hash(cx, cz, this.seed + salt + 5) * 4)
           : surface.weights[7] > .20 ? 2 : surface.forest > .5 ? 3 : sizeRoll > .66 ? 1 : 0;
-        const scale = kind === 'grass' ? .75 + sizeRoll * .70 : kind === 'bush' ? .70 + sizeRoll * .65 : (large ? 3.6 + (sizeRoll - .978) / .022 * 2.4
+        const scale = kind === 'grass' ? this.relief?.61+sizeRoll*.74:.75+sizeRoll*.70 : kind === 'bush' ? .70 + sizeRoll * .65 : (large ? 3.6 + (sizeRoll - .978) / .022 * 2.4
           : sizeRoll > .78 ? 1.65 + (sizeRoll - .78) / .22 * 1.85 : .55 + sizeRoll / .78 * .95) * (.60 + surface.normal[1] * .40);
         const clearance = kind === 'rock' ? this.rockRadii[variant] * scale + 1.5 : kind === 'bush' ? 2.3 * scale : this.relief?.61:1.1;
         let blocked = false;

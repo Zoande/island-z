@@ -30,6 +30,16 @@ export class IslandRelief {
       depth:530+hash(i,5,seed+2315)*326
     }));
   }
+  /** A worn trail follows the rim of the cove from the landing. Coordinates
+   * are independent of tile residency and shared by planting and rendering. */
+  trailDistance(x:number,z:number){
+    const c=this.cove;
+    if(c.scale<.70||Math.abs(x-c.x)>96)return Infinity;
+    const t=(c.z-z)/c.scale-64;
+    if(t< -32||t>328)return Infinity;
+    const u=.115*t+1.9*Math.sin(.149*t)+1.4*Math.sin(.044*t)+24*smooth(38,97,t)-18*smooth(157,226,t);
+    return Math.hypot((x-c.x)-u*c.scale,Math.max(0,-25-t,t-322));
+  }
   /** Signed metres from the folded outer shore. */
   coast(x:number,z:number,old:number):number{
     const c=this.cove,s=this.shelf,dx=x-c.x,dz=c.z-z;
@@ -67,7 +77,7 @@ export class IslandRelief {
     const seam=u+54+.13*(v-196);
     const toe=1-Math.hypot((seam-.25*(v-196))/37,(v-196)/23)
       +.15*(noise(u*.075,v*.071,this.seed+2216)-.5);
-    return Math.max(-80,Math.min(toe*24,(Math.abs(seam)-3.4)*3.2));
+    return Math.max(-80,Math.min(toe*24,(Math.abs(seam)-4.5)*3.7));
   }
   offshore(x:number,z:number,offshore:number,original:number):number{
     const c=this.cove,s=this.shelf;
@@ -105,9 +115,10 @@ export class IslandRelief {
         // Uneven beds of fractured basalt. Layering follows the tilt of the
         // formation and a low apron, so the two sides share a fault line.
         const stratum=Math.sin(.86*stacks+.23*u-.14*v);
-        const peak=1.10+rough*.34+.65*rock+.10*stratum;
-        const shoulder=4.8*smooth(1.7,3.8,stacks)*(1-smooth(5.2,8.4,stacks));
-        coveland=(stacks*peak+shoulder)*(seam<0?1:.74);
+        const peak=1.19+rough*.38+.76*rock+.13*stratum;
+        const shoulder=3.5*smooth(1.7,3.8,stacks)*(1-smooth(5.2,8.4,stacks));
+        const pillar=smooth(4,11,stacks)*smooth(0,8,Math.abs(seam)-4.5);
+        coveland=(stacks*peak+shoulder+pillar*5)*(seam<0?1:.79);
       }
       h=lerp(coveland*c.scale,h,smooth(320,500,local));
       if(c.scale>=.16){

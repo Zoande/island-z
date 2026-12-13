@@ -42,3 +42,16 @@ describe('Split Rock Cove',()=>{
     expect(beaches).toBeGreaterThan(28);expect(cliffs).toBeGreaterThan(1);
   });
 });
+
+it('keeps the approach clear on both sides of streaming edges',()=>{
+  const w=new WorldGenerator({seed:'island-z',islandSizeMeters:4096});
+  const [x,z]=w.landing(),c=w.relief!;
+  expect(c.trailDistance(x,z)).toBeCloseTo(0);
+  const props=w.props(x-22,z-88,128);
+  const shrubs=props.filter(p=>p.kind==='bush');
+  const herbs=props.filter(p=>p.kind==='grass');
+  expect(herbs.length).toBeGreaterThan(500);
+  expect(shrubs.length).toBeGreaterThan(1);
+  expect(herbs.every(p=>c.trailDistance(p.x,p.z)>=1.04)).toBe(true);
+  expect(shrubs.every(p=>c.trailDistance(p.x,p.z)>=1.95)).toBe(true);
+});
