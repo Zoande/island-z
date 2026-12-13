@@ -5,6 +5,24 @@ import {simplifyPlanar} from '../shared/planar-mesh';
 const source=solidSource([{type:'box',center:[0,.3,0],half:[.3,.3,.11],material:'wall-wood'}]);
 const cut:EditBrush={center:[0,.3,.11],axis:[0,0,-1],radius:.12,depth:.1,seed:31};
 describe('shared sparse solid editing',()=>{
+  it('keeps brick traversal identical to individually filtered cuts at negative coordinates',()=>{
+    const direct=new SparseVolume(source),filtered=new SparseVolume(source);
+    const brushes:EditBrush[]=[
+      cut,{...cut,profile:'wedge',edge:[1,0,0],center:[-.17,.25,.1],seed:89},
+      {...cut,profile:'fracture',center:[.025,.15,.07],axis:[.6,0,-.8]},
+      {...cut,profile:'point',center:[-.125,.25,-.01]},
+      {...cut,box:[.085,.11,.25],center:[-.1,.18,0]},
+    ];
+    for(const brush of brushes){
+      const snapshot=structuredClone(direct.state);
+      const next=new SparseVolume(source,direct.state);
+      expect(next.edit(brush)).toBe(filtered.edit(brush,false,()=>true));
+      expect(next.state).toEqual(filtered.state);
+      expect(direct.state).toEqual(snapshot);
+      direct.edit(brush);
+    }
+    expect(direct.edit(brushes.at(-1)!)).toBe(false);
+  });
   it('extracts a cut locally without preparing the full solid, and restores the same region',()=>{
     const v=new SparseVolume(source,undefined,true),region=brushRegion(cut);v.edit(cut);const mesh=meshVolumeRegion(source,v.state,region);expect(mesh.reduce((n,m)=>n+m.indices.length,0)).toBeGreaterThan(0);
     for(const m of mesh)for(let i=0;i<m.vertices.length;i+=16)for(let k=0;k<3;k++){expect(m.vertices[i+k]).toBeGreaterThanOrEqual(region[0][k]-1e-6);expect(m.vertices[i+k]).toBeLessThanOrEqual(region[1][k]+1e-6);}

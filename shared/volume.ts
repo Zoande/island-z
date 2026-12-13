@@ -135,6 +135,41 @@ export class SparseVolume {
     if(activate)this.state.bricks[key]=values;
     return values;
   }
+  /** Traverse whole bricks for the frequent unmasked subtractive edit. A
+   * source is sampled lazily and each old snapshot is copied at most once.
+   * Keeping the brick pointer out of the inner loop avoids allocating and
+   * looking up thousands of coordinate strings on a single swing. */
+  private cut(brush:EditBrush,lo:number[],hi:number[]){
+    const first=lo.map(n=>Math.floor(n/8)),last=hi.map(n=>Math.floor(n/8));
+    const p:Point3=[0,0,0],bricks=this.state.bricks;
+    let changed=false;
+    for(let bz=first[2];bz<=last[2];bz++)for(let by=first[1];by<=last[1];by++)for(let bx=first[0];bx<=last[0];bx++){
+      const key=bx+':'+by+':'+bz,old=bricks[key];
+      let values:Int16Array|undefined=old;
+      const x0=bx*8,y0=by*8,z0=bz*8;
+      const x1=Math.min(x0+7,hi[0]),y1=Math.min(y0+7,hi[1]),z1=Math.min(z0+7,hi[2]);
+      for(let z=Math.max(z0,lo[2]);z<=z1;z++){
+        p[2]=z*VOXEL_SIZE;
+        for(let y=Math.max(y0,lo[1]);y<=y1;y++){
+          p[1]=y*VOXEL_SIZE;
+          const row=(z-z0)*64+(y-y0)*8-x0;
+          for(let x=Math.max(x0,lo[0]);x<=x1;x++){
+            p[0]=x*VOXEL_SIZE;
+            const d=brushDistance(p,brush);
+            if(d>VOXEL_SIZE*2)continue;
+            if(!values)values=this.brick(key,false);
+            const next=quantize(-d);
+            if(next<=values[row+x])continue;
+            if(values===old)values=old.slice();
+            values[row+x]=next;
+            bricks[key]=values;
+            changed=true;
+          }
+        }
+      }
+    }
+    return changed;
+  }
   edit(brush:EditBrush,repair=false,allowed?:(p:Point3)=>boolean):boolean {
     if(this.state.soil)throw Error('Use a world-space terrain edit for ground');
     const extent=brush.box??brush.axis.map(v=>Math.abs(v)*brush.depth+brush.radius+VOXEL_SIZE)as Point3;
@@ -153,6 +188,7 @@ export class SparseVolume {
     }
     const copied=new Set<string>(),fresh=new Map<string,Int16Array>();
     const plain=!repair&&!this.state.mask&&!this.state.clips?.length;
+    if(plain&&!allowed)return this.cut(brush,lo,hi);
     let changed=false;
     const p:Point3=[0,0,0];
     for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
