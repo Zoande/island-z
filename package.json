@@ -12,7 +12,7 @@
     "benchmark:terrain": "tsx scripts/terrain-benchmark.ts",
     "benchmark:gpu-scenery": "tsx scripts/benchmark-gpu-scenery.ts",
     "profile": "tsx scripts/profile-browser.ts",
-    "assets:foliage": "node scripts/bake-foliage.mjs",
+    "assets:foliage": "node scripts/bake-foliage.mjs && node scripts/bake-understorey.mjs",
     "assets:trees": "python scripts/build_trees.py",
     "assets:bushes": "python scripts/build_bushes.py",
     "assets:palms": "python scripts/build_palms.py",
