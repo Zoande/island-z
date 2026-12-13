@@ -32,8 +32,26 @@ export function primitiveDistance(p:Point3,s:SolidPrimitive):number {
  * a segment is non-expansive. A taper adds at most its radial slope to the
  * distance Lipschitz bound. This also handles a root intersecting a trunk. */
 function brickCandidates(primitives:SolidPrimitive[],x:number,y:number,z:number){
-  if(primitives.length<2)return primitives;
+  const one=primitives.length===1?primitives[0]:undefined;
+  if(!primitives.length||one&&one.type!=='planes')return primitives;
   const center:Point3=[(8*x+3.5)*VOXEL_SIZE,(8*y+3.5)*VOXEL_SIZE,(8*z+3.5)*VOXEL_SIZE];
+  if(one?.type==='planes'&&one.planes.length>8){
+    // A convex envelope takes the maximum of its plane equations. Compare
+    // each plane with the winner at the brick centre. Their difference is
+    // linear, so its maximum is at a corner. Reject only proven losers.
+    const [u,v,w]=center,planes=one.planes;
+    let best=-Infinity,ref=planes[0];
+    for(const n of planes){
+      const d=n[0]*u+n[1]*v+n[2]*w-n[3];
+      if(d>best){best=d;ref=n;}
+    }
+    const selected=planes.filter(n=>{
+      const a=n[0]-ref[0],b=n[1]-ref[1],c=n[2]-ref[2];
+      const spread=3.5*VOXEL_SIZE*(Math.abs(a)+Math.abs(b)+Math.abs(c));
+      return a*u+b*v+c*w+ref[3]-n[3]+spread>=-1e-8;
+    });
+    return [{...one,planes:selected}];
+  }
   const radius=3.5*VOXEL_SIZE*Math.sqrt(3);
   const lower:number[]=[];
   let upper=Infinity;
@@ -129,7 +147,7 @@ export class SparseVolume {
     for(let k=0;k<8;k++)for(let j=0;j<8;j++)for(let i=0;i<8;i++){
       p[0]=(x*8+i)*VOXEL_SIZE;p[1]=(y*8+j)*VOXEL_SIZE;p[2]=(z*8+k)*VOXEL_SIZE;
       let d=closestDistance(p,candidates);
-      for(const c of this.state.clips??[])d=Math.max(d,dot(p,c.normal)-c.offset);
+      if(this.state.clips)for(const c of this.state.clips)d=Math.max(d,dot(p,c.normal)-c.offset);
       values[k*64+j*8+i]=quantize(d);
     }
     if(activate)this.state.bricks[key]=values;
@@ -344,16 +362,18 @@ export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:Vol
     for(let z=Math.max(lo[2],bz*edge);z<=Math.min(hi[2]+1,bz*edge+edge-1);z++)for(let y=Math.max(lo[1],by*edge);y<=Math.min(hi[1]+1,by*edge+edge-1);y++)for(let x=Math.max(lo[0],bx*edge);x<=Math.min(hi[0]+1,bx*edge+edge-1);x++){
       const index=((z-bz*edge)*64+(y-by*edge)*8+x-bx*edge)*stride;point[0]=x*spacing;point[1]=y*spacing;point[2]=z*spacing;
       let d=(brick?brick[index]:quantize(closestDistance(point,candidates)))*DISTANCE_UNIT;
-      for(const c of state.clips??[])d=Math.max(d,quantize(dot(point,c.normal)-c.offset)*DISTANCE_UNIT);
+      if(state.clips)for(const c of state.clips)d=Math.max(d,quantize(dot(point,c.normal)-c.offset)*DISTANCE_UNIT);
       if(d<0&&state.mask&&!((mask?.[index>>>5]??0)&(1<<(index&31))))d=spacing*.5;
       samples[sampleIndex(x,y,z)]=d;
     }
   }
   const sampled=performance.now();
+  const first=primitives[0]?.material;
+  const uniform=primitives.length===1&&cutMaterial(first,-1)===first;
   const d=new Float32Array(8),offsets=[0,1,nx,nx+1,nx*ny,nx*ny+1,nx*ny+nx,nx*ny+nx+1];
   for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
     const id=sampleIndex(x,y,z);let signs=0;for(let i=0;i<8;i++){d[i]=samples[id+offsets[i]];if(d[i]<0)signs|=1<<i;}if(!signs||signs===255)continue;
-    const q=localQef(d),point:Point3=[(q[0]+x)*spacing,(q[1]+y)*spacing,(q[2]+z)*spacing];let closest=primitives[0],distance=Infinity,base=Infinity;for(const primitive of primitives){const signed=primitiveDistance(point,primitive);base=Math.min(base,signed);if(Math.abs(signed)<distance){closest=primitive;distance=Math.abs(signed);}}
+    const q=localQef(d),point:Point3=[(q[0]+x)*spacing,(q[1]+y)*spacing,(q[2]+z)*spacing];let closest=primitives[0],distance=Infinity,base=Infinity;if(!uniform)for(const primitive of primitives){const signed=primitiveDistance(point,primitive);base=Math.min(base,signed);if(Math.abs(signed)<distance){closest=primitive;distance=Math.abs(signed);}}
     cells[id]={point,normal:localGradient(d,q[0],q[1],q[2]),material:cutMaterial(closest.material,base)};
   }
   const extracted=performance.now();

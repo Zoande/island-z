@@ -1,10 +1,30 @@
 import {describe,it,expect} from 'vitest';
-import {solidSource,SparseVolume,meshVolume,encodeContourTemplate,installContourTemplate,meshVolumeRegion,brushRegion,type EditBrush} from '../shared/volume';
+import {rockPoints,type Point3} from '../shared/rocks';
+import {sourceFor} from '../shared/destruction';
+import {DISTANCE_UNIT,VOXEL_SIZE,brushDistance,solidSource,SparseVolume,meshVolume,encodeContourTemplate,installContourTemplate,meshVolumeRegion,brushRegion,type EditBrush} from '../shared/volume';
 import {initializeMeshRefinement,refineVolumeMeshes,mergeVolumeMeshes,collisionSurfaceMeshes} from '../shared/mesh-refinement';
 import {simplifyPlanar} from '../shared/planar-mesh';
 const source=solidSource([{type:'box',center:[0,.3,0],half:[.3,.3,.11],material:'wall-wood'}]);
 const cut:EditBrush={center:[0,.3,.11],axis:[0,0,-1],radius:.12,depth:.1,seed:31};
 describe('shared sparse solid editing',()=>{
+  it('matches full convex hull evaluation at every edited and untouched stone sample',()=>{
+    for(const variant of [0,2,5]){
+      const points=rockPoints('island-z',variant);
+      const stone=new SparseVolume(sourceFor({kind:'rock',variant:0,x:0,y:0,z:0,rotation:0,scale:1},[points]));
+      const hit=stone.ray([-.15,.42,3],[0,0,-1],5)!;
+      const brush={...cut,profile:'point' as const,center:hit.point,radius:.163,depth:.31};
+      expect(stone.edit(brush)).toBe(true);
+      for(const [key,brick]of Object.entries(stone.state.bricks)){
+        const [x,y,z]=key.split(':').map(n=>Number(n)*8);
+        const expected=Int16Array.from(brick,(_,i)=>{
+          const p:Point3=[(x+(i&7))*VOXEL_SIZE,(y+((i>>3)&7))*VOXEL_SIZE,(z+(i>>6))*VOXEL_SIZE];
+          const d=brushDistance(p,brush),base=stone.base(p);
+          return Math.round((d>2*VOXEL_SIZE?base:Math.max(base,-d))/DISTANCE_UNIT);
+        });
+        expect(brick).toEqual(expected);
+      }
+    }
+  });
   it('keeps brick traversal identical to individually filtered cuts at negative coordinates',()=>{
     const direct=new SparseVolume(source),filtered=new SparseVolume(source);
     const brushes:EditBrush[]=[
