@@ -1,8 +1,10 @@
+import {testSurvivor} from './test-survivor';
 import {chromium} from 'playwright';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {qualities,type Quality} from '../client/quality';
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist']});
 const page=await browser.newPage({viewport:{width:1600,height:900}}),errors:string[]=[],reports:unknown[]=[];
+await testSurvivor(page,'Lookout');
 page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
 try {
   await page.goto('http://127.0.0.1:5173/?profile=1');await page.waitForTimeout(2000);

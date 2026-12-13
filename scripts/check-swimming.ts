@@ -1,7 +1,9 @@
+import {testSurvivor} from './test-survivor';
 import {chromium} from 'playwright';
 import {mkdirSync,writeFileSync} from 'node:fs';
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist']});
 const page=await browser.newPage({viewport:{width:1600,height:900}}),errors:string[]=[],reports:unknown[]=[];
+await testSurvivor(page,'Swimmer');
 page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
 async function ready() {
   await page.waitForFunction(()=>{const a=(window as any).__island;if(a?.failed)throw new Error(document.getElementById('message')!.textContent!);return (a?.player.ready||a?.camera.savedUpdate)&&a.stream.loading===0&&a.stream.pending.length===0;},{},{timeout:120000});

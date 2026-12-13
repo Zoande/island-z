@@ -1,0 +1,91 @@
+@import '@fontsource/barlow-condensed/latin-700.css';
+@font-face {
+  font-family: 'Manrope';
+  font-display: swap;
+  font-weight: 200 800;
+  font-style: normal;
+  src: url('@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2') format('woff2');
+}
+:root {
+  --title: 'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --display: 'Manrope', system-ui, sans-serif;
+  --mono: 'SF Mono', Consolas, 'Liberation Mono', monospace;
+  --paper: #fff7df;
+  --teal: #b4e8d2;
+  --amber: #ffba68;
+  --ink: #0c2022;
+  --border: #c1e1da42;
+  font-family: var(--display);
+}
+#app:has(.overlay:not(.hidden)) > :not(.overlay) {visibility:hidden}
+.overlay {
+  position:absolute; inset:0; z-index:100; pointer-events:auto; display:flex; flex-direction:column;
+  padding:clamp(23px,6vh,90px) clamp(28px,7vw,196px); color:var(--paper); overflow:auto;
+  background:
+    linear-gradient(90deg, #051a21fb, #0b2329de 17%, #0c202691 34%, #0a161c07 64%),
+    linear-gradient(0deg,#020f17c9,#10252404 30%),
+    #0b2026 url('./art/split-rock.jpg') center / cover no-repeat;
+}
+.overlay.hidden {display:none}
+.arrival-copy {width:min(100%,416px); margin-block:auto; padding-block:16px}
+.arrival-kicker {
+  display:flex; align-items:center; gap:14px; text-transform:uppercase; font:700 14px var(--title);
+  letter-spacing:.28em; color:var(--teal); margin-bottom:14px
+}
+.arrival-kicker::after {content:"";height:1px;width:62px;background:#cbe1be68}
+.cove-emblem {width:50px;height:auto;flex:none}
+.wordmark {display:block;width:100%;filter:drop-shadow(0 3px 14px #0001);margin-bottom:clamp(26px,6vh,62px)}
+#join {max-width:330px}
+#join label,.arrival-help b {font:700 16px var(--title); letter-spacing:.11em; text-transform:uppercase}
+#join input {
+  display:block; border:1px solid #d6efde59; border-radius:4px; background:#051617ac; padding:14px 16px;
+  color:var(--paper); width:100%; height:51px; font-size:16px; font-weight:600; margin:9px 0 11px; outline:none;
+}
+#join input:focus {border-color:var(--teal);box-shadow:0 0 0 3px #8bd1bd26}
+#join input::placeholder {color:#b4c9c3aa;font-weight:500}
+#join small {display:block; font-size:12px; line-height:1.55; color:#d5e0dc; max-width:295px}
+.overlay button {
+  display:flex; margin-top:23px; padding:12px 20px; border:none; border-radius:4px; background:var(--amber);
+  color:var(--ink); font:700 19px var(--title); letter-spacing:.064em; text-transform:uppercase;
+  align-items:center; justify-content:space-between; min-height:48px; transition:background .16s ease;
+}
+.overlay button[hidden] {display:none}
+#join button {width:100%}
+#join button svg {width:22px}
+.overlay button:disabled {background:#d6e5d7c4;cursor:default}
+.overlay button:not(:disabled):hover {background:#ffd495}
+.arrival-status {max-width:330px}
+.arrival-status h1 {font:700 29px var(--title); letter-spacing:.03em; margin:0 0 9px}
+.arrival-status p {
+  margin:0; font-size:14px; color:#e4eae4; line-height:1.6; overflow-wrap:anywhere; white-space:pre-line;
+}
+#join:not([hidden]) + .arrival-status {margin-top:22px; min-height:38px}
+#join:not([hidden]) + .arrival-status h1 {display:none}
+#join:not([hidden]) + .arrival-status p {font-size:12px;color:#c0d0ce}
+.loading-line {margin-top:15px; height:2px; background:#b0c7b626; overflow:hidden}
+.loading-line::after {content:''; display:block; width:50%; height:100%; background:var(--teal); animation:progress 1.5s ease-in-out infinite alternate}
+@keyframes progress {from{transform:translateX(-100%)}to{transform:translateX(200%)}}
+.arrival-help {display:flex; align-items:center; gap:19px; font-size:13px; font-weight:550; color:#f0f3e7; text-shadow:0 2px 6px #0009}
+.arrival-help b {flex:none; color:var(--amber); border-right:1px solid #cbe1be66; padding-right:19px}
+@media (max-width:920px) {
+  .arrival-copy {width:min(42vw,380px)}
+  .overlay {background-position:66% 50%}
+}
+@media (max-width:700px) {
+  .overlay {background-image:linear-gradient(90deg,#05191eeb,#071c22aa 65%,#071c224a),
+    linear-gradient(0deg,#05191ebb,transparent 71%),url('./art/split-rock.jpg')}
+  .arrival-copy {width:min(100%,355px)}
+  .arrival-kicker {font-size:12px;letter-spacing:.21em}
+  .arrival-kicker::after {display:none}
+  .arrival-help {display:grid;gap:7px;line-height:1.6;font-size:12px;max-width:345px}
+  .arrival-help b {border:none}
+}
+@media (max-height:620px) {
+  .overlay {padding-block:14px}
+  .arrival-kicker {margin-bottom:10px;font-size:12px}
+  .arrival-kicker svg {width:36px}
+  .wordmark {width:min(100%,298px);margin-bottom:20px}
+  .arrival-help {display:none}
+  .overlay button {margin-top:16px}
+}
+@media (prefers-reduced-motion:reduce) {.loading-line::after {animation:none;width:100%}}

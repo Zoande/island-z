@@ -1,3 +1,4 @@
+import {playerIdentity} from './identity';
 import {packLook,unpackLook} from '../shared/network';
 import type {WorldConfig} from '../shared/config';
 import type {PlayerCamera} from './camera';
@@ -17,9 +18,10 @@ export class MultiplayerClient {
  get inventory(){return this.inventoryPrediction.state;}
  readonly metrics={rtt:0,correction:0,pending:0,snapshotHz:0,sentBytes:0,receivedBytes:0,messages:0};private snapshotTimes:number[]=[];private remoteTimeline=new RemotePlayerTimeline();
  readonly transport:BuildTransport={snapshot:async cells=>this.request('baseline',{cells}),place:async request=>this.command('build',request),door:async request=>this.command('build',request)};
- constructor(config:WorldConfig,readonly camera:PlayerCamera,readonly renderer:IslandRenderer){
-   this.ready=new Promise((resolve,reject)=>{this.welcomeResolve=resolve;this.welcomeReject=reject;});const key='island-z-player-v1';let saved:any;try{saved=JSON.parse(localStorage.getItem(key)??'null');}catch{}
-   this.identity=saved?.id??crypto.randomUUID();let nickname=saved?.nickname;while(!nickname?.trim()||nickname.length>24){nickname=window.prompt('Choose your nickname (1–24 characters)',saved?.nickname??'Explorer');if(nickname===null)throw new Error('Choose a nickname to join');}try{localStorage.setItem(key,JSON.stringify({id:this.identity,nickname:nickname.trim()}));}catch{}
+ constructor(config:WorldConfig,readonly camera:PlayerCamera,readonly renderer:IslandRenderer,profile=playerIdentity()){
+   this.ready=new Promise((resolve,reject)=>{this.welcomeResolve=resolve;this.welcomeReject=reject;});
+   this.identity=profile.id;
+   const nickname=profile.nickname;
    this.worker=new Worker(new URL('./multiplayer.worker.ts',import.meta.url),{type:'module'});this.worker.onmessage=e=>this.receive(e.data);this.worker.onerror=e=>{this.welcomeReject(new Error(e.message));for(const p of this.requests.values())p.reject(new Error('Network worker stopped'));this.requests.clear();};this.worker.postMessage({type:'start',config,identity:this.identity,nickname:nickname.trim(),endpoint:socketURL(),api:apiBase});
    camera.onInput=input=>this.worker.postMessage({type:'input',input,look:packLook(camera.yaw,camera.pitch)});camera.simulate=false;
  }

@@ -68,7 +68,7 @@ try{
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium',
     args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist','--disable-gpu-watchdog','--disable-dev-shm-usage']});
   const p=page=await browser.newPage({viewport:{width:1000,height:630}});
-  p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>d.accept('Explorer'));
+  p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
   await p.addInitScript('window.__name = fn => fn');
   await p.addInitScript(id=>localStorage.setItem('island-z-player-v1',JSON.stringify({id,nickname:'Explorer'})),identity);
   const ready=async()=>{

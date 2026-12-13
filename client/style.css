@@ -69,15 +69,6 @@ kbd { color: #e6ece8; border: 1px solid #c7d6cf36; border-radius: 3px; padding: 
 .reticle { position: absolute; top: 50%; left: 50%; width: 4px; height: 4px; border: 1px solid #ffffffba; border-radius: 50%; display: none; }
 .locked .reticle { display: block; }
 .locked .play-hint { opacity: 0; }
-.overlay { pointer-events: auto; position: absolute; inset: 0; display: grid; place-content: center; background: radial-gradient(ellipse at center, #233a3de8, #0c1a20f5); text-align: center; padding: 32px; }
-.overlay.hidden { display: none; }
-.overlay .eyebrow { text-transform: uppercase; font-size: 10px; letter-spacing: 4px; color: #b8ccb8; }
-.overlay h1 { font-size: clamp(30px, 4vw, 48px); font-weight: 500; letter-spacing: -1px; margin: 16px 0; }
-.overlay p { max-width: 580px; color: #b9c9c3; font-size: 13px; line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; }
-.overlay button { border: 1px solid #bcd0bb69; border-radius: 4px; background: #b9cdad; color: #15271d; padding: 12px 24px; margin: 16px auto 0; }
-.loading-line { width: 150px; height: 2px; background: #b0c7b626; overflow: hidden; margin: 20px auto; }
-.loading-line::after { content: ''; display: block; width: 50%; height: 100%; background: #c3d5b8; animation: progress 1.5s ease-in-out infinite alternate; }
-@keyframes progress { from { transform: translateX(-100%); } to { transform: translateX(200%); } }
 @media(max-width: 650px) { .masthead { top: 18px; left: 18px; } .status-pill { top: 20px; right: 18px; } .panel { bottom: 168px; left: 18px; width: 210px; } .caption { right: 18px; bottom: 135px; } .vitals { right: 18px; bottom: 22px; width: 130px; } .play-hint { bottom: auto; top: 78px; } }
 
 .player-nickname{position:fixed;transform:translate(-50%,-100%);pointer-events:none;color:white;background:#10191fb8;border-radius:4px;padding:3px 7px;font-size:13px;z-index:3}
@@ -244,12 +235,6 @@ kbd { flex: 0 0 62px; min-width: 62px; padding: 3px 5px; margin: 0; text-align: 
 .build-controls { display: inline-block; max-width: min(92vw, 760px); padding: 5px 9px; border-radius: 5px; background: #10211eb8; color: #d2e0d8; white-space: normal; line-height: 1.45; }
 .build-controls[hidden], .respawn-note:empty { display: none; }
 .caption .biome { color: #f0f1e7; text-shadow: 0 2px 12px #061211cc; }
-.overlay { background: radial-gradient(ellipse at center, #253b3de8, #09181df7); }
-.overlay .eyebrow { color: #c5d7b4; }
-.overlay h1 { color: #f0f2e8; line-height: 1.1; }
-.overlay p { color: #d0dcd5; }
-.overlay button { min-height: 46px; border-radius: 7px; padding: 12px 24px; font-weight: 600; box-shadow: 0 8px 24px #0003; }
-.loading-line { border-radius: 5px; }
 .game-tooltip { border-color: #c6d8bd70; }
 .craft-button[aria-disabled="true"] { cursor: not-allowed; color: #66756e; border-color: #9ba89e17; background: #ffffff04; }
 .craft-button[aria-disabled="false"]:hover { background: #c4d9a82c; border-color: #d2e5a875; }

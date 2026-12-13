@@ -16,7 +16,7 @@ const quality=option('quality','low');
 const hour=Number(option('hour','9')),age=Number(option('age','60'));
 const size=Number(option('size','4096')),width=Number(option('width','1200')),height=Number(option('height','690'));
 const seed=option('seed','island-z');
-if(!['windfall','falls','brook','arch','grotto','gallery','crew','lodge','workshop','shore','summit','beach','meadow','overlook'].includes(view)||!['low','medium','high'].includes(quality)
+if(!['title','windfall','falls','brook','arch','grotto','gallery','crew','lodge','workshop','shore','summit','beach','meadow','overlook'].includes(view)||!['low','medium','high'].includes(quality)
   ||![hour,age,size,width,height].every(Number.isFinite))throw Error('Invalid landscape fixture');
 const name='artifacts/'+view+'-'+quality+'-'+hour+'-'+age;
 const saves=mkdtempSync(join(tmpdir(),'island-landscape-'));
@@ -35,7 +35,6 @@ try{
   const page=await browser.newPage({viewport:{width,height}});
   page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('dialog',d=>d.accept('Observer'));
   await page.addInitScript('window.__name = fn => fn');
   await page.addInitScript(()=>localStorage.setItem('island-z-player-v1',JSON.stringify({id:'local-landscape-observer-01',nickname:'Observer'})));
   await page.goto(url);
@@ -51,6 +50,7 @@ try{
     document.getElementById('app')!.style.display='none';
     const [x,z]=world.landing(),s=world.relief.cove.scale;
     const poses:Record<string,number[]>={
+      title:[-5.06,-6.32,2.52,-.462,.003],
       windfall:[15,-14.5,1.81,2.025,-.18],
       falls:[101,-178,4.89,1.33,.16],brook:[63,-183,4.8,1.62,.109],
       arch:[-2.45,-68,5.4,-.23,.14],grotto:[56,-123.1,2.1,1.56,.318],gallery:[86.43,-123.78,1.635,-1.62,-.064],
@@ -102,6 +102,7 @@ try{
   if(errors.length)throw Error(errors.join('\n'));
   mkdirSync('artifacts',{recursive:true});
   await page.screenshot({path:name+'.png',timeout:60000});
+  if(view==='title')await page.screenshot({path:name+'.jpg',type:'jpeg',quality:90,timeout:60000});
   const result={view,quality,hour,age,seed,size,width,height,...report};
   writeFileSync(name+'.json',JSON.stringify(result,null,2));
   console.log(name+'.png',result);

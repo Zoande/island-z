@@ -1,8 +1,11 @@
+import {chooseName} from './identity';
 import {listenerCover} from './shelter';
 import {IslandAudio} from './soundscape';
 import {apiURL} from './api';
 import {MultiplayerClient} from './multiplayer';
 import './style.css';
+import './arrival.css';
+import {arrival} from './arrival';
 import { parseWorldConfig, type WorldDescriptor } from '../shared/config';
 import { WorldGenerator } from '../shared/world';
 import { CHARACTER } from '../shared/character';
@@ -41,7 +44,7 @@ app.innerHTML=`
   <div id="respawn-note" class="respawn-note" role="status" aria-live="assertive"></div>
   <div class="building-hud"><div id="build-hint" class="build-hint" role="status"></div><div id="build-controls" class="build-controls" hidden>Left click place · Wheel fine rotate · T turn 90°</div><nav id="hotbar" class="hotbar" aria-label="Building hotbar"></nav></div>
   <div class="play-hint">Click the landscape to explore</div><div class="reticle" aria-hidden="true"></div>
-  <div class="overlay" id="overlay"><div class="eyebrow">A world from a seed</div><h1 id="overlay-title">Finding the island</h1><p id="message">Connecting to the world server…</p><div class="loading-line" id="loading-line"></div><button id="retry" hidden>Retry</button></div>`;
+  ${arrival}`;
 const get=(id:string)=>document.getElementById(id)!;
 const vitalsUI={oxygen:get('oxygen'),oxygenTime:get('oxygen-time'),bubbles:[...document.querySelectorAll<HTMLElement>('.bubble')],stamina:get('stamina'),staminaState:get('stamina-state'),root:document.querySelector<HTMLElement>('.vitals')!};
 get('network-debug').hidden=!new URLSearchParams(location.search).has('netdebug');
@@ -79,6 +82,7 @@ canvas.addEventListener('pointerdown',()=>sound.unlock(),{signal:events.signal})
 events.signal.addEventListener('abort',()=>sound.dispose());
 function fail(message:string) {
   if(failed)return;failed=true;cancelAnimationFrame(animation);
+  get('join').hidden=true;
   get('overlay-title').textContent='The viewer needs attention';get('message').textContent=message;
   get('loading-line').hidden=true;get('retry').hidden=false;overlay.classList.remove('hidden');get('status').textContent='Paused';
   if(document.pointerLockElement===canvas)document.exitPointerLock();
@@ -87,8 +91,9 @@ function dispose() {cancelAnimationFrame(animation);inventory?.dispose();invento
 async function start() {
   const currentAttempt=++attempt;dispose();failed=false;overlay.classList.remove('hidden');
   get('overlay-title').textContent='Finding the island';get('retry').hidden=true;get('loading-line').hidden=false;
-    const progress=(message:string)=>{if(currentAttempt===attempt)get('message').textContent=message;};
+    const progress=(message:string)=>{if(currentAttempt===attempt&&!failed)get('message').textContent=message;};
   try {
+    const profile=chooseName(get('join') as HTMLFormElement);
     progress('Connecting to the world server…');
     let response:Response;
     try {response=await fetch(apiURL('/api/world'),{signal:AbortSignal.timeout(6000),cache:'no-store'});}
@@ -116,7 +121,10 @@ async function start() {
     camera.spawn(spawn[0],world.height(...spawn),spawn[1]);camera.pitch=-.04;
     await renderer.initialize(progress);if(currentAttempt!==attempt||failed)return;
     r.quality=(get('quality')as HTMLSelectElement).value as 'low'|'medium'|'high';r.daylightHour=daylight.hour(clockNow());
-    multiplayer=new MultiplayerClient(config,camera,r);progress('Joining the world');await multiplayer.ready;building=new BuildingController(camera,world,r,multiplayer.transport);building.network=multiplayer;multiplayer.attach(building);progress('Loading saved builds');await building.initialize();if(currentAttempt!==attempt||failed)return;
+    if(!get('join').hidden){progress('Ready to join');get('loading-line').hidden=true;}
+    const playerProfile=await profile;if(currentAttempt!==attempt||failed)return;
+    get('loading-line').hidden=false;
+    multiplayer=new MultiplayerClient(config,camera,r,playerProfile);progress('Joining the world');await multiplayer.ready;building=new BuildingController(camera,world,r,multiplayer.transport);building.network=multiplayer;multiplayer.attach(building);progress('Loading saved builds');await building.initialize();if(currentAttempt!==attempt||failed)return;
     const network=multiplayer,controller=building;
     if(useIslandClock)daylight.followIsland(()=>network.islandAge);
     controller.select(network.selectedSlot);

@@ -1,3 +1,4 @@
+import {testSurvivor} from './test-survivor';
 import { chromium } from 'playwright';
 import {mkdirSync,writeFileSync} from 'node:fs';
 const label=process.argv[2]??'baseline';
@@ -9,7 +10,7 @@ const compare=process.argv[3]==='compare'||depthCompare;
 const launch={headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist']};
 const browser=await chromium.launch({...launch,channel:'chrome'}).catch(()=>chromium.launch({...launch,executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium'}));
 const page=await browser.newPage({viewport:{width:1600,height:900}}),errors:string[]=[];
-page.on('dialog',d=>d.accept('Profiler'));
+await testSurvivor(page,'Profiler');
 page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
 try {
   const began=Date.now();await page.goto(process.env.PROFILE_URL??'http://127.0.0.1:5173/?profile=1');
