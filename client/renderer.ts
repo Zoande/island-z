@@ -486,7 +486,7 @@ export class IslandRenderer {
       ] }));
     };
     add('terrain', terrain, terrainNormal, [0, 0, 1, 1], [0, 1, 0, 0]);
-    add('rock', terrain, terrainNormal, [3, 0, 1, 1], [3, 1, 0, 0]);
+    add('rock', terrain, terrainNormal, [3, 7, 1, 1], [3, 1, 0, 0]);
     add('oak-bark', bark, barkNormal, [0, 0, 1, 1], [1, 1, 0, 0]);
     add('birch-bark', bark, barkNormal, [1, 0, 1, 1], [1, 1, 0, 0]);
     add('pine-bark',bark,barkNormal,[0,0,1,1],[1,.98,0,0],[.73,.54,.39,1]);
