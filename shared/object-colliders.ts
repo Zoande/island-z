@@ -1,3 +1,4 @@
+import {isForestSpecies,treeSize} from './species';
 import type {Prop} from './world';
 import type {CharacterCollider} from './character';
 import {rockCollider} from './rock-collision';
@@ -22,6 +23,10 @@ export function playerCollider(prop:Prop,points?:Point3[]):CharacterCollider|nul
   if(wall)return {kind:'wall',x:prop.x,z:prop.z,bottom:prop.y,top:prop.y+wall.height,radius:Math.hypot(wall.width,wall.depth)/2,wall:{halfWidth:wall.width/2,halfDepth:wall.depth/2,yaw:prop.rotation}};
   const fixture=objectRegistry.get(prop.kind)?.fixture;
   if(fixture)return {kind:'fixture',x:prop.x,z:prop.z,radius:fixture.radius*prop.scale,bottom:prop.y,top:prop.y+fixture.height*prop.scale};
+  if(isForestSpecies(prop.kind)){
+    const {radius,height}=treeSize(prop.kind,prop.variant);
+    return {x:prop.x,z:prop.z,radius:(radius*1.14+.025)*prop.scale,bottom:prop.y,top:prop.y+height*prop.scale,kind:'tree'};
+  }
   if(prop.kind==='oak'||prop.kind==='birch') {
     const oak=prop.kind==='oak',radius=(oak?[.42,.58,.70,.78,.55,.25]:[.19,.25,.29,.32,.22,.13])[prop.variant];
     const height=(oak?[14,19,23,27,18,11]:[17,21,25,29,20,13])[prop.variant];

@@ -1,3 +1,5 @@
+import {treeForm} from './tree-form';
+import {isTreeKind,isForestSpecies} from './species';
 import {kitSource} from './joinery';
 import {groundBrush,workTool,type WorkTool} from './tools';
 import {objectDefinition,objectRegistry,buildCell,type BuildObject} from './object-registry';
@@ -44,7 +46,12 @@ export interface TreeSolidAsset {version:1;primitives:SolidPrimitive[];visualPri
 export const treeSolidAssets=new Map<string,TreeSolidAsset>();
 const naturalIds=new WeakMap<Prop,{kind:Prop['kind'];x:number;z:number;id:string}>();
 export function naturalId(p:Prop){const cached=naturalIds.get(p);if(cached&&cached.kind===p.kind&&cached.x===p.x&&cached.z===p.z)return cached.id;const id=`natural:${p.kind}:${p.x.toFixed(8)}:${p.z.toFixed(8)}`;naturalIds.set(p,{kind:p.kind,x:p.x,z:p.z,id});return id;}
-export const isTree=(p:Prop)=>p.kind==='oak'||p.kind==='birch'||p.kind==='palm';
+export const isTree=(p:Prop)=>isTreeKind(p.kind);
+export function timberAsset(p:Pick<Prop,'kind'|'variant'>):TreeSolidAsset|undefined{
+  if(isForestSpecies(p.kind))return treeForm(p.kind,p.variant);
+  return treeSolidAssets.get(p.kind+'-'+p.variant);
+}
+const timberSources=new WeakMap<TreeSolidAsset,SolidSource>();
 export function destructionRule(p:Prop){return p.kind==='terrain'?{mode:'voxel' as const,hardness:1,repairable:false}:isTree(p)?objectDefinition('tree').destruction!:objectRegistry.get(p.kind)?.destruction;}
 // Hands dismantle a kit in one action. Work tools cut through individual
 // parts. The hand action remains usable after a partial cut or repair.
@@ -80,7 +87,12 @@ export function sourceFor(prop:Prop,rocks:Point3[][]):SolidSource {
   const d=objectRegistry.get(prop.kind),w=d?.wall,s=d?.slab;
   if(w){if(prop.kind==='wall-log'){const primitives:SolidPrimitive[]=[{type:'box',center:[0,w.height/2,0],half:[w.width/2,w.height/2,.02],material:'oak-bark'}];for(let y=.12;y<w.height;y+=.24)primitives.push({type:'cylinder',a:[-1.5,y,0],b:[1.5,y,0],r0:.15,r1:.15,material:'oak-bark'});return solidSource(primitives);}return solidSource([{type:'box',center:[0,w.height/2,0],half:[w.width/2,w.height/2,w.depth/2],material:d.material??prop.kind}]);}
   if(s)return solidSource([{type:'box',center:[0,s.height/2,0],half:[s.width/2,s.height/2,s.depth/2],material:d!.material!}]);
-  if(isTree(prop)){const asset=treeSolidAssets.get(`${prop.kind}-${prop.variant}`);if(!asset)throw new Error(`Missing solid asset ${prop.kind}-${prop.variant}`);return solidSource(asset.primitives);}
+  if(isTree(prop)){
+    const asset=timberAsset(prop);
+    if(!asset)throw new Error(`Missing solid asset ${prop.kind}-${prop.variant}`);
+    const cached=timberSources.get(asset);if(cached)return cached;
+    const source=solidSource(asset.primitives);timberSources.set(asset,source);return source;
+  }
   if(prop.kind==='rock'){
     const points=rocks[prop.variant],planes:number[][]=[],cached=rockSources.get(points);
     if(cached)return cached;

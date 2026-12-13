@@ -11,7 +11,7 @@ import {SpatialIndex} from './spatial-index';
 import {boxColliders} from './build-parts';
 import type {CollisionBox} from './volume-collision';
 import {worldPoint,quaternion} from './destruction';
-import {naturalId,toolMode,volumeRay,recordFor,treeSolidAssets,isTree,type SolidRecord,destructionRule} from './destruction';
+import {naturalId,toolMode,volumeRay,recordFor,timberAsset,isTree,type SolidRecord,destructionRule} from './destruction';
 import {SparseVolume} from './volume';
 import {terrainId,terrainRecord} from './terrain-volume';
 import {FLOOR_MAX_GRADE_DEPTH,floorFootprintContains,floorPlaneHeight} from './build-terrain';
@@ -195,4 +195,4 @@ export function solidRay(s:BuildSolid,o:Point3,d:Point3,limit:number):number|nul
 }
 
 const treeRadii=new Map<string,number>();
-function treeRadius(p:Prop){const key=`${p.kind}-${p.variant}`;let radius=treeRadii.get(key);if(radius===undefined){radius=0;for(const s of treeSolidAssets.get(key)?.primitives??[])if(s.type==='capsule')radius=Math.max(radius,Math.hypot(s.a[0],s.a[2])+s.r0,Math.hypot(s.b[0],s.b[2])+s.r1);treeRadii.set(key,radius);}return radius*p.scale;}
+function treeRadius(p:Prop){const key=`${p.kind}-${p.variant}`;let radius=treeRadii.get(key);if(radius===undefined){radius=0;for(const s of timberAsset(p)?.primitives??[])if(s.type==='capsule')radius=Math.max(radius,Math.hypot(s.a[0],s.a[2])+s.r0,Math.hypot(s.b[0],s.b[2])+s.r1);treeRadii.set(key,radius);}return radius*p.scale;}

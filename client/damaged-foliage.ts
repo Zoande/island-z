@@ -1,6 +1,6 @@
 import type {GeometryData} from './geometry';
 import type {SolidPrimitive} from '../shared/volume';
-import {treeSolidAssets,type SolidRecord} from '../shared/destruction';
+import {timberAsset,type SolidRecord} from '../shared/destruction';
 import type {Point3} from '../shared/rocks';
 import {stemFrame,survivingWood} from '../shared/timber';
 import {turned,poseGeometry} from './craft-geometry';
@@ -25,7 +25,7 @@ function nearest(x:number,y:number,z:number,primitives:SolidPrimitive[]){
 /** Foliage and visual twigs inherit the state of their parent limb. Use the
  * structural mask and clips, so chipping its bark won't delete the foliage. */
 export function survivingFoliage(record:SolidRecord,models:GeometryData[]):GeometryData[]{
-  const asset=treeSolidAssets.get(`${record.prop.kind}-${record.prop.variant}`);
+  const asset=timberAsset(record.prop);
   if(!asset)return [];
   const parts:GeometryData[]=[];
   for(const mesh of models){

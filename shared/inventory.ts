@@ -1,3 +1,4 @@
+import {isTreeKind} from './species';
 import {toolIds,toolSpecs} from './tools';
 import {inventoryItem,objectRegistry} from './object-registry';
 import {groundLayer} from './geology';
@@ -95,7 +96,7 @@ export function moveInventory(inv:InventoryState,from:number,to:number,count?:nu
 function validItem(item:string):boolean{return Object.hasOwn(resourceItems,item)||objectRegistry.has(item)||inventoryItem(item)!==undefined;}
 /** Yields only follow a successful destructive edit, so repairing cannot mint items. */
 export function resourceYield(prop:{kind:string;x?:number;y?:number;z?:number},source?:SolidSource,point?:readonly[number,number,number]):{item:Resource;count:number}|null {
- if(prop.kind==='oak'||prop.kind==='birch'||prop.kind==='palm')return {item:'wood',count:3};
+ if(isTreeKind(prop.kind))return {item:'wood',count:3};
  if(prop.kind==='rock')return {item:'stone',count:2};
  if(prop.kind==='terrain'){
   const terrain=source?.primitives?.find((p):p is Extract<SolidPrimitive,{type:'heightfield'}>=>p.type==='heightfield'&&!!p.weights),weights=terrain?.weights;if(!weights?.length)return {item:'dirt',count:1};

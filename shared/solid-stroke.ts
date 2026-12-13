@@ -1,4 +1,4 @@
-import {isTree,recordFor,treeSolidAssets,type SolidRecord} from './destruction';
+import {isTree,recordFor,timberAsset,type SolidRecord} from './destruction';
 import {SparseVolume,type EditBrush,type VolumeState} from './volume';
 import type {BuildScene} from './build-scene';
 import type {Prop} from './world';
@@ -59,7 +59,7 @@ export function replaySolid(stroke:SolidStroke,scene:BuildScene):SolidRecord|nul
   if(stroke.piece&&(!old||selectionHash(old.volume)!==stroke.piece.selection))return null;
   const object=old?.object??scene.placed.get(id)?.object;
   if(stroke.built&&!object)return null;
-  if(!old&&isTree(prop)&&!treeSolidAssets.has(prop.kind+'-'+prop.variant))return null;
+  if(!old&&isTree(prop)&&!timberAsset(prop))return null;
   const record=old??recordFor(id,prop,scene.rocks,object);
   const volume=new SparseVolume(record.source,record.volume,true);
   if(!volume.edit(stroke.brush)||checksum(volume.state)!==stroke.hash)return null;
