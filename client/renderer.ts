@@ -1,3 +1,4 @@
+import {rainShader} from './rain';
 import {skyColumn,COVER_SIZE,COVER_RADIUS} from './shelter';
 import {rockSkin} from './rock-skin';
 import {restEye} from '../shared/rest';
@@ -37,7 +38,7 @@ import type { MeshSurface } from '../shared/placement';
 import { playerCollider } from './player-colliders';
 import { grassMesh, oceanMesh, rockMesh,compactVertices,compactIndices, type GeometryData } from './geometry';
 import { loadGLB } from './glb';
-import { sceneShader,minedSceneShader,sceneryShader,predictedSceneryShader,impostorBakeShader, skyShader, waterShader, postShader,buildPreviewShader } from './shaders';
+import { common,sceneShader,minedSceneShader,sceneryShader,predictedSceneryShader,impostorBakeShader, skyShader, waterShader, postShader,buildPreviewShader } from './shaders';
 import {cladWall} from './wall-geometry';
 import {torchGeometry} from './torch-geometry';
 import {mergeGeometry,slabGeometry,wallTorchGeometry,campfireFlames} from './catalogue-geometry';
@@ -166,6 +167,7 @@ export class IslandRenderer {
   private sceneryShadowPipeline!:GPURenderPipeline;
   private shadowPipeline!: GPURenderPipeline;
   private skyPipeline!: GPURenderPipeline;
+  private rainPipeline!:GPURenderPipeline;
   private waterPipeline!: GPURenderPipeline;
   private postPipeline!: GPURenderPipeline;
   private shadowTexture!: GPUTexture;
@@ -362,6 +364,16 @@ export class IslandRenderer {
       fragment: { module: water, entryPoint: 'fragmentMain', targets: [{ format: 'rgba16float' }] },
       depthStencil: {format:'depth32float',depthWriteEnabled:true,depthCompare:'less'},
       primitive: { topology: 'triangle-list', cullMode: 'none' },
+    });
+    const rain=await createModule(common+rainShader,'Sheltered rainfall');
+    this.rainPipeline=await this.device.createRenderPipelineAsync({
+      label:'Windblown rain and impacts',
+      layout:this.device.createPipelineLayout({bindGroupLayouts:[frameLayout,this.waterLayout]}),
+      vertex:{module:rain,entryPoint:'rainVertex'},
+      fragment:{module:rain,entryPoint:'rainFragment',targets:[{format:'rgba16float',blend:{
+        color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'zero',dstFactor:'one'}}}]},
+      depthStencil:{format:'depth32float',depthWriteEnabled:false,depthCompare:'less'},
+      primitive:{topology:'triangle-list',cullMode:'none'}
     });
     this.postLayout = this.device.createBindGroupLayout({ entries: [
       { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
@@ -1253,6 +1265,12 @@ export class IslandRenderer {
     water.setVertexBuffer(0, this.waterMesh.vertex); water.setVertexBuffer(1,this.oceanInstance); water.setIndexBuffer(this.waterMesh.index, this.waterMesh.indexFormat); water.drawIndexed(this.waterMesh.count);
     for(const chunk of visible) if(chunk.water) {
       water.setVertexBuffer(0,chunk.water.vertex);water.setVertexBuffer(1,chunk.instance);water.setIndexBuffer(chunk.water.index,chunk.water.indexFormat);water.drawIndexed(chunk.water.count);
+    }
+    if(climate.rain>.012&&waterDepth<.035){
+      const layers=this.quality==='low'?2:this.quality==='medium'?3:4;
+      water.setPipeline(this.rainPipeline);water.setBindGroup(0,this.frameGroup);water.setBindGroup(1,this.waterGroup);
+      water.draw(12,1024*layers);
+      this.drawCalls++;this.triangles+=4096*layers;
     }
     water.end();
     if(this.buildPreview) {

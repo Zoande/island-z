@@ -100,7 +100,7 @@ export class IslandAudio {
     this.play(repair?'pack':kind,.82,.86+((seed>>>0)%43)/143);
   };
   action(kind:'creak'|'bell'|'pack'){this.play(kind,.56,1);}
-  update(player:Character,dt:number,active:boolean,coast:number,wind=.4,rain=0){
+  update(player:Character,dt:number,active:boolean,coast:number,wind=.4,rain=0,shelter?:()=>number){
     const ctx=this.ctx;
     if(!ctx||!this.master||!this.filter)return;
     if(this.hidden===active){
@@ -110,7 +110,9 @@ export class IslandAudio {
     if(!active||!this.volume)return;
     if(ctx.currentTime>=this.nextAmbient){
       this.nextAmbient=ctx.currentTime+.32;
-      for(const [kind,gain] of [['wind',.09+wind*.22],['surf',coast*.42],['rain',rain*.52]] as const){
+      const cover=shelter?.()??0;
+      for(const [kind,gain] of [['wind',(.09+wind*.22)*(1-.83*cover)],['surf',coast*.42*(1-.49*cover)],
+        ['rain',rain*.52*(1-.68*cover)]] as const){
         if(!this.loops.has(kind)&&gain>.01)this.play(kind,0,1,true);
         this.loops.get(kind)?.gain.gain.setTargetAtTime(gain,ctx.currentTime,.55);
       }

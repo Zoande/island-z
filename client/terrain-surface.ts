@@ -73,8 +73,8 @@ fn landSurface(p:vec3f,n:vec3f,weights:vec4f,extra:vec4f,dx:vec3f,dy:vec3f)->Lan
   col*=mix(vec3f(1.0),vec3f(1.23,1.08,.94),sand+soil.z*.8);
   col*=variation;
   let wetSand=sand*(1.0-smoothstep(.28,1.75,p.y+.15*broken));
-  let rain=lighting.weather.y*smoothstep(.2,.87,n.y);
-  let wet=clamp(wetSand+rain*.63+path*.43*smoothstep(.23,.89,medium),0.0,1.0);
+  // Rain film is applied once in the lighting pass, after the overhead test.
+  let wet=clamp(wetSand+path*.43*smoothstep(.23,.89,medium),0.0,1.0);
   col*=1.0-.33*wet;
   rough=mix(rough,.32,wet);
   var bump=land.bump*total*(.36+.44*stone);

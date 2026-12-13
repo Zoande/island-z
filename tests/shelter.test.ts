@@ -1,5 +1,7 @@
+import {BuildScene} from '../shared/build-scene';
+import type {WorldGenerator} from '../shared/world';
 import {describe,expect,it} from 'vitest';
-import {skyColumn,COVER_HEIGHT,COVER_RADIUS} from '../client/shelter';
+import {listenerCover,skyColumn,COVER_HEIGHT,COVER_RADIUS} from '../client/shelter';
 import {sphereInFrustum} from '../client/culling';
 
 function projected(eye:number[],point:number[]){
@@ -8,6 +10,19 @@ function projected(eye:number[],point:number[]){
   return [x*m[0]+m[12],z*m[9]+m[13],y*m[6]+m[14]];
 }
 describe('cached vertical exposure',()=>{
+  it('rechecks ambient sound when a roof is added or removed above a stationary player',()=>{
+    const world={config:{seed:'shelter',islandSizeMeters:1024},height:()=>0,props:()=>[],surfaceWater:()=>null};
+    const scene=new BuildScene(world as unknown as WorldGenerator);
+    const eye=[0,1.8,0],sample=listenerCover(scene,()=>eye);
+    expect(sample()).toBe(0);
+    scene.add({id:'ceiling',definitionId:'floor-wood',position:[0,3,0],rotation:0,normal:[0,1,0],
+      support:{kind:'terrain'},variant:0});
+    expect(sample()).toBe(1);
+    eye[0]=4;expect(sample()).toBe(0);
+    eye[0]=0;expect(sample()).toBe(1);
+    scene.remove('ceiling');
+    expect(sample()).toBe(0);
+  });
   it('keeps roof samples fixed while walking, including far from the origin',()=>{
     for(const x of [-20000000,0,32000000]){
       const a=[x-3.891,2.1,47.733],b=[x+3.999,7.7,48.33],p=[x+.21,7.21,48-.727];

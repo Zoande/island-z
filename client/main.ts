@@ -1,3 +1,4 @@
+import {listenerCover} from './shelter';
 import {IslandAudio} from './soundscape';
 import {apiURL} from './api';
 import {MultiplayerClient} from './multiplayer';
@@ -137,6 +138,7 @@ async function start() {
     sound.prepare(events.signal);
     if(import.meta.env.DEV)(window as any).__island={renderer:r,camera:c,player:c.character,stream:s,world,descriptor,building:b,multiplayer,inventory,daylight,perf:r.profiler,get failed(){return failed;}};
     let last=performance.now(),lastDraw=last,lastStream=-Infinity,lastUI=0,fps=0,respawns=0,noteUntil=0;
+    const shelter=listenerCover(b.scene,()=>c.position);
     const frame=(now:number)=>{
       if(failed||currentAttempt!==attempt)return;
       try {
@@ -157,7 +159,7 @@ async function start() {
         r.islandAge=network.islandAge;r.daylightHour=daylight.hour(clockNow());r.render(c,s,multiplayer!.worldTime);
         const player=c.character;
         sound.update(player,dt,document.pointerLockElement===canvas&&!document.hidden,
-          Math.max(0,1-Math.abs(world.coastDistance(c.position[0],c.position[2]))/70),r.conditions.wind*.68,r.conditions.rain);
+          Math.max(0,1-Math.abs(world.coastDistance(c.position[0],c.position[2]))/70),r.conditions.wind*.68,r.conditions.rain,shelter);
         if(player.respawns!==respawns){respawns=player.respawns;noteUntil=now+4500;const cause=player.lastDeathCause;get('respawn-note').textContent=`${cause==='drowning'?'Drowned':cause==='fall'?'Fatal fall':cause==='bleeding'?'Bled out':'Fatal injury'} — returned to shore`;}
         if(now>noteUntil)get('respawn-note').textContent='';
         const oxygenMax=player.oxygenCapacity.toFixed(1),oxygen=player.oxygen.toFixed(1);if(vitalsUI.oxygen.getAttribute('aria-valuemax')!==oxygenMax)vitalsUI.oxygen.setAttribute('aria-valuemax',oxygenMax);if(vitalsUI.oxygen.getAttribute('aria-valuenow')!==oxygen)vitalsUI.oxygen.setAttribute('aria-valuenow',oxygen);

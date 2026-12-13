@@ -1,3 +1,4 @@
+import type {BuildScene} from '../shared/build-scene';
 import {frustumPlanes} from './culling';
 
 // A vertical orthographic column around the observer. Use the same rasterized
@@ -36,3 +37,19 @@ fn openSky(position:vec3f,n:vec3f)->f32{
   return mix(visibility,1.0,smoothstep(.64,.99,border));
 }
 `;
+
+// Audio needs a single listener sample, so it does not wait on a GPU readback.
+// Use the gameplay ray, including excavated ceilings and damaged floor panels.
+export function listenerCover(scene:BuildScene,position:()=>ArrayLike<number>){
+  let x=Infinity,y=0,z=0,previous=-1,cover=0;
+  return ()=>{
+    const eye=position();
+    if(previous===scene.revision&&Math.hypot(x-eye[0],y-eye[1],z-eye[2])<.28)return cover;
+    x=eye[0];y=eye[1];z=eye[2];previous=scene.revision;
+    const hit=scene.raycast([x,y,z],[0,1,0],14);
+    if(!hit)cover=0;
+    else if(!hit.solid||hit.solid.prop.kind==='rock'||hit.solid.object)cover=1;
+    else cover=.29;
+    return cover;
+  };
+}
