@@ -41,7 +41,12 @@ export class PlayerCamera {
     },options);
     window.addEventListener('keyup',e=>{if(e.code==='KeyC'&&this.stancePress){const press=this.stancePress;this.cancelStancePress();if(!press.held&&document.pointerLockElement===canvas)this.requestStance(stanceAfterGesture(press.from,false));return;}this.keys.delete(e.code);this.publishInput();},options);
     window.addEventListener('blur',()=>{this.cancelStancePress();this.keys.clear();this.publishInput();},options);
-    document.addEventListener('pointerlockchange',()=>{this.cancelStancePress();this.keys.clear();this.publishInput();},options);
+    document.addEventListener('pointerlockchange',()=>{
+      // pointerLockElement may already be set a task before this event.
+      // Keep input pressed in that gap, but always release it on unlock.
+      if(document.pointerLockElement!==canvas){this.cancelStancePress();this.keys.clear();}
+      this.publishInput();
+    },options);
     document.addEventListener('mousemove',e=>{
       if(document.pointerLockElement!==canvas)return;
       this.yaw+=e.movementX*.002;this.pitch=Math.max(-1.54,Math.min(1.54,this.pitch-e.movementY*.002));this.publishInput();
