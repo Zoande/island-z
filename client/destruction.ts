@@ -1,3 +1,4 @@
+import {hasCargo} from '../shared/storage';
 import {workTool,toolSpecs,swingInterval,terracePlane} from '../shared/tools';
 import {groundLayer} from '../shared/geology';
 import {backfillMaterial,resourceYield} from '../shared/inventory';
@@ -234,6 +235,12 @@ export class DestructionController {
     if(!solid){this.targetContext=this.building.connectionState!=='Connected'?this.building.connectionState==='Connecting'?'Waiting for the world':'Reconnecting':this.repair?'No repair target within 4 m':'No target within 4 m · Right-click gather';return;}
     const rule=destructionRule(solid.prop),name=solid.object?objectDefinition(solid.object.definitionId).label:objectRegistry.get(solid.prop.kind)?.label??(solid.prop.kind==='terrain'?'Ground':solid.prop.kind==='rock'?'Rock':isTree(solid.prop)?'Tree':'Solid');
     const toggle=solid.object&&canToggle(objectDefinition(solid.object.definitionId));
+    if(solid.prop.kind==='sea-chest'&&!this.repair){
+      const count=solid.object?.storage?.slots.filter(Boolean).length??0;
+      this.targetContext='Chest · '+count+'/12 stacks · '+(hit!.distance>3?'Move within 3 m':'E open')+
+        (count?' · Empty before cutting':' · Right-click '+(this.tool==='hands'?'dismantle':'cut'));
+      return;
+    }
     if(solid.prop.kind==='ladder'&&!solid.record&&!this.repair){
       this.targetContext='Ladder · Hold Space up · Shift + Space down';
       return;
@@ -257,6 +264,7 @@ export class DestructionController {
     if(!this.active||document.pointerLockElement!==this.camera.canvas||now-this.lastStroke<(this.repair?DESTRUCTION.intervalMs:swingInterval(this.tool)))return;this.beginStroke();
   }
   async stroke(){if(this.camera.character.effects&&!this.camera.character.effects.rightArmUsable){this.notify('Your injuries prevent using your right hand');return;}const inputStart=performance.now(),scene=this.building.scene,eye=[...this.camera.position]as Point3,direction=this.camera.forward,hit=scene.raycast(eye,direction,DESTRUCTION.reach,this.repair,true);if(!hit?.solid){this.log('no-target',{eye,direction,reach:DESTRUCTION.reach,hit:hit&&{point:hit.point,distance:hit.distance,kind:'terrain'}});this.notify('Aim at ground, solid wood, rock, or a build within 4 m');return;}const solid=hit.solid,rule=destructionRule(solid.prop);this.log('target',{id:solid.id,kind:solid.prop.kind,distance:hit.distance,point:hit.point,revision:scene.edits.get(solid.id)?.revision??0,rule});if(!rule){this.log('not-destructible',{kind:solid.prop.kind});return;}const fill=this.repair&&solid.prop.kind==='terrain';
+    if(hasCargo(solid.object)){this.notify('Empty this chest first');return;}
     if(fill&&!this.fillMaterial){this.notify('Gather dirt or sand to backfill');return;}
     if(this.repair&&!fill&&(!solid.object||!rule.repairable)){this.notify('Aim at a damaged build or a hole');return;}
     const whole=!this.repair&&toolMode(solid.prop,this.tool)==='whole';if(whole&&!this.repair&&!this.dismantleAllowed)return;if(whole&&!this.repair)this.dismantleAllowed=false;if(!this.building.worldIdentity){this.log('server-not-ready');this.notify('Waiting for the world server');return;}

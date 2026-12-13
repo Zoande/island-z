@@ -28,7 +28,12 @@ export class BuildingController {
   private doorBusy=new Set<string>();private interaction:BuildObject|null=null;private interactionSignature='';
   get definitionId(){const stack=this.network?.inventory?.slots[this.selected];return stack&&objectRegistry.has(stack.item)?stack.item:undefined;}
   get selectedStack(){return this.network?.inventory?.slots[this.selected]??null;}
-  get deskTarget(){const hit=this.scene.raycast([...this.camera.position]as [number,number,number],this.camera.forward,3);return hit?.solid?.object?.definitionId==='crafting-desk'?hit.solid.object:undefined;}
+  get stationTarget(){
+    const hit=this.scene.raycast([...this.camera.position]as [number,number,number],this.camera.forward,3);
+    const o=hit?.solid?.object;
+    return o&&(o.definitionId==='crafting-desk'||o.definitionId==='sea-chest')?o:undefined;
+  }
+  get deskTarget(){const o=this.stationTarget;return o?.definitionId==='crafting-desk'?o:undefined;}
   private notice='';private noticeUntil=0;private hudSignature='';private disposed=false;
   constructor(readonly camera:PlayerCamera,world:WorldGenerator,readonly renderer:IslandRenderer,readonly transport:BuildTransport) {
     this.scene=new BuildScene(world);renderer.buildScene=this.scene;this.destruction=new DestructionController(this,camera,renderer,message=>this.notify(message));
@@ -63,7 +68,7 @@ export class BuildingController {
       if(this.preview&&this.connection!=='Connected'){this.preview.valid=false;this.preview.reason=this.connection==='Connecting'?'Connecting building service':this.worldChanged?'World changed · refresh to build':'Building unavailable · retrying';}
     }
     const interactionSignature=`${look}/${this.scene.revision}`;if(interactionSignature!==this.interactionSignature){this.interactionSignature=interactionSignature;this.interaction=null;
-      const interactive=(o:BuildObject)=>o.definitionId==='crafting-desk'||canToggle(objectDefinition(o.definitionId));
+      const interactive=(o:BuildObject)=>o.definitionId==='crafting-desk'||o.definitionId==='sea-chest'||canToggle(objectDefinition(o.definitionId));
       if(this.scene.placed.query(this.camera.position[0],this.camera.position[2],4).some(s=>s.object&&interactive(s.object))){const hit=this.scene.raycast([...this.camera.position]as [number,number,number],this.camera.forward,3);this.interaction=hit?.solid?.object&&interactive(hit.solid.object)?hit.solid.object:null;}
     }
     this.renderer.buildPreview=this.preview?{prop:buildProp(this.preview.object),valid:this.preview.valid,motion:Math.max(0,1-(now-this.lastMotion)/450)}:null;
@@ -74,7 +79,7 @@ export class BuildingController {
     const cells=this.wantedCells().join(',');if(this.network&&!this.network.connected)this.connection='Disconnected';if(!this.polling&&!this.worldChanged&&(cells!==this.lastCellSignature||this.connection!=='Connected'&&now-this.lastPoll>2000))void this.sync();
   }
   private updateHud(now:number) {
-    const id=this.definitionId,notice=now<this.noticeUntil?this.notice:'',desk=this.interaction?.definitionId==='crafting-desk'?'E use crafting desk':'',door=this.interaction?.definitionId==='lantern'?`F ${this.interaction.state?.open?'extinguish':'light'} lantern`:this.interaction&&!desk?`F ${this.interaction.state?.open?'close':'open'} ${objectDefinition(this.interaction.definitionId).label.toLowerCase()}`:'',interaction=desk||door,reason=notice||this.preview?.reason||(!this.worldKey?'Connecting building service':'');
+    const id=this.definitionId,notice=now<this.noticeUntil?this.notice:'',desk=this.interaction?.definitionId==='sea-chest'?'E open chest':this.interaction?.definitionId==='crafting-desk'?'E use crafting desk':'',door=this.interaction?.definitionId==='lantern'?`F ${this.interaction.state?.open?'extinguish':'light'} lantern`:this.interaction&&!desk?`F ${this.interaction.state?.open?'close':'open'} ${objectDefinition(this.interaction.definitionId).label.toLowerCase()}`:'',interaction=desk||door,reason=notice||this.preview?.reason||(!this.worldKey?'Connecting building service':'');
     const target=this.destruction.targetContext,signature=`${this.selected}/${this.selectedStack?.item}/${id}/${reason}/${interaction}/${target}/${this.preview?.valid}/${this.pending.size}/${this.menuOpen}`;if(signature===this.hudSignature)return;this.hudSignature=signature;
     const controls=document.getElementById('build-controls')!;
     let buildControls:string|undefined;

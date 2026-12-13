@@ -120,6 +120,12 @@ async function start() {
     if(useIslandClock)daylight.followIsland(()=>network.islandAge);
     controller.select(network.selectedSlot);
     inventory=new InventoryController(camera,{getInventory:()=>network.inventory,getSelected:()=>controller.selected,select:slot=>controller.select(slot),isConnected:()=>network.connected,
+      getChest:id=>controller.scene.placed.get(id)?.object,
+      transfer:async request=>{
+        const result=await network.command('transfer',request);
+        if(!result.ok)throw Error(result.error??'Could not move that stack');
+        return result;
+      },
       craft:async(recipeId,stationId)=>{const result=await network.command('craft',{requestId:crypto.randomUUID(),recipeId,stationId});if(!result.ok)throw new Error(result.error??'Crafting could not be completed');return result;},
       move:async(from,to)=>{const result=await network.command('move',{requestId:crypto.randomUUID(),from,to});if(!result.ok)throw new Error(result.error??'Items could not be moved');return result;},
       bandage:async(part,from)=>{const result=await network.command('bandage',{requestId:crypto.randomUUID(),part,from});if(!result.ok)throw new Error(result.error??'Treatment could not be completed');return {ok:true};},
@@ -174,7 +180,10 @@ async function start() {
   }catch(error){if(currentAttempt===attempt)fail(error instanceof Error?error.message:String(error));}
 }
 get('retry').addEventListener('click',()=>void start(),{signal:events.signal});
-window.addEventListener('keydown',e=>{if(e.code!=='KeyE'||e.repeat||!inventory||failed)return;const target=e.target as HTMLElement;if(target.matches('input,textarea,select,[contenteditable="true"]'))return;e.preventDefault();if(inventory.isOpen)inventory.close();else inventory.open(building?.deskTarget?.id);},{signal:events.signal});
+window.addEventListener('keydown',e=>{if(e.code!=='KeyE'||e.repeat||!inventory||failed)return;const target=e.target as HTMLElement;if(target.matches('input,textarea,select,[contenteditable="true"]'))return;e.preventDefault();if(inventory.isOpen)inventory.close();else {
+  const target=building?.stationTarget;
+  inventory.open(target?.definitionId==='crafting-desk'?target.id:undefined,target?.definitionId==='sea-chest'?target.id:undefined);
+}},{signal:events.signal});
 document.querySelector('.panel-head')!.addEventListener('click',()=>{
   const collapsed=document.querySelector('.panel')!.classList.toggle('collapsed');
   document.querySelector('.panel-head')!.setAttribute('aria-expanded',String(!collapsed));get('collapse').textContent=collapsed?'+':'−';

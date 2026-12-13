@@ -304,3 +304,14 @@ kbd { flex: 0 0 62px; min-width: 62px; padding: 3px 5px; margin: 0; text-align: 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+.chest-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.chest-grid .inventory-slot{aspect-ratio:.96;overflow:hidden;padding:7px}
+.chest-grid .inventory-item-icon{width:31px;height:31px}
+.chest-grid .inventory-item-count{top:5px;bottom:auto;color:#f4dfad}
+.chest-grid .inventory-slot-number{color:#8e9b91}
+.chest-grid .occupied{background:linear-gradient(148deg,#eec57d1f,#eec57d08);border-color:#e4c18c40}
+.chest-grid .occupied:hover{border-color:#f8cc85aa}
+.chest-quantity{display:flex;gap:4px;margin-top:13px;font-size:11px}
+.chest-quantity button{flex:1;padding:9px 3px;border:1px solid #c3d0bf38;background:#ffffff04;color:#abbfb1;border-radius:6px;cursor:pointer}
+.chest-quantity [aria-pressed=true]{color:#ffe7c0;background:#f2c07a19;border-color:#efc88677}
+.chest-away{font-size:13px;color:#dab68c}
