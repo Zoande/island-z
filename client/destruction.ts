@@ -234,6 +234,10 @@ export class DestructionController {
     if(!solid){this.targetContext=this.building.connectionState!=='Connected'?this.building.connectionState==='Connecting'?'Waiting for the world':'Reconnecting':this.repair?'No repair target within 4 m':'No target within 4 m · Right-click gather';return;}
     const rule=destructionRule(solid.prop),name=solid.object?objectDefinition(solid.object.definitionId).label:objectRegistry.get(solid.prop.kind)?.label??(solid.prop.kind==='terrain'?'Ground':solid.prop.kind==='rock'?'Rock':isTree(solid.prop)?'Tree':'Solid');
     const toggle=solid.object&&canToggle(objectDefinition(solid.object.definitionId));
+    if(solid.prop.kind==='ladder'&&!solid.record&&!this.repair){
+      this.targetContext='Ladder · Hold Space up · Shift + Space down';
+      return;
+    }
     if(solid.prop.kind==='terrain'&&effects.rightArmUsable&&this.building.connectionState==='Connected'){
       const field=solid.record?.source.primitives[0],p=solid.prop;
       const layer=field?.type==='heightfield'?groundLayer(field,hit!.point[0]-p.x,hit!.point[1]-p.y,hit!.point[2]-p.z).name:'Ground';

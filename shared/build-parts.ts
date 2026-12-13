@@ -26,7 +26,7 @@ export function boxColliders(prop:Prop):CharacterCollider[]|undefined {
   const definition=objectRegistry.get(prop.kind),boxes=objectBoxes(prop);
   if(!boxes)return;
   const q=orientation(prop.normal??[0,1,0],prop.rotation);
-  return boxes.map(({center,size,incline})=>{
+  const colliders=boxes.map<CharacterCollider>(({center,size,incline})=>{
     const [x,y,z]=rotate(center.map(v=>v*prop.scale)as Point3,q);
     const [w,h,d]=size.map(v=>v*prop.scale*.5);
     if(!incline&&!(definition?.family==='floor'&&!definition.boxes)){
@@ -46,4 +46,8 @@ export function boxColliders(prop:Prop):CharacterCollider[]|undefined {
       radius:Math.hypot(halfWidth,halfDepth),wall:{halfWidth,halfDepth,yaw},
       floorPlane:{normal,point,xAxis,zAxis,halfWidth:w,halfDepth:d,thickness:h*2}};
   });
+  if(definition?.frame==='ladder'&&colliders.length){
+    colliders[0].ladder={x:prop.x,z:prop.z,yaw:prop.rotation,top:prop.y,bottom:prop.y-2.7};
+  }
+  return colliders;
 }

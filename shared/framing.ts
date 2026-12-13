@@ -4,6 +4,7 @@ import type {JoineryKit} from './joinery';
  * Posts extend below y = 0 and never stamp the soil. */
 export const deckClearance=.64,postDepth=1.44;
 export const construction=[
+  {id:'ladder',label:'Ash ladder',fit:'ladder',wood:5,station:'hand'},
   {id:'porch-steps',label:'Porch steps',fit:'steps',wood:4,station:'hand'},
   {id:'stairs',label:'Loft staircase',fit:'stairs',wood:9,station:'desk'},
   {id:'roof-cedar',label:'Cedar shingle roof',fit:'ridge',wood:10,station:'desk'},
@@ -22,6 +23,7 @@ const sides=[-1,1];
 export function registerFrames(kit:(id:string)=>JoineryKit){
   roofKit(kit);
   registerStairs(kit);
+  registerLadder(kit);
   {
     const {board,pin,incline}=kit('stilt-deck');
     // Continuous plank bed. Individual top planks share the tongue.
@@ -154,5 +156,21 @@ function registerStairs(kit:(id:string)=>JoineryKit){
       }
       incline(0,angle,x,-step*(count-1)/2+.821,length/2,.116,.107,Math.hypot(length-.11,height-.10),honey,.014);
     }
+  }
+}
+
+function registerLadder(kit:(id:string)=>JoineryKit){
+  const {board,pin}=kit('ladder');
+  for(const sign of sides){
+    const x=sign*.347;
+    board(x,-1.45,0,.097,2.48,.104,dark,.011);
+    board(x,-.265,-.067,.116,.122,.201,'iron');
+    board(x,-.296,0,.121,.078,.115,honey,.006,true);
+    board(x,-2.564,0,.113,.087,.123,'iron',.007,true);
+  }
+  for(let i=0;i<9;i++){
+    const y=-.329-i*.274;
+    pin(0,y,.003,.045,.749,0,wood,false);
+    for(const sign of sides)pin(sign*.39,y,.003,.018,.02,0,'brass');
   }
 }

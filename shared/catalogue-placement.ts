@@ -78,7 +78,7 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
       if(pairHit(frame,child))return fail('opening','The opening does not fit this wall');
       if(scene.placed.query(parent.position[0],parent.position[2],3).some(solid=>solid.object?.support.kind==='wall'&&solid.object.support.id===parent.id&&solid.object.support.socket==='mount'&&Math.abs((solid.prop.x-parent.position[0])*c-(solid.prop.z-parent.position[2])*s)<o.width/2+.15&&solid.collider.top>object.position[1]&&solid.collider.bottom<object.position[1]+o.height))return fail('overlap','The opening would remove a torch support');
     }
-  }else if(d.frame==='steps'||d.frame==='stairs'){
+  }else if(d.frame==='steps'||d.frame==='stairs'||d.frame==='ladder'){
     anchor=hit.solid;
     const parent=anchor?.object,pd=parent&&objectDefinition(parent.definitionId);
     if(!parent||!pd?.slab||pd.family==='roof'&&pd.frame||parent.normal[1]<.99999)
@@ -90,11 +90,24 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
     const outX=Math.sin(object.rotation),outZ=Math.cos(object.rotation),top=y+pd.slab.height;
     object.position=[x+outX*1.5,top,z+outZ*1.5];
     object.support={kind:pd.family as 'floor'|'roof',id:parent.id,socket};
-    const {height,length,count}=flightDimensions(d.frame==='stairs');
-    const ground=scene.standingHeight(x+(1.5+length)*outX,z+(1.5+length)*outZ,top-height);
-    const first=top-height+height/count;
-    if(ground>first+.13||first-ground>.28)return fail('support',d.frame==='stairs'?
-      'Use a full storey between landings':'The bottom step must meet the ground');
+    if(d.frame==='ladder'){
+      const hatch=pd.frame==='hatch';
+      if(hatch){
+        // The rear jamb carries two short brackets below the sliding lid.
+        object.rotation=parent.rotation;
+        object.support.socket='opening';
+      }
+      const offset=hatch?-.477:1.591;
+      object.position=[x+Math.sin(object.rotation)*offset,top,z+Math.cos(object.rotation)*offset];
+      if(scene.groundSurface(object.position[0],object.position[2],top).height>top-2.37)
+        return fail('ground','Leave a full storey below the ladder');
+    }else{
+      const {height,length,count}=flightDimensions(d.frame==='stairs');
+      const ground=scene.standingHeight(x+(1.5+length)*outX,z+(1.5+length)*outZ,top-height);
+      const first=top-height+height/count;
+      if(ground>first+.13||first-ground>.28)return fail('support',d.frame==='stairs'?
+        'Use a full storey between landings':'The bottom step must meet the ground');
+    }
   }else if(d.frame==='gable'){
     anchor=hit.solid;
     const parent=anchor?.object,h=parent&&headerHeight(parent);

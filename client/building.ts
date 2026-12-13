@@ -79,6 +79,7 @@ export class BuildingController {
     const controls=document.getElementById('build-controls')!;
     let buildControls:string|undefined;
     if(id){buildControls=tiltable(id)?'Click place · T tilt 5° · Wheel tilt 1°':'Click place · Wheel fine rotate · T turn 90°';
+      if(id==='ladder')buildControls='Click attach · aim at an upper floor or hatch';
       if(id==='porch-steps'||id==='stairs')buildControls='Click attach · aim at the top landing';
       if(objectDefinition(id).attachment)buildControls='Click attach · alignment follows the wall';
       if(this.preview?.object.support.kind==='wall'&&this.preview.object.support.socket==='top')buildControls=id==='roof-cedar'?'Click place · T side · T twice turn ridge':objectDefinition(id).family==='roof'?'Click place · T switch roof side':tiltable(id)?'Click connect · T / Wheel tilt':'Click stack · follows wall below';}

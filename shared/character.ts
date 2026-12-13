@@ -6,7 +6,8 @@ import {healthyBody,cloneBodyHealth,applyDamage,advanceHealth,deriveHealthEffect
 export type CharacterStance='stand'|'crouch'|'crawl';
 export interface CharacterInput { x:number; z:number; sprint:boolean; jump:boolean;swimVector?:[number,number,number]; slot?:number; stance?:CharacterStance }
 export interface CharacterWater {level:number;kind:'ocean'|'lake'|'river';offshoreMeters?:number}
-export interface CharacterCollider { x:number; z:number; radius:number; bottom:number; top:number; kind:'tree'|'bush'|'rock'|'wall'|'floor'|'fixture'|'player';rock?:RockCollisionShape;wall?:{halfWidth:number;halfDepth:number;yaw:number};floorPlane?:{normal:Point3;point:Point3;xAxis:Point3;zAxis:Point3;halfWidth:number;halfDepth:number;thickness:number} }
+export interface Ladder {x:number; z:number; yaw:number; top:number; bottom:number}
+export interface CharacterCollider { ladder?:Ladder; x:number; z:number; radius:number; bottom:number; top:number; kind:'tree'|'bush'|'rock'|'wall'|'floor'|'fixture'|'player';rock?:RockCollisionShape;wall?:{halfWidth:number;halfDepth:number;yaw:number};floorPlane?:{normal:Point3;point:Point3;xAxis:Point3;zAxis:Point3;halfWidth:number;halfDepth:number;thickness:number} }
 export interface CharacterEnvironment {
   surface(x:number,z:number,feetY?:number):MeshSurface|null;
   colliders(x:number,z:number):readonly CharacterCollider[];
@@ -212,10 +213,47 @@ export class Character {
     }
     return [x,z];
   }
+  /** Ladder movement uses the same fixed-step input in prediction and replay.
+   * Space grips. Shift reverses the direction. At the top, guide the capsule
+   * onto the landing, using the ordinary sweep and ceiling checks throughout. */
+  private climb(dt:number,down:boolean,colliders:readonly CharacterCollider[]){
+    const [x,y,z]=this.feet;
+    for(const {ladder:l} of colliders){
+      if(!l||y<l.bottom-.28||y>l.top+.035)continue;
+      const c=Math.cos(l.yaw),s=Math.sin(l.yaw);
+      const across=(x-l.x)*c-(z-l.z)*s,out=(x-l.x)*s+(z-l.z)*c;
+      if(Math.abs(across)>.382||out<.055||out>.701)continue;
+      if(this.crawling||!this.effects.canWalk||this.exhausted)return false;
+      const over=y>=l.top-.0001;
+      const landing=over&&!down;
+      const reach=landing?-.18:.425;
+      const dx=-across*c+(reach-out)*s,dz=across*s+(reach-out)*c;
+      const t=Math.min(1,dt*2.7/Math.max(.0001,Math.hypot(dx,dz)));
+      const [nx,nz]=this.sweep(x,z,dx*t,dz*t,colliders);
+      const ground=this.support(nx,nz,colliders);
+      if(!ground)return false;
+      let ny=Math.min(l.top,y+(down?-2.65:2.45)*dt);
+      // Move over the opening before descending from the rim.
+      if(down&&out<.384&&over)ny=l.top;
+      if(ground.height>ny&&ground.height<=y+CHARACTER.stepHeight)ny=ground.height;
+      ny=this.ceiling(nx,nz,y,ny,colliders);
+      const solid=this.environment.solidMovement?.([x,y,z],[nx-x,ny-y,nz-z],CHARACTER.radius,this.height,0,0);
+      this.feet.set(solid?.feet??[nx,ny,nz]);
+      this.velocity.fill(0);
+      this.grounded=!!solid?.grounded||Math.abs(this.feet[1]-ground.height)<.002;
+      this.swimming=this.swimActive=this.sprinting=this.inBush=false;
+      this.accelerating=!this.grounded;
+      this.jumpBuffer=this.coyote=0;
+      this.fallStartY=this.fallStartX=this.fallStartZ=undefined;
+      return true;
+    }
+    return false;
+  }
   private step(dt:number,input:CharacterInput,firstColliders?:readonly CharacterCollider[],firstSupport?:MeshSurface) {
     if(this.health.head.hp<=0||this.health.chest.hp<=0){this.velocity.fill(0);return;}
     const [x,y,z]=this.feet,colliders=firstColliders??this.environment.colliders(x,z);
     const oldGround=firstSupport??this.support(x,z,colliders);if(!oldGround)return;
+    if(input.jump&&this.climb(dt,input.sprint,colliders))return;
     const wasGrounded=this.grounded,fallStart=this.fallStartY;
     const water=this.environment.water?.(x,z);
     this.swimming=!!water&&water.level-oldGround.height>this.eyeHeight-.15&&water.level-y>this.height*.5;

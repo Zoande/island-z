@@ -65,3 +65,35 @@ it('sweeps the actual hinge path against nearby players between both endpoints',
   expect(doorChange(s,request).ok).toBe(true);
   expect(doorChange(s,request,[[.17,0,.72]])).toMatchObject({ok:false,code:'blocked'});
 });
+
+it.each([0,Math.PI/2])('climbs through a sliding hatch at yaw %f and steps back down in replay',yaw=>{
+  const s=yard(),hatch=base('loft-hatch',[0,2.5,0]);
+  hatch.rotation=yaw;hatch.state={open:false};s.add(hatch);
+  const c=Math.cos(yaw),a=Math.sin(yaw);
+  const placed=solvePlacement(s,{requestId:crypto.randomUUID(),definitionId:'ladder',variant:0,rotation:0,
+    eye:[0,1.968,0],feet:[0,0,0],standing:true,direction:[0,1,0]});
+  expect(placed.valid,placed.reason).toBe(true);
+  s.add(placed.object);
+  const make=()=>new Character({surface:(x,z)=>s.terrain(x,z),colliders:(x,z)=>s.colliders(x,z)});
+  const player=make();
+  player.spawn(0,0,0);
+  const grip={...idleInput,jump:true};
+  for(let i=0;i<80;i++)player.update(1/120,grip);
+  expect(player.feet[1]).toBeLessThan(.45);
+  const change=doorChange(s,toggle(hatch,[0,1.96,0],[0,1,0]));
+  if(!change.ok)throw Error(change.error);
+  s.add(change.object);
+  for(let i=0;i<59;i++)player.update(1/120,grip);
+  expect(player.feet[1]).toBeGreaterThan(1.4);
+  const replay=make();replay.restore(player.capture());
+  for(let i=0;i<130;i++){
+    player.update(1/120,grip);replay.update(1/120,grip);
+  }
+  expect(player.feet[1]).toBeCloseTo(2.7);
+  expect(player.grounded).toBe(true);
+  expect(replay.capture()).toEqual(player.capture());
+  player.spawn(-.30*a,2.7,-.30*c);
+  for(let i=0;i<170;i++)player.update(1/120,{...grip,sprint:true});
+  expect(player.feet[1]).toBeCloseTo(0);
+  expect(player.grounded).toBe(true);
+});
