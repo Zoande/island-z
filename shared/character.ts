@@ -126,11 +126,15 @@ export class Character {
     for(const collider of colliders)if(collider.floorPlane) {const f=collider.floorPlane,dx=x-f.point[0],dz=z-f.point[2],dy=this.feet[1]-f.point[1],alongX=dx*f.xAxis[0]+dy*f.xAxis[1]+dz*f.xAxis[2],alongZ=dx*f.zAxis[0]+dy*f.zAxis[1]+dz*f.zAxis[2];if(Math.abs(alongX)<=f.halfWidth+CHARACTER.radius&&Math.abs(alongZ)<=f.halfDepth+CHARACTER.radius){const plane=f.point[1]-(f.normal[0]*dx+f.normal[2]*dz)/f.normal[1];if(plane>height&&plane<=this.feet[1]+CHARACTER.stepHeight){height=plane;normal=f.normal;}}}
     return {height,normal};
   }
-  update(dt:number,input:CharacterInput) {
+  // A late movement sample may replace an idle tick whose health clock
+  // already ran. Charge exertion, but never age an injury or regenerate twice.
+  update(dt:number,input:CharacterInput,timing:'normal'|'late'='normal') {
     if(!Number.isFinite(dt)||dt<=0)return;if(input.stance!==undefined)this.setStanceIntent(input.stance);this.refreshHealthEffects();
     const firstColliders=this.environment.colliders(this.feet[0],this.feet[2]),initialY=this.feet[1];
     const support=this.support(this.feet[0],this.feet[2],firstColliders);
-    if(!support) {this.jumpHeld=input.jump;this.accumulator+=Math.min(.1,dt);while(this.accumulator+1e-10>=CHARACTER.timestep){this.accumulator-=CHARACTER.timestep;this.updateSubmersion();this.updateVitals(CHARACTER.timestep,input);}return;}
+    if(!support) {this.jumpHeld=input.jump;this.accumulator+=Math.min(.1,dt);while(this.accumulator+1e-10>=CHARACTER.timestep){this.accumulator-=CHARACTER.timestep;this.updateSubmersion();
+      if(timing==='late')this.updateStamina(CHARACTER.timestep,input,false);
+      else this.updateVitals(CHARACTER.timestep,input);}return;}
     if(!this.ready) {
       if(this.feet[1]<=support.height+CHARACTER.stepHeight){this.feet[1]=support.height;this.grounded=support.normal[1]>=CHARACTER.slopeCos;}
       this.ready=true;
@@ -142,7 +146,9 @@ export class Character {
       this.accumulator-=CHARACTER.timestep;
       this.step(CHARACTER.timestep,input,first?firstColliders:undefined,first&&initialY===this.feet[1]?support:undefined);
       first=false;
-      this.updateSubmersion();this.updateVitals(CHARACTER.timestep,input);
+      this.updateSubmersion();
+      if(timing==='late')this.updateStamina(CHARACTER.timestep,input,false);
+      else this.updateVitals(CHARACTER.timestep,input);
     }
 
   }
@@ -161,10 +167,14 @@ export class Character {
     if(this.checkDeath())return;
     const resting=this.grounded&&!this.swimming&&!input.jump&&!input.x&&!input.z?this.resting:undefined;
     this.health=advanceHealth(this.health,dt,{recovery:resting==='lie'?2:1,allowNaturalHealing:!(this.underwater&&this.oxygen<=1e-8)});this.refreshHealthEffects();if(this.checkDeath())return;
+    this.updateStamina(dt,input,true);
+  }
+  private updateStamina(dt:number,input:CharacterInput,recover:boolean){
+    const resting=input.jump||input.x||input.z?undefined:this.resting;
     const exerting=this.swimming?this.swimActive:input.sprint&&Math.hypot(input.x,input.z)>.01||this.accelerating;
     const drain=this.swimming?(this.waterKind==='ocean'?CHARACTER.oceanSwimDrain:CHARACTER.swimDrain):input.sprint&&Math.hypot(input.x,input.z)>.01?CHARACTER.sprintDrain:CHARACTER.accelerationDrain;
     if(exerting)this.stamina=Math.max(0,this.stamina-drain*dt);
-    else if(this.swimming||this.grounded)this.stamina=Math.min(CHARACTER.staminaCapacity,this.stamina+dt*(this.swimming?CHARACTER.waterRecovery:resting==='lie'?4.8:resting==='sit'?2.6:CHARACTER.walkRecovery));
+    else if(recover&&(this.swimming||this.grounded))this.stamina=Math.min(CHARACTER.staminaCapacity,this.stamina+dt*(this.swimming?CHARACTER.waterRecovery:resting==='lie'?4.8:resting==='sit'?2.6:CHARACTER.walkRecovery));
     if(this.stamina<=0)this.exhausted=true;
     else if(this.stamina>=15)this.exhausted=false;
   }

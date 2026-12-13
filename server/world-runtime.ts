@@ -13,7 +13,7 @@ import {Character,CHARACTER,idleInput} from '../shared/character';
 import {SimulationEnvironment} from '../shared/simulation';
 import {initializePhysics} from '../shared/solid-physics';
 import {worldSpawn,safeSpawn} from '../shared/spawn';
-import {separatePlayers} from '../shared/player-contact';
+import {separatePlayers,separateSortedPlayers} from '../shared/player-contact';
 import {PROTOCOL_VERSION,WORLD_HZ,SNAPSHOT_HZ,packPose,validLook,INTEREST_CELL,validInput,validCharacterState,validCell,type InputStep} from '../shared/network';
 import {buildCell,validBuildObject,type BuildObject} from '../shared/object-registry';
 import {INVENTORY_SLOTS,emptyInventory,validateInventory,normalizeInventory,collectResource,consumeItem,consumeFromSlot,craftRecipe,moveInventory,recipesList,resourceYield,backfillMaterial,type InventoryState} from '../shared/inventory';
@@ -23,7 +23,7 @@ import type {WorldPatch} from '../shared/destruction';
 import {solidCells} from '../shared/destruction';
 import {applyBandage,deriveHealthEffects,BODY_PARTS,type BodyPart} from '../shared/health';
 type PlayerRecord={id:string;nickname:string;state:ReturnType<Character['capture']>;selectedSlot?:number};
-type Session={compact:boolean;seat?:Seat;look?:number;swing?:number;id:string;nickname:string;character:Character;environment:SimulationEnvironment;inventory:InventoryState;selectedSlot:number;lastMovementInput:InputStep['input'];inputs:InputStep[];ack:number;received:number;cells:Set<string>;generation:number;pending:number;lastInput:number;lastInputReceivedAt:number;commands:Promise<void>;leaving:boolean;resumeToken?:string};
+type Session={compact:boolean;seat?:Seat;look?:number;swing?:number;id:string;nickname:string;character:Character;environment:SimulationEnvironment;inventory:InventoryState;selectedSlot:number;lastMovementInput:InputStep['input'];inputs:InputStep[];ack:number;received:number;cells:Set<string>;generation:number;pending:number;inputClockMs:number;lastInputReceivedAt:number;commands:Promise<void>;leaving:boolean;resumeToken?:string};
 type Recovery={token:string;id:string;worldKey:string;epoch:string;created:number;receivedAt:number;state:ReturnType<Character['capture']>;selectedSlot:number;ack:number;received:number;pending:InputStep[]};
 function sameInputStep(a:InputStep,b:InputStep){const x=a.input,y=b.input;return a.seq===b.seq&&x.x===y.x&&x.z===y.z&&x.sprint===y.sprint&&x.jump===y.jump&&x.slot===y.slot&&x.stance===y.stance&&(x.swimVector===undefined?y.swimVector===undefined:Array.isArray(y.swimVector)&&x.swimVector.every((v,i)=>v===y.swimVector![i]));}
 export class WorldRuntime {
@@ -84,7 +84,7 @@ export class WorldRuntime {
     const elapsed=Math.max(0,Math.min(2000+4*(1000/120),now-r.receivedAt)),offlineCount=Math.max(0,(unacked.at(-1)?.seq??r.received)-r.received);if(offlineCount>Math.floor(elapsed*120/1000)+3){acceptedResume=false;resumeReason='elapsed-budget';}else{replaySteps=unacked;resumeReason='accepted';}}}else if(resume&&submitted.length>360)resumeReason='input-limit';
   const environment:SimulationEnvironment=new SimulationEnvironment(this.builds.scene,m.identity,()=>this.playerIndex.query(character.feet[0],character.feet[2],16).map(s=>({id:s.id,feet:s.character.feet})),()=>this.simulationTime),character:Character=new Character(environment),saved=this.remembered.get(m.identity),spawn=acceptedResume?resume!.state.feet:saved?.state.feet??worldSpawn(this.builds.scene);await this.edits.prepareNearby(spawn[0],spawn[2]);if(this.closing||[...this.sessions.values()].some(s=>s.id===m.identity)){environment.dispose();throw new Error(this.closing?'Server shutting down':'This browser identity is already connected');}character.spawn(...safeSpawn(this.builds.scene,spawn,[...this.sessions.values()].map(s=>[...s.character.feet]as Point3),!!saved));
   if(acceptedResume)character.restore(resume!.state);else if(saved){const feet=[...character.feet]as Point3;character.restore({...saved.state,feet,velocity:[0,0,0],accumulator:0,jumpHeld:false,jumpBuffer:0,coyote:0,ready:false});}
-  const resumeToken=this.antiCheatEnabled?randomUUID():undefined,s:Session={compact:m.compact===true,id:m.identity,nickname:m.nickname.trim(),character,environment,inventory:normalizeInventory(this.inventories.get(m.identity)??emptyInventory()),selectedSlot:acceptedResume?resume!.selectedSlot??saved?.selectedSlot??0:saved?.selectedSlot??0,lastMovementInput:replaySteps.at(-1)?.input??idleInput,inputs:[],ack:acceptedResume?replaySteps.at(-1)?.seq??resume!.ack:0,received:acceptedResume?replaySteps.at(-1)?.seq??resume!.received:0,cells:new Set(),generation:0,pending:0,lastInput:this.tick,lastInputReceivedAt:now,commands:Promise.resolve(),leaving:false,resumeToken};this.inventories.set(s.id,s.inventory);this.equipHands(s);if(resume) this.recoveries.delete(resume.token);for(const [token,r]of this.recoveries)if(r.id===m.identity)this.recoveries.delete(token);this.sessions.set(connection,s);this.playerIndex.insert(s.id,s,character.feet[0],character.feet[2],CHARACTER.radius);await this.edits.prepareNearby(character.feet[0],character.feet[2]);for(const r of this.builds.scene.edits.values()){const c=this.edits.collision(r.id);if(c&&!r.removed)environment.install(r,c.boxes);}
+  const resumeToken=this.antiCheatEnabled?randomUUID():undefined,s:Session={compact:m.compact===true,id:m.identity,nickname:m.nickname.trim(),character,environment,inventory:normalizeInventory(this.inventories.get(m.identity)??emptyInventory()),selectedSlot:acceptedResume?resume!.selectedSlot??saved?.selectedSlot??0:saved?.selectedSlot??0,lastMovementInput:replaySteps.at(-1)?.input??idleInput,inputs:[],ack:acceptedResume?replaySteps.at(-1)?.seq??resume!.ack:0,received:acceptedResume?replaySteps.at(-1)?.seq??resume!.received:0,cells:new Set(),generation:0,pending:0,inputClockMs:now,lastInputReceivedAt:now,commands:Promise.resolve(),leaving:false,resumeToken};this.inventories.set(s.id,s.inventory);this.equipHands(s);if(resume) this.recoveries.delete(resume.token);for(const [token,r]of this.recoveries)if(r.id===m.identity)this.recoveries.delete(token);this.sessions.set(connection,s);this.playerIndex.insert(s.id,s,character.feet[0],character.feet[2],CHARACTER.radius);await this.edits.prepareNearby(character.feet[0],character.feet[2]);for(const r of this.builds.scene.edits.values()){const c=this.edits.collision(r.id);if(c&&!r.removed)environment.install(r,c.boxes);}
   if(acceptedResume){const replaySessions=[...this.sessions.values()],byId=new Map(replaySessions.map(p=>[p.id,p]));for(const step of replaySteps){if(step.input.slot!==undefined)s.selectedSlot=step.input.slot;if(step.input.stance!==undefined)character.setStanceIntent(step.input.stance);s.lastMovementInput=step.input;this.equipHands(s);character.update(CHARACTER.timestep,step.input);separatePlayers(replaySessions.map(p=>({id:p.id,feet:p.character.feet,velocity:p.character.velocity})),(id,delta)=>byId.get(id)!.character.contact(delta));this.playerIndex.insert(s.id,s,character.feet[0],character.feet[2],CHARACTER.radius);this.edits.updateActor(s.id,[...character.feet]as Point3);}}
   this.emit(connection,{type:'welcome',islandAgeAtStart:this.islandAgeAtStart,epoch:this.epoch,version:PROTOCOL_VERSION,worldKey:this.builds.worldKey,tick:this.tick,time:this.time(),id:s.id,state:character.capture(),inventory:s.inventory,selectedSlot:s.selectedSlot,ack:s.ack,resumeToken,resumeAccepted:acceptedResume,resumeInputCount:replaySteps.length,resumeReason,antiCheatEnabled:this.antiCheatEnabled});
  }
@@ -108,7 +108,7 @@ export class WorldRuntime {
    s.ack=stateSeq;this.playerIndex.insert(s.id,s,s.character.feet[0],s.character.feet[2],CHARACTER.radius);this.edits.updateActor(s.id,[...s.character.feet]as Point3);
    if(incoming.respawns!==owned.respawns)this.emit(connection,{type:'health',state:s.character.capture(),health:s.character.health,ack:s.ack,time:this.time(),tick:this.tick,reason:'respawn'});
   }
-  s.lastInput=this.tick;s.lastInputReceivedAt=performance.now();
+  s.lastInputReceivedAt=performance.now();
  }
  subscribe(connection:string,cells:unknown,generation:number){const s=this.sessions.get(connection);if(!s||!Array.isArray(cells)||cells.length>512||cells.some(c=>!validCell(c))||!Number.isSafeInteger(generation)||generation<=s.generation)throw new Error('Invalid subscription');const [x,,z]=s.character.feet;for(const cell of cells){const [cx,cz]=cell.split(':').map(Number);if(Math.hypot((cx+.5)*512-x,(cz+.5)*512-z)>5500)throw new Error('Subscription is too distant');}s.cells=new Set(cells);s.generation=generation;return {generation,tick:this.tick};}
  async baseline(connection:string,cells:string[],generation:number){const s=this.sessions.get(connection);const current=()=>s&&this.sessions.get(connection)===s&&generation===s.generation&&!cells.some(c=>!s.cells.has(c));if(!current())throw new Error('Obsolete region request');await this.edits.hydrateCells(cells);await this.edits.prepareNearby(s!.character.feet[0],s!.character.feet[2]);if(!current())throw new Error('Obsolete region request');const patch=this.edits.snapshot(cells);
@@ -231,26 +231,38 @@ export class WorldRuntime {
    const sessions=[...this.sessions].sort((a,b)=>a[1].id.localeCompare(b[1].id));
    const bodies=sessions.map(([,s])=>({id:s.id,feet:s.character.feet,velocity:s.character.velocity}));
    const byId=new Map(sessions.map(([,s])=>[s.id,s.character]));
-   for(let step=0;step<4;step++){
-     this.simulationTime=(this.tick-1)/WORLD_HZ+step*CHARACTER.timestep;
+   // The client and server both run at 120 Hz, so an input burst otherwise
+   // sits in the queue forever. Spend only elapsed, unconsumed wall time.
+   // Cap credit at 250 ms and at two extra movement steps per 30 Hz tick.
+   const inputMs=CHARACTER.timestep*1000;
+   const dueBy=now-this.accumulator*1000;
+   const steps=this.antiCheatEnabled?6:4;
+   for(let step=0;step<steps;step++){
+     const late=step>=4;
+     let moved=false;
+     this.simulationTime=(this.tick-1)/WORLD_HZ+Math.min(3,step)*CHARACTER.timestep;
      for(const [connection,s]of sessions){
        let control=s.lastMovementInput;
        if(this.antiCheatEnabled){
+         if(late&&(s.inputs.length<=1||s.inputClockMs+inputMs>dueBy))continue;
          const input=s.inputs.shift();
          if(input){
+           s.inputClockMs=Math.max(dueBy-250,s.inputClockMs)+inputMs;
            s.ack=input.seq;
            if(input.input.slot!==undefined)s.selectedSlot=input.input.slot;
            this.equipHands(s);
          }
          control=input?.input??idleInput;
        }
+       moved=true;
        if(s.seat)this.keepSeat(connection,s,control);
-       if(this.antiCheatEnabled)s.character.update(CHARACTER.timestep,control);
+       if(this.antiCheatEnabled)s.character.update(CHARACTER.timestep,control,late?'late':'normal');
        else s.character.advanceVitals(CHARACTER.timestep,control);
        this.playerIndex.insert(s.id,s,s.character.feet[0],s.character.feet[2],CHARACTER.radius);
        this.edits.updateActor(s.id,[...s.character.feet]as Point3);
      }
-     if(this.antiCheatEnabled&&bodies.length>1)separatePlayers(bodies,(id,delta)=>byId.get(id)!.contact(delta));
+     if(!moved)break;
+     if(this.antiCheatEnabled&&bodies.length>1)separateSortedPlayers(bodies,(id,delta)=>byId.get(id)!.contact(delta));
    }
    this.falling?.advance(1/WORLD_HZ);this.snapshot+=1/WORLD_HZ;if(this.snapshot>=1/SNAPSHOT_HZ){
     this.snapshot-=1/SNAPSHOT_HZ;
