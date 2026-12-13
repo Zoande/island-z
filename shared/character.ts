@@ -32,12 +32,14 @@ export function characterInput(keys:ReadonlySet<string>,yaw:number,pitch=0):Char
     sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),jump:keys.has('Space'),
     swimVector:[Math.sin(yaw)*Math.cos(pitch)*forward+Math.cos(yaw)*right,Math.sin(pitch)*forward,-Math.cos(yaw)*Math.cos(pitch)*forward+Math.sin(yaw)*right]};
 }
-/** Placeholder standing capsule, represented by its feet. Fixed simulation steps
+/** Standing collision capsule, represented by its feet. Fixed simulation steps
  * keep collisions stable across frame rates; no browser or GPU dependencies. */
 export class Character {
   readonly feet=new Float64Array(3);
   readonly velocity=new Float64Array(3);
   grounded=false; inBush=false; ready=false;
+  // A session owns this transient activity. Never save a claim to furniture.
+  resting?:'sit'|'lie';
   swimming=false;underwater=false;sprinting=false;accelerating=false;exhausted=false;
   oxygen=CHARACTER.oxygenSeconds;oxygenDrainRate=1;stamina=CHARACTER.staminaCapacity;waterLevel:number|null=null;respawns=0;
   private home?:[number,number,number];private swimActive=false;private waterKind:CharacterWater['kind']='ocean';
@@ -84,6 +86,7 @@ export class Character {
   }
   constructor(readonly environment:CharacterEnvironment) {}
   spawn(x:number,y:number,z:number) {
+    this.resting=undefined;
     this.home??=[x,y,z];
     this.feet.set([x,y,z]);this.velocity.fill(0);this.ready=false;this.grounded=false;
     this.swimming=false;this.underwater=false;this.sprinting=false;this.accelerating=false;this.exhausted=false;this.swimActive=false;
@@ -156,11 +159,12 @@ export class Character {
     const oxygenCapacity=this.oxygenCapacity;this.oxygen=Math.max(0,Math.min(oxygenCapacity,this.oxygen+(this.underwater?-dt*this.oxygenDrainRate:dt*10)));
     if(this.underwater&&this.oxygen<=1e-8){this.drowningTime+=dt;this.damage('head',dt*8);if(this.health.head.hp<=0)this.lastDeathCause='drowning';}else this.drowningTime=0;
     if(this.checkDeath())return;
-    this.health=advanceHealth(this.health,dt,{allowNaturalHealing:!(this.underwater&&this.oxygen<=1e-8)});this.refreshHealthEffects();if(this.checkDeath())return;
+    const resting=this.grounded&&!this.swimming&&!input.jump&&!input.x&&!input.z?this.resting:undefined;
+    this.health=advanceHealth(this.health,dt,{recovery:resting==='lie'?2:1,allowNaturalHealing:!(this.underwater&&this.oxygen<=1e-8)});this.refreshHealthEffects();if(this.checkDeath())return;
     const exerting=this.swimming?this.swimActive:input.sprint&&Math.hypot(input.x,input.z)>.01||this.accelerating;
     const drain=this.swimming?(this.waterKind==='ocean'?CHARACTER.oceanSwimDrain:CHARACTER.swimDrain):input.sprint&&Math.hypot(input.x,input.z)>.01?CHARACTER.sprintDrain:CHARACTER.accelerationDrain;
     if(exerting)this.stamina=Math.max(0,this.stamina-drain*dt);
-    else if(this.swimming||this.grounded)this.stamina=Math.min(CHARACTER.staminaCapacity,this.stamina+dt*(this.swimming?CHARACTER.waterRecovery:CHARACTER.walkRecovery));
+    else if(this.swimming||this.grounded)this.stamina=Math.min(CHARACTER.staminaCapacity,this.stamina+dt*(this.swimming?CHARACTER.waterRecovery:resting==='lie'?4.8:resting==='sit'?2.6:CHARACTER.walkRecovery));
     if(this.stamina<=0)this.exhausted=true;
     else if(this.stamina>=15)this.exhausted=false;
   }

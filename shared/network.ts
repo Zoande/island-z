@@ -1,3 +1,4 @@
+import type {RestPose} from './rest';
 import type {ToolId} from './tools';
 import type {CharacterInput,CharacterState} from './character';
 import {validBodyHealth} from './health';
@@ -84,16 +85,19 @@ export function unpackLook(look:number){
 export function validLook(value:unknown):value is number {
   return typeof value==='number'&&Number.isInteger(value)&&value>=4096&&value<2**21;
 }
-export type PosePlayer={id:string;nickname:string;state:PoseState;look?:number;tool?:ToolId;swimming?:boolean;swing?:number};
-export type PlayerPose=[string,string,PoseState['feet'],PoseState['velocity'],number,number];
-export function packPose({id,nickname,state:s,look,tool,swimming,swing}:PosePlayer):PlayerPose {
+export type PosePlayer={id:string;nickname:string;state:PoseState;look?:number;tool?:ToolId;swimming?:boolean;swing?:number;rest?:RestPose};
+export type PlayerPose=[string,string,PoseState['feet'],PoseState['velocity'],number,number,[number,number,number,number,number]?];
+export function packPose({id,nickname,state:s,look,tool,swimming,swing,rest}:PosePlayer):PlayerPose {
   const flags=(s.grounded?1:0)|(s.posture==='crawl'?4:s.posture==='crouch'?2:0)|
     (swimming?8:0)|(tool?(heldTools.indexOf(tool)+1)<<4:0)|(((swing??0)&3)<<7)|((look??0)<<9);
-  return [id,nickname,s.feet,s.velocity,flags,s.respawns];
+  const packet:PlayerPose=[id,nickname,s.feet,s.velocity,flags,s.respawns];
+  if(rest)packet[6]=[...rest.position,rest.yaw,rest.kind==='lie'?1:0];
+  return packet;
 }
-export function unpackPose([id,nickname,feet,velocity,flags,respawns]:PlayerPose):PosePlayer {
+export function unpackPose([id,nickname,feet,velocity,flags,respawns,seat]:PlayerPose):PosePlayer {
   const player:PosePlayer={id,nickname,state:{feet,velocity,grounded:!!(flags&1),
     posture:flags&4?'crawl':flags&2?'crouch':'stand',respawns}};
+  if(seat)player.rest={position:[seat[0],seat[1],seat[2]],yaw:seat[3],kind:seat[4]?'lie':'sit'};
   if(flags&8)player.swimming=true;
   if(flags&112)player.tool=heldTools[(flags>>4&7)-1];
   if(flags&384)player.swing=flags>>7&3;
