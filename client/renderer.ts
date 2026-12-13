@@ -504,7 +504,7 @@ export class IslandRenderer {
     add('palm-dry-foliage', frond, flat, [0,0,1,1], [2,1,.30,.38], [.85,.65,.38,1]);
     for (let i = 0; i < 4; i++) add(`grass-${i}`, grass, flat, [i, 0, 1, 1], [4, 1, 1.7, .36]);
     if(herbs){
-      groundCover.forEach((plant,i)=>add('herb-'+i,herbs,flat,[plant.layer,0,1,1],
+      groundCover.forEach((plant,i)=>add('herb-'+i,herbs,flat,[plant.layer,0,[0,1,2,4,5,16,20].includes(i)?4:3,1],
         [4,1,plant.shape==='fungus'?0:plant.shape==='tuft'?1.65:1,.27],[...plant.tint,1]));
       understorey.forEach((plant,i)=>add('shrub-'+i,herbs,flat,[plant.layer,0,1,1],[2,1,.93,.34],[...plant.tint,1]));
     }

@@ -114,7 +114,7 @@ fn fog(color: vec3f, position: vec3f) -> vec3f {
   }
   // The valley fills with denser, bluer air than the ridges above it.
   let elevation=max(0.0,position.y*.52+frame.camera.y);
-  let density=(.00046+.00225*lighting.weather.w*lighting.weather.w)*exp(-elevation*.00125);
+  let density=(.00034+.00232*lighting.weather.w*lighting.weather.w)*exp(-elevation*.00163);
   let amount=1.0-exp(-max(distance-6.0,0.0)*density);
   let dir=position/max(distance,.001);
   let blue=mix(vec3f(.072,.144,.295),vec3f(.24,.325,.425),lighting.weather.w);
@@ -186,17 +186,20 @@ fn transform(v: Vertex) -> Interpolated {
 @vertex fn shadowVertex(v: Vertex) -> Interpolated {
   var out = transform(v); out.clip = frame.light * vec4f(out.position, 1.0); return out;
 }
+fn plantLayer(uv:vec2f)->i32{
+  return i32(select(material.tile.x,material.tile.z,material.flags.x==4.0 && uv.x>1.5));
+}
 @fragment fn shadowFragment(v: Interpolated) {
   if(material.flags.x==6.0){discard;}
   if(!lodVisible(v.clip.xy,v.fade)){discard;}
   if (material.flags.w <= 0.0) { return; }
-  let texel = textureSampleLevel(albedo, materialSampler, v.uv, i32(material.tile.x), 0.0);
+  let texel = textureSampleLevel(albedo, materialSampler, v.uv, plantLayer(v.uv), 0.0);
   if (texel.a < material.flags.w) { discard; }
 }
 @fragment fn depthFragment(v: Interpolated) {
   let dx=dpdx(v.uv);let dy=dpdy(v.uv);
   if(!lodVisible(v.clip.xy,v.fade)){discard;}
-  if(material.flags.w>0.0){let texel=textureSampleGrad(albedo,materialSampler,v.uv,i32(material.tile.x),dx,dy);if(texel.a<material.flags.w){discard;}}
+  if(material.flags.w>0.0){let texel=textureSampleGrad(albedo,materialSampler,v.uv,plantLayer(v.uv),dx,dy);if(texel.a<material.flags.w){discard;}}
 }
 ${terrainSurface}
 fn shadow(position: vec3f, normal: vec3f) -> f32 {
@@ -262,8 +265,17 @@ fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, 
     base=vec4f(terrain.color,1.0);
     details=vec4f(.5,.5,1.0,terrain.roughness);
     normal=normalize(normal+terrain.bump-normal*dot(normal,terrain.bump));
+  } else if(material.flags.x==3.0){
+    // Align boulders and their cut faces to the geological bedding. Lichen
+    // collects on the upper facets, leaving fresh fracture planes exposed.
+    let rock=landSurface(v.world,normal,vec4f(.0,.0,.0,1.0),vec4f(0.0),worldDx,worldDy);
+    let speck=worldNoise(v.world.xz*1.41+v.world.y*.23,218u);
+    let lichen=smoothstep(.71,.95,normal.y)*smoothstep(.58,.68,speck);
+    base=vec4f(mix(rock.color*.78,vec3f(.17,.18,.044),lichen*.69),1.0);
+    details=vec4f(.5,.5,1.0,rock.roughness);
+    normal=normalize(normal+rock.bump-normal*dot(normal,rock.bump));
   } else {
-    base = textureSampleGrad(albedo, materialSampler, v.uv, i32(material.tile.x),uvDx,uvDy);
+    base = textureSampleGrad(albedo, materialSampler, v.uv, plantLayer(v.uv),uvDx,uvDy);
     if (base.a < material.flags.w) { discard; }
     let normalLayer = select(i32(material.tile.x), 0, material.flags.x == 2.0 || material.flags.x == 4.0);
     details = textureSampleGrad(normalRoughness, materialSampler, v.uv, normalLayer, uvDx, uvDy);
@@ -305,6 +317,9 @@ fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, 
       // A tuft has a common soft normal on both sides. Shade its roots and
       // let the tips catch warm light without flipping to black from behind.
       normal=normalize(vec3f(normal.x,abs(normal.y)+.42,normal.z));
+      let bleach=worldNoise(v.world.xz*.19,437u);
+      base=vec4f(mix(base.rgb,vec3f(dot(base.rgb,vec3f(.30,.57,.13))),.17)
+        *mix(vec3f(.87,.86,.77),vec3f(1.38,1.11,.82),bleach),base.a);
       let glow=1.0-clamp(v.uv.y,0.0,1.0);
       base=vec4f(base.rgb*mix(vec3f(.56,.61,.48),vec3f(1.17,1.08,.89),glow),base.a);
     }else{
@@ -528,9 +543,12 @@ fn waveAt(xz: vec2f) -> vec3f {
   }
   let sun=shadow(v.position,vec3f(0.0,1.0,0.0));
   let transmission=exp(-vec3f(.413,.167,.119)*min(48.0,path));
-  let shallow=mix(vec3f(.061,.208,.151),vec3f(.024,.396,.314),oceanAmount);
-  let deep=mix(vec3f(.022,.072,.077),vec3f(.005,.063,.133),oceanAmount);
-  let water=mix(shallow,deep,1.0-exp(-thickness*.30))*environmentBrightness()*(.56+.44*sun);
+  let shallow=mix(vec3f(.061,.208,.151),vec3f(.044,.358,.282),oceanAmount);
+  let deep=mix(vec3f(.022,.072,.077),vec3f(.006,.077,.131),oceanAmount);
+  // A grazing ray travels farther through the water than the vertical
+  // depth alone suggests. Attenuate distant bottom silhouettes gradually.
+  let optical=mix(thickness,min(path,48.0),.36*smoothstep(.35,2.4,thickness));
+  let water=mix(shallow,deep,1.0-exp(-optical*.37))*environmentBrightness()*(.56+.44*sun);
   let refractedUV=clamp(uv+n.xz*.011*min(thickness,1.7),vec2f(.001),vec2f(.999));
   let refraction=select(uv,refractedUV,textureLoad(opaqueDepth,vec2i(refractedUV*dimensions),0)>v.clip.z);
   let terrainColor=textureSampleLevel(opaqueColor,waterSampler,refraction,0.0).rgb;

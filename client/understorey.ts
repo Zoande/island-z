@@ -9,7 +9,8 @@ const radial=(a:number,r:number,y:number):Point3=>[Math.cos(a)*r,y,Math.sin(a)*r
 /** A tuft has a ground-hugging skirt and finer, taller seed heads. Fade to
  * the same seed-head height at a distance for a stable meadow silhouette. */
 export function coverGeometry(i:number,lod:number):GeometryData {
-  const {height:h,spread:w,shape}=groundCover[i];
+  const {height,spread,shape}=groundCover[i];
+  const h=height*(shape==='tuft'?.86:1),w=spread*(shape==='tuft'?1.09:1);
   const fern=shape==='fern',rosette=shape==='rosette',tuft=shape==='tuft';
   const blades=new Sprays('herb-'+i);
   const count=shape==='fungus'?2:(fern||rosette?[10,6,3]:tuft?[7,4,2]:[4,3,2])[lod];
@@ -31,7 +32,20 @@ export function coverGeometry(i:number,lod:number):GeometryData {
       blades.add(origin,tip,w*(k>1?.75:1),.05,undefined,lod||shape==='fungus'?0:h*.092);
     }
   }
+  // Shorter, offset tufts soften the space between plants. The second
+  // repeating UV column selects a companion layer from the same material,
+  // so stems, leaves and undergrass share one indexed draw.
+  const skirt=lod===0?(tuft?5:3):lod===1?(tuft?2:1):0;
+  const fringe=shape==='fungus'||shape==='fern'||shape==='rosette'?0:skirt;
+  for(let k=0;k<fringe;k++){
+    const a=2.39996323*k+.76+hash(i,k,1841)*.84,r=.42+hash(k,i,1849)*.39;
+    const root=radial(a,r,-.057);
+    const tip=radial(a,r+.14,Math.min(.22+hash(i,k,1811)*.23,h*.88));
+    blades.add(root,tip,1.22+hash(i,k,1833)*.51,.02);
+  }
   const mesh=blades.mesh();
+  for(let j=mesh.vertices.length-64*fringe+6;j<mesh.vertices.length;j+=16)mesh.vertices[j]+=2;
+
   // Blend normals towards the tuft's crown. A bunch of narrow blades catches
   // light from above even when one side of the supporting ribbon faces down.
   for(let i=3;i<mesh.vertices.length;i+=16){
