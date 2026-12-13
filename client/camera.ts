@@ -1,3 +1,4 @@
+import {restEye,type RestPose} from '../shared/rest';
 import { mat4, vec3 } from 'gl-matrix';
 import { Character, CHARACTER, characterInput, idleInput, type CharacterEnvironment } from '../shared/character';
 import {STANCE_HOLD_MS,stanceAfterGesture,type Stance} from './stance-controls';
@@ -5,6 +6,15 @@ export class PlayerCamera {
   readonly character:Character;
   readonly position=new Float64Array(3);
   yaw=0;pitch=0;
+  rest?:RestPose;
+  private settling?:{from:Float64Array;since:number;turn:number;rise:number;last:number};
+  adoptRest(pose?:RestPose){
+    if(!pose&&!this.rest)return;
+    const turn=(pose?.yaw??this.yaw)-this.yaw;
+    this.rest=pose;
+    this.settling={from:this.position.slice(),since:performance.now(),
+      turn:Math.atan2(Math.sin(turn),Math.cos(turn)),rise:pose?(pose.kind==='sit'?-.13:.18)-this.pitch:0,last:0};
+  }
   simulate=true;onInput?:(input:ReturnType<typeof characterInput>)=>void;
   private stanceIntent:Stance='stand';private stancePress?:{from:Stance;held:boolean;timer:ReturnType<typeof setTimeout>};
   adoptStance(stance:Stance){this.cancelStancePress();this.stanceIntent=stance;}
@@ -39,7 +49,16 @@ export class PlayerCamera {
     canvas.addEventListener('click',()=>{if(document.pointerLockElement!==canvas)void canvas.requestPointerLock().catch(()=>{});},options);
   }
   spawn(x:number,y:number,z:number) {this.character.spawn(x,y,z);this.syncPosition();}
-  private syncPosition() {this.position.set([this.character.feet[0],this.character.feet[1]+this.character.eyeHeight,this.character.feet[2]]);}
+  private syncPosition() {
+    this.position.set(this.rest?restEye(this.rest):[this.character.feet[0],this.character.feet[1]+this.character.eyeHeight,this.character.feet[2]]);
+    if(!this.settling)return;
+    const s=this.settling,u=Math.min(1,(performance.now()-s.since)/340),t=u*u*(3-2*u);
+    for(let i=0;i<3;i++)this.position[i]=s.from[i]*(1-t)+this.position[i]*t;
+    this.yaw+=s.turn*(t-s.last);
+    this.pitch=Math.min(1.54,Math.max(-1.54,this.pitch+s.rise*(t-s.last)));
+    s.last=t;
+    if(u>=1){this.settling=undefined;this.publishInput();}
+  }
   get forward():[number,number,number] {return [Math.sin(this.yaw)*Math.cos(this.pitch),Math.sin(this.pitch),-Math.cos(this.yaw)*Math.cos(this.pitch)];}
   update(dt:number) {
     const respawns=this.character.respawns;

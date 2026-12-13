@@ -34,7 +34,7 @@ export function outfitIndex(id:string){
   return (h>>>0)%outfits.length;
 }
 export const crewJoints=['coat','head','arm','sleeve','leg','shin','boot'] as const;
-export type Joint=typeof crewJoints[number]|ToolId;
+export type Joint=typeof crewJoints[number]|'rest-coat'|ToolId;
 
 /** Joint-local geometry in metres. The forward axis points down -Z.
  * A single palette lookup replaces a material switch for each small part.
@@ -44,24 +44,26 @@ export function survivorGeometry(joint:Joint,distant=false):GeometryData {
   const shape=(dye:string,profile:Ring[],n=12,round=1)=>
     parts.push(turned(dye,profile,distant?6:n,round));
   switch(joint){
+    case 'rest-coat':
     case 'coat':
       shape('coat',[[-.129,.216,.159],[-.089,.245,.174],[.125,.199,.143],
         [.26,.207,.142],[.5,.269,.17],[.567,.262,.155],[.615,.195,.127],[.647,.11,.10]],16,.83);
       shape('yoke',[[.5,.275,.173],[.566,.269,.163],[.625,.205,.135],[.662,.123,.104]]);
       shape('leather',[[.053,.223,.165],[.13,.221,.162]]);
       shape('scarf',[[.595,.13,.162,0,-.021],[.63,.163,.17,0,-.019],[.696,.15,.145],[.73,.136,.128]],14,.85);
-      shape('pack',[[.095,.174,.075,0,.209],[.163,.226,.103,0,.211],[.46,.234,.12,0,.211],[.563,.2,.107,0,.217]],12,.55);
+      if(joint==='coat')shape('pack',[[.095,.174,.075,0,.209],[.163,.226,.103,0,.211],[.46,.234,.12,0,.211],[.563,.2,.107,0,.217]],12,.55);
       if(distant)break;
-      shape('leather',[[.455,.235,.122,0,.212],[.512,.24,.13,0,.213],[.568,.21,.115,0,.217]],12,.52);
+      if(joint==='coat')shape('leather',[[.455,.235,.122,0,.212],[.512,.24,.13,0,.213],[.568,.21,.115,0,.217]],12,.52);
       // A rolled sleeping mat and paired leather stays.
-      parts.push(spindle('roll',[-.306,.56,.225],[.306,.56,.225],.104,.104,16));
+      if(joint==='coat')parts.push(spindle('roll',[-.306,.56,.225],[.306,.56,.225],.104,.104,16));
       parts.push(rail('edging',[0,.127,-.149],[0,.591,-.169],.019,.011),
         rail('metal',[0,.052,-.164],[0,.126,-.164],.08,.015));
       for(const f of [-1,1]){
         const x=f*.16;
-        parts.push(spindle('boots',[x-.021,.56,.225],[x+.021,.56,.225],.109,.109,14),
+        if(joint==='coat')parts.push(spindle('boots',[x-.021,.56,.225],[x+.021,.56,.225],.109,.109,14),
           rail('leather',[x,.16,.315],[x,.52,.339],.043,.014),
-          rail('metal',[x,.322,.337],[x,.36,.34],.052,.011),
+          rail('metal',[x,.322,.337],[x,.36,.34],.052,.011));
+        parts.push(
           rail('leather',[x,.661,.19],[x,.634,-.095],.075,.034),
           rail('leather',[x,.645,-.101],[x*.87,.375,-.146],.07,.037),
           rail('leather',[x*.87,.385,-.146],[x*1.17,.124,-.08],.064,.035),

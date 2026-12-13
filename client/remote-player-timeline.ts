@@ -1,6 +1,7 @@
+import type {RestPose} from '../shared/rest';
 import type {ToolId} from '../shared/tools';
 export type RemotePosture='stand'|'crouch'|'crawl';
-export interface RemotePlayer {id:string;nickname:string;feet:[number,number,number];posture?:RemotePosture;respawns?:number;velocity?:[number,number,number];grounded?:boolean;yaw?:number;pitch?:number;swimming?:boolean;swing?:number;tool?:ToolId}
+export interface RemotePlayer {id:string;nickname:string;feet:[number,number,number];posture?:RemotePosture;respawns?:number;velocity?:[number,number,number];grounded?:boolean;yaw?:number;pitch?:number;swimming?:boolean;swing?:number;tool?:ToolId;rest?:RestPose}
 interface Frame {time:number;arrived:number;players:RemotePlayer[]}
 const MAX_EXTRAPOLATION_MS=100;
 

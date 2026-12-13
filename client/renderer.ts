@@ -1,3 +1,4 @@
+import {restEye} from '../shared/rest';
 import {poseKit} from '../shared/access';
 import {terrainId} from '../shared/terrain-volume';
 import {groundCover,understorey} from '../shared/flora';
@@ -813,7 +814,7 @@ export class IslandRenderer {
   private prepareCrew(camera:PlayerCamera,lightPlanes:Float32Array[],now:number){
     for(const batch of this.crewBatches.values())batch.count=0;
     for(const player of this.remotePlayers){
-      const [x,y,z]=player.feet;
+      const [x,y,z]=player.rest?.position??player.feet;
       const distance=Math.hypot(x-camera.position[0],z-camera.position[2]);
       if(!camera.visible(x,y+1,z,1.67,256)&&
          !sphereInFrustum(lightPlanes,x-camera.position[0],y+1-camera.position[1],z-camera.position[2],1.67))continue;
@@ -1053,8 +1054,26 @@ export class IslandRenderer {
     this.visibleBatches=this.viewBatchGroups.flatMap(m=>[...m.values()].filter(b=>b.count).sort((a,b)=>this.frontToBack?a.nearest-b.nearest:0));
     this.casterBatches=[...this.shadowBatches.values()].filter(b=>b.count);
     }
-    const ids=new Set(this.remotePlayers.map(p=>p.id));this.crew.prune(ids);for(const [id,label]of this.labels)if(!ids.has(id)){label.remove();this.labels.delete(id);}
-    const vp=camera.matrices(this.size[0]/this.size[1],this.distance).vp;for(const player of this.remotePlayers){let label=this.labels.get(player.id);if(!label){label=document.createElement('span');label.className='player-nickname';document.body.append(label);this.labels.set(player.id,label);}if(label.textContent!==player.nickname)label.textContent=player.nickname;const labelOffset=(player.posture==='crawl'?1.05:player.posture==='crouch'?1.5:CHARACTER.height)+.3,p=[player.feet[0]-camera.position[0],player.feet[1]+labelOffset-camera.position[1],player.feet[2]-camera.position[2]],w=vp[3]*p[0]+vp[7]*p[1]+vp[11]*p[2]+vp[15],x=vp[0]*p[0]+vp[4]*p[1]+vp[8]*p[2]+vp[12],y=vp[1]*p[0]+vp[5]*p[1]+vp[9]*p[2]+vp[13];label.hidden=w<=0||w>52||Math.abs(x)>w||Math.abs(y)>w;if(label.hidden)continue;label.style.left=(x/w*.5+.5)*innerWidth+'px';label.style.top=(-y/w*.5+.5)*innerHeight+'px';}
+    const vp=matrices.vp;
+    const ids=new Set(this.remotePlayers.map(p=>p.id));
+    this.crew.prune(ids);
+    for(const [id,label]of this.labels)if(!ids.has(id)){label.remove();this.labels.delete(id);}
+    for(const player of this.remotePlayers){
+      let label=this.labels.get(player.id);
+      if(!label){
+        label=document.createElement('span');label.className='player-nickname';
+        document.body.append(label);this.labels.set(player.id,label);
+      }
+      if(label.textContent!==player.nickname)label.textContent=player.nickname;
+      const height=player.rest?.kind==='lie'?.19:player.rest?.kind==='sit'?.31:player.posture==='crawl'?1.13:
+        player.posture==='crouch'?1.61:player.swimming?1.93:CHARACTER.height+.116;
+      const origin=player.rest?restEye(player.rest):player.feet;
+      const dx=origin[0]-camera.position[0],dy=origin[1]+height-camera.position[1],dz=origin[2]-camera.position[2];
+      const w=vp[3]*dx+vp[7]*dy+vp[11]*dz+vp[15],x=vp[0]*dx+vp[4]*dy+vp[8]*dz+vp[12],y=vp[1]*dx+vp[5]*dy+vp[9]*dz+vp[13];
+      label.hidden=w<=0||w>52||Math.abs(x)>w||Math.abs(y)>w;
+      if(label.hidden)continue;
+      label.style.left=(x/w*.5+.5)*innerWidth+'px';label.style.top=(-y/w*.5+.5)*innerHeight+'px';
+    }
     this.profiler.endStage('scenery',stage);stage=this.profiler.mark();
     this.prepareCrew(camera,detail.planes,time);
     if(sceneryChanged)for (const batch of [...this.visibleBatches,...this.casterBatches])this.write(batch.buffer,batch.instances.subarray(0,batch.count*11));

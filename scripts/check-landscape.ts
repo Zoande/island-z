@@ -1,4 +1,5 @@
 import {lodge} from './lodge';
+import {seatPose} from '../shared/rest';
 import {chromium,type Browser} from 'playwright';
 import {createServer} from 'vite';
 import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
@@ -39,7 +40,7 @@ try{
   await page.addInitScript(()=>localStorage.setItem('island-z-player-v1',JSON.stringify({id:'local-landscape-observer-01',nickname:'Observer'})));
   await page.goto(url);
   await page.waitForFunction(()=>!!(window as any).__island||document.querySelector('#overlay-title')?.textContent?.includes('attention'),null,{timeout:180000});
-  const report=await page.evaluate(async({age,hour,view,quality,objects})=>{
+  const report=await page.evaluate(async({age,hour,view,quality,objects,rest})=>{
     const game=(window as any).__island;
     if(!game)throw Error(document.querySelector('#message')?.textContent??'Initialization failed');
     const {camera,world,renderer,stream}=game;
@@ -63,7 +64,9 @@ try{
       scene.add(obj);
     }
     if(view==='crew'){
+      rest.position=[x+rest.position[0],ground+.838+rest.position[1],z+rest.position[2]];
       renderer.remotePlayers=[
+        {id:'p4',nickname:'Kai',feet:[x-2,ground+.838,z+3.4],grounded:true,yaw:2.17,pitch:.072,rest},
         {id:'p0',nickname:'Rowan',feet:[x+.79,ground+.838,z+3.68],tool:'pickaxe',grounded:true,yaw:3.39,pitch:.06},
         {id:'p1',nickname:'Aster',feet:[x-.27,ground+.838,z+2.52],tool:'axe',grounded:true,yaw:2.72,pitch:-.04},
         {id:'p2',nickname:'Fenn',feet:[x+2.09,ground+.838,z+2.85],grounded:true,yaw:-.58,pitch:-.22,posture:'crouch'},
@@ -91,7 +94,7 @@ try{
         requestAnimationFrame(finish);
       };
     });
-  },{age,hour,view,quality,objects:lodge()});
+  },{age,hour,view,quality,objects:lodge(),rest:seatPose(lodge().find(o=>o.definitionId==='chair')!)});
   if(errors.length)throw Error(errors.join('\n'));
   mkdirSync('artifacts',{recursive:true});
   await page.screenshot({path:name+'.png',timeout:60000});

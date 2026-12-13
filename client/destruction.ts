@@ -1,3 +1,4 @@
+import {isSeat,usableSurface} from '../shared/rest';
 import {hasCargo} from '../shared/storage';
 import {workTool,toolSpecs,swingInterval,terracePlane} from '../shared/tools';
 import {groundLayer} from '../shared/geology';
@@ -235,6 +236,14 @@ export class DestructionController {
     if(!solid){this.targetContext=this.building.connectionState!=='Connected'?this.building.connectionState==='Connecting'?'Waiting for the world':'Reconnecting':this.repair?'No repair target within 4 m':'No target within 4 m · Right-click gather';return;}
     const rule=destructionRule(solid.prop),name=solid.object?objectDefinition(solid.object.definitionId).label:objectRegistry.get(solid.prop.kind)?.label??(solid.prop.kind==='terrain'?'Ground':solid.prop.kind==='rock'?'Rock':isTree(solid.prop)?'Tree':'Solid');
     const toggle=solid.object&&canToggle(objectDefinition(solid.object.definitionId));
+    if(solid.object&&!this.repair&&isSeat(solid.object.definitionId)){
+      const mode=solid.object.definitionId==='bed'?'F rest':solid.object.definitionId==='bench'?'F sit on this side':'F sit';
+      this.targetContext=name+' · '+(hit!.distance>3?'Move within 3 m':mode)+' · Right-click '+(this.tool==='hands'?'dismantle':'cut');
+      return;
+    }
+    if(solid.object?.definitionId==='crafting-desk'&&!this.repair&&!usableSurface(this.building.scene,solid.object)){
+      this.targetContext='Damaged worktop · Hold R to repair';return;
+    }
     if(solid.prop.kind==='sea-chest'&&!this.repair){
       const count=solid.object?.storage?.slots.filter(Boolean).length??0;
       this.targetContext='Chest · '+count+'/12 stacks · '+(hit!.distance>3?'Move within 3 m':'E open')+
@@ -257,13 +266,14 @@ export class DestructionController {
     this.targetContext=describeTargetAction({name,kind:solid.prop.kind==='terrain'?'terrain':solid.prop.kind==='rock'?'rock':isTree(solid.prop)?'tree':'solid',mode:toolMode(solid.prop,this.tool),repairable:!!solid.object&&!!rule?.repairable,desk:solid.prop.kind==='crafting-desk'||solid.object?.definitionId==='crafting-desk',lamp:solid.prop.kind==='lantern',doorOpen:toggle?!!solid.object?.state?.open:undefined,interactionOutOfReach:hit!.distance>3&&(solid.object?.definitionId==='crafting-desk'||toggle)},{repair:this.repair,rightArmUsable:effects.rightArmUsable,canBuild:effects.canBuild,worldIdentity:this.building.worldIdentity,connectionState:this.building.connectionState});
   }
   update(){
-    if(this.renderer.work)this.renderer.work.tool=this.building.menuOpen||!this.camera.character.effects.rightArmUsable?'hands':this.tool;
+    if(this.camera.rest){this.right=false;this.repair=false;}
+    if(this.renderer.work)this.renderer.work.tool=this.camera.rest||this.building.menuOpen||!this.camera.character.effects.rightArmUsable?'hands':this.tool;
     const now=performance.now();this.active=this.right||this.repair;this.updateTargetContext(now);
     if(!this.active&&now-this.lastWarm>500&&!this.workerBusy&&this.tasks.size===0){this.lastWarm=now;const preview=this.building.preview?.object;let warm:SolidRecord|undefined;try{if(preview){const solid=this.building.scene.solid(buildProp(preview),'warm');warm=recordFor('warm:'+this.building.definitionId,solid.prop,this.building.scene.rocks);}else{const hit=this.building.scene.raycast([...this.camera.position]as Point3,this.camera.forward,12,false,true);if(hit?.solid&&hit.solid.prop.kind!=='terrain'&&destructionRule(hit.solid.prop)?.mode==='voxel'&&!this.building.scene.edits.has(hit.solid.id))warm=recordFor('warm:'+hit.solid.prop.kind+':'+hit.solid.prop.variant,hit.solid.prop,this.building.scene.rocks);}if(warm&&warm.prop.kind==='rock'&&!this.warmDone.has(warm.id)){this.warmDone.add(warm.id);this.tasks.set(warm.id,warm);this.dispatch();}}catch{}}
     for(const [id,entry]of this.poses){const t=Math.min(1,(now-entry.time)/100),from=entry.from.pose!,to=entry.to.pose!,a=from.rotation,b=[...to.rotation];if(a.reduce((s,n,i)=>s+n*b[i],0)<0)for(let i=0;i<4;i++)b[i]*=-1;const q=a.map((n,i)=>n+(b[i]-n)*t),length=Math.hypot(...q)||1,record={...entry.to,pose:{position:from.position.map((n,i)=>n+(to.position[i]-n)*t)as Point3,rotation:q.map(n=>n/length)as [number,number,number,number]}};this.building.scene.edits.set(id,record);if(this.boxes.has(id)&&t>=1&&(this.building.definitionId||!entry.from.fall?.settled&&record.fall?.settled))this.building.scene.setDamageCollision(record,this.boxes.get(id)!);this.renderer.updateDamagedPose(record);if(t>=1)this.poses.delete(id);}
     if(!this.active||document.pointerLockElement!==this.camera.canvas||now-this.lastStroke<(this.repair?DESTRUCTION.intervalMs:swingInterval(this.tool)))return;this.beginStroke();
   }
-  async stroke(){if(this.camera.character.effects&&!this.camera.character.effects.rightArmUsable){this.notify('Your injuries prevent using your right hand');return;}const inputStart=performance.now(),scene=this.building.scene,eye=[...this.camera.position]as Point3,direction=this.camera.forward,hit=scene.raycast(eye,direction,DESTRUCTION.reach,this.repair,true);if(!hit?.solid){this.log('no-target',{eye,direction,reach:DESTRUCTION.reach,hit:hit&&{point:hit.point,distance:hit.distance,kind:'terrain'}});this.notify('Aim at ground, solid wood, rock, or a build within 4 m');return;}const solid=hit.solid,rule=destructionRule(solid.prop);this.log('target',{id:solid.id,kind:solid.prop.kind,distance:hit.distance,point:hit.point,revision:scene.edits.get(solid.id)?.revision??0,rule});if(!rule){this.log('not-destructible',{kind:solid.prop.kind});return;}const fill=this.repair&&solid.prop.kind==='terrain';
+  async stroke(){if(this.camera.rest)return;if(this.camera.character.effects&&!this.camera.character.effects.rightArmUsable){this.notify('Your injuries prevent using your right hand');return;}const inputStart=performance.now(),scene=this.building.scene,eye=[...this.camera.position]as Point3,direction=this.camera.forward,hit=scene.raycast(eye,direction,DESTRUCTION.reach,this.repair,true);if(!hit?.solid){this.log('no-target',{eye,direction,reach:DESTRUCTION.reach,hit:hit&&{point:hit.point,distance:hit.distance,kind:'terrain'}});this.notify('Aim at ground, solid wood, rock, or a build within 4 m');return;}const solid=hit.solid,rule=destructionRule(solid.prop);this.log('target',{id:solid.id,kind:solid.prop.kind,distance:hit.distance,point:hit.point,revision:scene.edits.get(solid.id)?.revision??0,rule});if(!rule){this.log('not-destructible',{kind:solid.prop.kind});return;}const fill=this.repair&&solid.prop.kind==='terrain';
     if(hasCargo(solid.object)){this.notify('Empty this chest first');return;}
     if(fill&&!this.fillMaterial){this.notify('Gather dirt or sand to backfill');return;}
     if(this.repair&&!fill&&(!solid.object||!rule.repairable)){this.notify('Aim at a damaged build or a hole');return;}

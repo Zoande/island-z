@@ -39,7 +39,8 @@ export class SurvivorAnimation {
     const dx=p.feet[0]-a.feet[0],dz=p.feet[2]-a.feet[2];
     const distance=Math.min(Math.hypot(dx,dz),dt*12);
     const speed=Math.hypot(p.velocity?.[0]??0,p.velocity?.[2]??0);
-    const yaw=p.yaw??(speed>.05?Math.atan2(p.velocity![0],-p.velocity![2]):0);
+    const seated=p.rest?.kind==='sit',lying=p.rest?.kind==='lie';
+    const yaw=p.rest?.yaw??p.yaw??(speed>.05?Math.atan2(p.velocity![0],-p.velocity![2]):0);
     const backwards=dx*Math.sin(yaw)-dz*Math.cos(yaw)<0;
     const crawling=p.posture==='crawl',crouching=p.posture==='crouch',swim=!!p.swimming;
     a.stride=(a.stride+distance*(backwards?-1:1)*(crawling?4.6:crouching?3.7:Math.max(1.75,3.8-speed*.26)))%tau;
@@ -59,20 +60,27 @@ export class SurvivorAnimation {
     const phase=Math.sin(stride)*walk,run=clamp((speed-4)/5);
     const breath=Math.sin(now*2.8+row)*.009;
     const root=quat.setAxisAngle(quat.create(),[0,1,0],-yaw);
-    const h=swim?1.11:crawling?.452:crouching?.61:1.024-phase*phase*(.094+.061*run);
-    const hips=vec3.fromValues(p.feet[0]-eye[0],p.feet[1]-eye[1]+h,p.feet[2]-eye[2]);
-    const lean=swim?-1.14:crawling?-1.29:crouching?-.841:-.034-walk*(.09+.15*run);
+    const h=p.rest?0:swim?1.11:crawling?.452:crouching?.61:1.024-phase*phase*(.094+.061*run);
+    const anchor=p.rest?.position??p.feet;
+    const hips=vec3.fromValues(anchor[0]-eye[0],anchor[1]-eye[1]+h,anchor[2]-eye[2]);
+    const lean=seated?.049:lying?1.404:swim?-1.14:crawling?-1.29:crouching?-.841:-.034-walk*(.09+.15*run);
     const spine=turn(root,lean+breath-.14*swing,-.045*phase);
     quat.rotateY(spine,spine,.164*phase-.28*swing);
     const neck=follow(hips,spine,0,.72,0);
-    const head=turn(root,clamp((p.pitch??0)*.62,-.51,.64)+(crawling||swim?-.58:crouching?-.25:0)+breath);
-    part('coat',hips,spine);
+    const head=turn(root,lying?1.044:clamp((p.pitch??0)*.62,-.51,.64)+(crawling||swim?-.58:crouching?-.25:0)+breath);
+    if(seated&&p.yaw!==undefined){
+      const offset=p.yaw-yaw;
+      quat.rotateY(head,head,-clamp(Math.atan2(Math.sin(offset),Math.cos(offset)),-.98,.98));
+    }
+    part(p.rest?'rest-coat':'coat',hips,spine);
     part('head',neck,head);
     for(const side of [-1,1]){
       const leg=phase*side;
       const lift=walk*Math.max(0,side*Math.cos(stride)*(backwards?-1:1));
       let thighAngle:number,shinAngle:number,footAngle=0;
-      if(swim){thighAngle=-1.24+.32*leg;shinAngle=-1.49+.26*leg;footAngle=-1.95;}
+      if(seated){thighAngle=1.375;shinAngle=.172;}
+      else if(lying){thighAngle=1.95;shinAngle=1.206;footAngle=1.62;}
+      else if(swim){thighAngle=-1.24+.32*leg;shinAngle=-1.49+.26*leg;footAngle=-1.95;}
       else if(crawling){
         thighAngle=.835+leg*.091;
         shinAngle=-1.79+.046*leg-lift*.122;
@@ -96,9 +104,11 @@ export class SurvivorAnimation {
       part('leg',hip,thigh);
       part('shin',knee,shin);
       part('boot',follow(knee,shin,0,-.45,0),turn(root,footAngle));
-      const working=side===1&&!!p.tool&&!swim;
+      const working=side===1&&!!p.tool&&!swim&&!p.rest;
       let armAngle=-leg*.571-.156,forearmAngle=.224-leg*.5,spread=.126;
-      if(swim){
+      if(seated){armAngle=.29;forearmAngle=1.25;spread=.106;}
+      else if(lying){armAngle=-1.42;forearmAngle=-1.21;spread=.103;}
+      else if(swim){
         armAngle=1.03+Math.sin(stride+side*1.57)*.911;
         forearmAngle=1.4+leg*.638;spread=.86;
       }else if(crawling){

@@ -219,9 +219,9 @@ export class WorldRuntime {
     const o=solid.object;
     if(!o||o.definitionId!=='crafting-desk'||stationId&&stationId!==o.id||!usableSurface(this.builds.scene,o))continue;
     for(const offset of [0,.5,-.5]){
-      const target=[o.position[0]+Math.cos(o.rotation)*offset,o.position[1]+.922,o.position[2]-Math.sin(o.rotation)*offset];
+      const target=[o.position[0]+Math.cos(o.rotation??0)*offset,o.position[1]+.922,o.position[2]-Math.sin(o.rotation??0)*offset];
       const delta=target.map((v,i)=>v-eye[i])as Point3,distance=Math.hypot(...delta);
-      if(distance>3.32||distance<.001)continue;
+      if(!(distance<=3.32&&distance>=.001))continue;
       if(this.builds.scene.raycast(eye,delta.map(v=>v/distance)as Point3,3)?.solid?.id===o.id)return true;
     }
   }

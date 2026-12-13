@@ -1,3 +1,4 @@
+import {isSeat,usableSurface} from '../shared/rest';
 import type {MultiplayerClient} from './multiplayer';
 import type {PlayerCamera} from './camera';
 import type {IslandRenderer} from './renderer';
@@ -28,17 +29,19 @@ export class BuildingController {
   private doorBusy=new Set<string>();private interaction:BuildObject|null=null;private interactionSignature='';
   get definitionId(){const stack=this.network?.inventory?.slots[this.selected];return stack&&objectRegistry.has(stack.item)?stack.item:undefined;}
   get selectedStack(){return this.network?.inventory?.slots[this.selected]??null;}
+  private restBusy=false;
   get stationTarget(){
+    if(this.camera.rest)return;
     const hit=this.scene.raycast([...this.camera.position]as [number,number,number],this.camera.forward,3);
     const o=hit?.solid?.object;
-    return o&&(o.definitionId==='crafting-desk'||o.definitionId==='sea-chest')?o:undefined;
+    return o&&(o.definitionId==='crafting-desk'&&usableSurface(this.scene,o)||o.definitionId==='sea-chest')?o:undefined;
   }
   get deskTarget(){const o=this.stationTarget;return o?.definitionId==='crafting-desk'?o:undefined;}
   private notice='';private noticeUntil=0;private hudSignature='';private disposed=false;
   constructor(readonly camera:PlayerCamera,world:WorldGenerator,readonly renderer:IslandRenderer,readonly transport:BuildTransport) {
     this.scene=new BuildScene(world);renderer.buildScene=this.scene;this.destruction=new DestructionController(this,camera,renderer,message=>this.notify(message));
     const options={signal:this.abort.signal};
-    window.addEventListener('keydown',e=>{if(this.menuOpen||document.pointerLockElement!==camera.canvas||e.repeat)return;if(/^Digit[1-9]$/.test(e.code)){e.preventDefault();this.select(Number(e.code.slice(-1))-1);}else if(e.code==='KeyT'&&this.definitionId){e.preventDefault();if(tiltable(this.definitionId))this.adjustTilt(Math.PI/36);else this.rotate(Math.PI/2);}else if(e.code==='KeyF'){e.preventDefault();this.toggleDoor();}},options);
+    window.addEventListener('keydown',e=>{if(this.menuOpen||document.pointerLockElement!==camera.canvas||e.repeat)return;if(/^Digit[1-9]$/.test(e.code)){e.preventDefault();this.select(Number(e.code.slice(-1))-1);}else if(e.code==='KeyT'&&this.definitionId){e.preventDefault();if(tiltable(this.definitionId))this.adjustTilt(Math.PI/36);else this.rotate(Math.PI/2);}else if(e.code==='KeyF'){e.preventDefault();void this.useFitting();}},options);
     camera.canvas.addEventListener('wheel',e=>{if(this.menuOpen||document.pointerLockElement!==camera.canvas||!this.definitionId)return;e.preventDefault();const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?100:1);if(tiltable(this.definitionId))this.adjustTilt(Math.max(-5,Math.min(5,delta/100))*Math.PI/180);else this.rotate(Math.max(-5,Math.min(5,delta/100))*Math.PI/180);},{...options,passive:false});
     camera.canvas.addEventListener('click',e=>{if(e.button===0&&document.pointerLockElement===camera.canvas)this.place();},options);
   }
@@ -61,14 +64,14 @@ export class BuildingController {
     this.destruction.update();
     const now=performance.now(),look=`${this.camera.position.join(',')}/${this.camera.yaw}/${this.camera.pitch}`;
     if(look!==this.previousLook){this.previousLook=look;this.lastMotion=now;}
-    const id=this.definitionId,signature=`${look}/${id}/${this.variant}/${this.rotation}/${this.tilt}/${this.scene.revision}/${this.camera.character.grounded}/${this.camera.character.crawling}/${this.camera.character.effects.canBuild}/${this.connection}/${this.destruction.active}/${this.menuOpen}`;
+    const id=this.definitionId,signature=`${look}/${this.camera.rest?.kind}/${id}/${this.variant}/${this.rotation}/${this.tilt}/${this.scene.revision}/${this.camera.character.grounded}/${this.camera.character.crawling}/${this.camera.character.effects.canBuild}/${this.connection}/${this.destruction.active}/${this.menuOpen}`;
     if(signature!==this.previewSignature) {
-      this.previewSignature=signature;this.preview=id&&!this.menuOpen&&!this.destruction.active&&this.camera.character.ready?solvePlacement(this.scene,this.request()):null;
+      this.previewSignature=signature;this.preview=id&&!this.camera.rest&&!this.menuOpen&&!this.destruction.active&&this.camera.character.ready?solvePlacement(this.scene,this.request()):null;
       if(this.preview&&!this.camera.character.effects.canBuild){this.preview.valid=false;this.preview.reason='Your injuries prevent building';}
       if(this.preview&&this.connection!=='Connected'){this.preview.valid=false;this.preview.reason=this.connection==='Connecting'?'Connecting building service':this.worldChanged?'World changed · refresh to build':'Building unavailable · retrying';}
     }
     const interactionSignature=`${look}/${this.scene.revision}`;if(interactionSignature!==this.interactionSignature){this.interactionSignature=interactionSignature;this.interaction=null;
-      const interactive=(o:BuildObject)=>o.definitionId==='crafting-desk'||o.definitionId==='sea-chest'||canToggle(objectDefinition(o.definitionId));
+      const interactive=(o:BuildObject)=>isSeat(o.definitionId)||o.definitionId==='crafting-desk'||o.definitionId==='sea-chest'||canToggle(objectDefinition(o.definitionId));
       if(this.scene.placed.query(this.camera.position[0],this.camera.position[2],4).some(s=>s.object&&interactive(s.object))){const hit=this.scene.raycast([...this.camera.position]as [number,number,number],this.camera.forward,3);this.interaction=hit?.solid?.object&&interactive(hit.solid.object)?hit.solid.object:null;}
     }
     this.renderer.buildPreview=this.preview?{prop:buildProp(this.preview.object),valid:this.preview.valid,motion:Math.max(0,1-(now-this.lastMotion)/450)}:null;
@@ -79,7 +82,17 @@ export class BuildingController {
     const cells=this.wantedCells().join(',');if(this.network&&!this.network.connected)this.connection='Disconnected';if(!this.polling&&!this.worldChanged&&(cells!==this.lastCellSignature||this.connection!=='Connected'&&now-this.lastPoll>2000))void this.sync();
   }
   private updateHud(now:number) {
-    const id=this.definitionId,notice=now<this.noticeUntil?this.notice:'',desk=this.interaction?.definitionId==='sea-chest'?'E open chest':this.interaction?.definitionId==='crafting-desk'?'E use crafting desk':'',door=this.interaction?.definitionId==='lantern'?`F ${this.interaction.state?.open?'extinguish':'light'} lantern`:this.interaction&&!desk?`F ${this.interaction.state?.open?'close':'open'} ${objectDefinition(this.interaction.definitionId).label.toLowerCase()}`:'',interaction=desk||door,reason=notice||this.preview?.reason||(!this.worldKey?'Connecting building service':'');
+    if(this.camera.rest){
+      const kind=this.camera.rest.kind,signature='rest/'+kind+'/'+this.menuOpen;
+      if(this.hudSignature===signature)return;
+      this.hudSignature=signature;
+      const hint=document.getElementById('build-hint')!,controls=document.getElementById('build-controls')!;
+      hint.classList.remove('invalid');
+      hint.textContent=kind==='sit'?'Seated · Catching your breath':'Resting · Recovering health and stamina';
+      controls.textContent='F or move to stand · E inventory';controls.hidden=this.menuOpen;
+      return;
+    }
+    const id=this.definitionId,notice=now<this.noticeUntil?this.notice:'',desk=this.interaction?.definitionId==='sea-chest'?'E open chest':this.interaction?.definitionId==='crafting-desk'?'E use crafting desk':'',door=this.interaction?.definitionId==='lantern'?`F ${this.interaction.state?.open?'extinguish':'light'} lantern`:this.interaction&&!desk?`F ${this.interaction.state?.open?'close':'open'} ${objectDefinition(this.interaction.definitionId).label.toLowerCase()}`:'',interaction=this.interaction&&isSeat(this.interaction.definitionId)?this.interaction.definitionId==='bed'?'F rest':'F sit':desk||door,reason=notice||this.preview?.reason||(!this.worldKey?'Connecting building service':'');
     const target=this.destruction.targetContext,signature=`${this.selected}/${this.selectedStack?.item}/${id}/${reason}/${interaction}/${target}/${this.preview?.valid}/${this.pending.size}/${this.menuOpen}`;if(signature===this.hudSignature)return;this.hudSignature=signature;
     const controls=document.getElementById('build-controls')!;
     let buildControls:string|undefined;
@@ -115,6 +128,19 @@ export class BuildingController {
   private undo(id:string) {
     const dependent=[...this.pending.values()].filter(o=>o.support.kind!=='terrain'&&o.support.id===id);
     this.pending.delete(id);this.scene.remove(id);for(const o of dependent)this.undo(o.id);this.previewSignature='';
+  }
+  private async useFitting(){
+    this.update(0);
+    const o=this.interaction;
+    if(!this.camera.rest&&(!o||!isSeat(o.definitionId))){this.toggleDoor();return;}
+    if(!this.network||this.restBusy)return;
+    this.restBusy=true;
+    try{
+      const result=await this.network.command('rest',{requestId:crypto.randomUUID(),leave:!!this.camera.rest,
+        direction:this.camera.forward,objectId:o?.id});
+      if(!result.ok)this.notify(result.error);
+    }catch(error){this.notify(error instanceof Error?error.message:'Cannot rest here');}
+    finally{this.restBusy=false;}
   }
   toggleDoor(){this.update(0);const original=this.interaction;if(!original||!canToggle(objectDefinition(original.definitionId))||this.pending.has(original.id)||this.doorBusy.has(original.id)||this.connection!=='Connected'||!this.transport.door)return;
     const object={...original,state:{open:!original.state?.open}},request:DoorRequest={action:'door',requestId:crypto.randomUUID(),worldKey:this.worldKey,objectId:object.id,open:object.state.open,eye:[...this.camera.position]as [number,number,number],direction:this.camera.forward};
