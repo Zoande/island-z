@@ -1,3 +1,4 @@
+import {cloudLayer} from './clouds';
 import {lodShader} from './lod';
 export const common = /* wgsl */`
 struct Frame {
@@ -10,7 +11,7 @@ struct LightWall {centerYaw:vec4f,halfSize:vec4f};
 struct Lighting {
   sunDirection:vec4f,sunColor:vec4f,moonDirection:vec4f,moonColor:vec4f,
   ambientSky:vec4f,ambientGround:vec4f,zenith:vec4f,horizon:vec4f,counts:vec4f,
-  lights:array<PointLight,24>,walls:array<LightWall,16>,coast:vec4f,
+  lights:array<PointLight,24>,walls:array<LightWall,16>,coast:vec4f,weather:vec4f,climate:vec4f,
 };
 @group(0) @binding(3) var<uniform> lighting:Lighting;
 fn worldHash(p: vec2i, seed: u32) -> f32 {
@@ -31,8 +32,21 @@ fn oceanCoast(p: vec2f) -> f32 {
   let boundary = .75 + ((worldNoise(q,seed+6u)*.5+worldNoise(q*2.03,seed+977u)*.25+worldNoise(q*2.03*2.03,seed+1948u)*.125)/.875-.5)*.23;
   return (boundary-length(warp))*radius;
 }
+fn skyDrift()->vec2f{
+  // Close the daily wind path without a visible wrap at midnight.
+  let t=lighting.climate.x*(6.2831853/86400.0);
+  return vec2f(sin(t),1.0-cos(t))*18.0;
+}
+fn overcast()->f32{return smoothstep(.49,.91,lighting.weather.x);}
+fn airColor(dir:vec3f)->vec3f {
+  let day=lighting.ambientSky.w;
+  let zenith=pow(clamp(dir.y,0.0,1.0),.385);
+  let dry=mix(lighting.horizon.rgb,lighting.zenith.rgb,zenith);
+  let grey=mix(vec3f(.009,.014,.028),vec3f(.365,.46,.565)*(1.0-zenith*.49),day);
+  return mix(dry,grey,overcast()*.87);
+}
 fn skyColor(dir: vec3f) -> vec3f {
-  var color = mix(lighting.horizon.rgb, lighting.zenith.rgb, pow(clamp(dir.y, 0.0, 1.0), 0.5));
+  var color=airColor(dir);
   let towardSun = max(dot(dir, lighting.sunDirection.xyz), 0.0);
   color += lighting.sunColor.rgb * pow(towardSun, 14.0) * (.14+lighting.ambientGround.w*.30) * lighting.sunDirection.w/3.5;
   color += lighting.sunColor.rgb * 8.0 * smoothstep(0.99975, 0.99994, towardSun) * smoothstep(-.04,.03,lighting.sunDirection.y);
@@ -48,15 +62,10 @@ fn skyColor(dir: vec3f) -> vec3f {
     let star=pow(max(0.0,1.0-length(fract(sphere)-vec2f(.5))/.28),2.0)*step(.9975,starSeed)*lighting.zenith.w*smoothstep(.03,.30,dir.y);
     color+=mix(vec3f(.66,.79,1.0),vec3f(1.0,.85,.65),worldHash(cell,713u))*star*1.4;
   }
-  // Broad, subtle wisps rather than a baked sky photograph.
-  let p = dir.xz / max(dir.y + 0.12, 0.1);
-  let wisps = sin(p.x * 1.2 + sin(p.y * 1.6)) * sin(p.y * 2.4 + p.x * 0.25);
-  let cloud = smoothstep(0.58, 0.88, wisps) * smoothstep(0.04, 0.2, dir.y) * 0.32;
-  color = mix(color, mix(vec3f(.018,.027,.047),vec3f(.9,.94,.97),lighting.ambientSky.w), cloud);
   return color;
 }
 fn primaryRadiance()->vec3f {
-  return select(lighting.moonColor.rgb*lighting.moonDirection.w,lighting.sunColor.rgb*lighting.sunDirection.w,lighting.sunColor.w>.5);
+  return select(lighting.moonColor.rgb*lighting.moonDirection.w,lighting.sunColor.rgb*lighting.sunDirection.w,lighting.sunColor.w>.5)*(1.0-overcast()*.84);
 }
 fn environmentBrightness()->f32 {return mix(.075,1.0,lighting.ambientSky.w);}
 fn wallBlocks(origin:vec3f,destination:vec3f,wall:LightWall)->bool {
@@ -102,8 +111,16 @@ fn fog(color: vec3f, position: vec3f) -> vec3f {
     let underwater=color*transmission*vec3f(.70,.94,.94)*light+vec3f(.018,.16,.18)*light*(vec3f(1.0)-transmission);
     return mix(color,underwater,submersion);
   }
-  let amount = 1.0 - exp(-distance * 0.00014);
-  return mix(color, skyColor(normalize(position)), clamp(amount, 0.0, 0.91));
+  // The valley fills with denser, bluer air than the ridges above it.
+  let elevation=max(0.0,position.y*.52+frame.camera.y);
+  let density=(.00046+.00225*lighting.weather.w*lighting.weather.w)*exp(-elevation*.00125);
+  let amount=1.0-exp(-max(distance-6.0,0.0)*density);
+  let dir=position/max(distance,.001);
+  let blue=mix(vec3f(.072,.144,.295),vec3f(.24,.325,.425),lighting.weather.w);
+  let haze=mix(lighting.horizon.rgb,blue,lighting.ambientSky.w*(1.0-lighting.ambientGround.w));
+  let scatter=mix(haze,airColor(dir),smoothstep(.26,.94,amount));
+  let glare=lighting.sunColor.rgb*pow(max(0.0,dot(dir,lighting.sunDirection.xyz)),6.0)*.087*lighting.ambientSky.w;
+  return mix(color,scatter+glare,amount);
 }
 `;
 function makeSceneShader(compact:boolean) { return /* wgsl */`
@@ -142,8 +159,8 @@ fn transform(v: Vertex) -> Interpolated {
   let windAmount = select(material.flags.z * max(v.position.y, 0.0), 0.0, frame.settings.z > .5);
   let phase = (anchor.x + frame.camera.x) * .021 + (anchor.z + frame.camera.z) * .031;
   let wave = sin(frame.time.x * 1.3 + phase);
-  p.x += wave * windAmount * 0.04;
-  p.z += sin(frame.time.x * 1.6 + phase) * windAmount * 0.025;
+  p.x += wave * windAmount * .04 * lighting.weather.z;
+  p.z += sin(frame.time.x * 1.6 + phase) * windAmount * .025 * lighting.weather.z;
   var out: Interpolated;
   out.position = p + anchor;
   out.clip = frame.vp * vec4f(out.position, 1.0);
@@ -372,15 +389,16 @@ struct BakeOut {@location(0) color:vec4f,@location(1) surface:vec4f};
 @fragment fn fragmentMain(v: Interpolated,@builtin(front_facing) front:bool)->BakeOut {`);
 export const skyShader = /* wgsl */`
 ${common}
+${cloudLayer}
 struct Out { @builtin(position) clip: vec4f, @location(0) uv: vec2f };
 @vertex fn vertexMain(@builtin(vertex_index) index: u32) -> Out {
   let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-  var out: Out; out.clip = vec4f(p[index], 0.99999, 1.0); out.uv = p[index]; return out;
+  var out: Out; out.clip = vec4f(p[index], 1.0, 1.0); out.uv = p[index]; return out;
 }
 @fragment fn fragmentMain(v: Out) -> @location(0) vec4f {
   let world = frame.inverse * vec4f(v.uv, 1.0, 1.0);
-  if(frame.camera.w > 0.0){return vec4f(mix(skyColor(normalize(world.xyz/world.w)),vec3f(.018,.16,.18)*exp(-frame.camera.w*.018)*environmentBrightness(),smoothstep(0.0,.18,frame.camera.w)),1.0);}
-  return vec4f(skyColor(normalize(world.xyz / world.w)), 1.0);
+  if(frame.camera.w > 0.0){return vec4f(mix(cloudSky(normalize(world.xyz/world.w)),vec3f(.018,.16,.18)*exp(-frame.camera.w*.018)*environmentBrightness(),smoothstep(0.0,.18,frame.camera.w)),1.0);}
+  return vec4f(cloudSky(normalize(world.xyz / world.w)), 1.0);
 }
 `;
 export const waterShader = /* wgsl */`

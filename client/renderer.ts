@@ -247,7 +247,7 @@ export class IslandRenderer {
     this.detailUniform=this.device.createBuffer({label:'Close sun cascade',size:256,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.lightingUniform=this.device.createBuffer({label:'Daylight and local lights',size:this.lightingValues.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     const uniformEntry: GPUBindGroupLayoutEntry = { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } };
-    const lightingEntry:GPUBindGroupLayoutEntry={binding:3,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'uniform'}};
+    const lightingEntry:GPUBindGroupLayoutEntry={binding:3,visibility:GPUShaderStage.FRAGMENT|GPUShaderStage.VERTEX,buffer:{type:'uniform'}};
     const frameLayout = this.device.createBindGroupLayout({ entries: [uniformEntry,
       { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } },
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'comparison' } },
@@ -776,8 +776,11 @@ export class IslandRenderer {
     this.activePointLights=packLighting(this.lightingValues,daylight,camera.position,this.buildScene?[...this.buildScene.placed.query(camera.position[0],camera.position[2],128),...[...this.buildScene.edits.values()].filter(r=>r.fall&&!r.removed&&['torch','torch-wall','campfire'].includes(r.prop.kind)).map(r=>this.buildScene!.solid(r.prop,r.id))]:[],quality.pointLights,time);
     if(this.world.relief){
       const {x,z,scale}=this.world.relief.cove;
-      this.lightingValues.set([x,z,scale,this.world.relief.shelf],LIGHTING_FLOATS-4);
+      this.lightingValues.set([x,z,scale,this.world.relief.shelf],LIGHTING_FLOATS-12);
     }
+    const climate=this.conditions;
+    this.lightingValues.set([climate.cloud,climate.rain,climate.wind,climate.mist,
+      this.islandAge%86400,quality.contactSamples,0,0],LIGHTING_FLOATS-8);
     this.write(this.lightingUniform,this.lightingValues);
     this.uniformValues.set([...sun, distant.texel], 52); this.uniformValues.set([time, this.distance, ...this.size], 56);
     this.uniformValues.set([quality.shadowFilter, this.config.islandSizeMeters, 0, 0], 60);
