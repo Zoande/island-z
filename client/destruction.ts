@@ -82,11 +82,7 @@ export class DestructionController {
       if(v.record.prop.kind!=='terrain')this.building.scene.applyRecord(v.record);
       this.renderer.predictSolid(v.record,v.regions,v.meshes);
       this.metric('solid-preview-upload',performance.now()-start);
-      const started=this.predictionStartedAt.get(id);
-      if(started!==undefined){
-        this.metric('input-to-visible-preview',performance.now()-started);
-        this.predictionStartedAt.delete(id);
-      }
+      this.previewReady(id,[v.record]);
     };
     this.worker=new Worker(new URL('./volume.worker.ts',import.meta.url),{type:'module'});this.worker.onmessage=e=>this.complete(e.data);this.worker.onerror=e=>{this.notify('Solid geometry failed: '+e.message);this.workerBusy=false;this.current=undefined;this.dispatch();};}
   accept(patch:WorldPatch,replace=false){
@@ -226,11 +222,20 @@ export class DestructionController {
       this.building.scene.applyRecord(r);
       this.renderer.setDamagedMesh(r,cell.meshes);
     }
-    this.metric('ground-preview-upload',performance.now()-start);
-    for(const p of this.pending.values())if(p.ground){
-      const id=p.request.targetId,at=this.predictionStartedAt.get(id);
-      if(at!==undefined){this.metric('input-to-visible-preview',performance.now()-at);this.predictionStartedAt.delete(id);}
-    }
+    this.metric('ground-preview-stage',performance.now()-start);
+    const records=result.cells.map(c=>c.record);
+    if(records.length)for(const p of this.pending.values())if(p.ground)this.previewReady(p.request.targetId,records);
+  }
+  private previewReady(id:string,records:SolidRecord[]){
+    const at=this.predictionStartedAt.get(id);
+    if(at===undefined)return;
+    this.predictionStartedAt.delete(id);
+    this.metric('input-to-preview-ready',performance.now()-at);
+    // Staging meshes and submitting the first frame with that exact change
+    // are distinct. A correction can supersede a preview before any draw.
+    this.renderer.observeEditSubmission(records,(submitted,now)=>{
+      if(!this.stopped)this.metric(submitted?'input-to-preview-submit':'preview-superseded',now-at);
+    });
   }
   /** Prefetch meshes ahead of the renderer's 144 m band. Far cells retain
    * their compact authoritative samples for rebasing and ray queries. */
@@ -445,7 +450,10 @@ export class DestructionController {
 
       this.log('action-sent',{action:request.action,requestId:request.requestId,target:request.targetId,revision:request.targetRevision});const result=await this.building.network!.command('action',request) as ActionResult;this.log('action-response',{requestId:request.requestId,result:result.ok?'confirmed':result.code,error:result.ok?undefined:result.error,milliseconds:Math.round(performance.now()-start)});
       if(result.ok){this.pending.delete(request.requestId);this.accept(result.patch);}else{this.pending.delete(request.requestId);this.rebase();if(result.code!=='cadence'&&result.code!=='revision')this.notify(result.error);void this.building.sync();}
-    }catch(error){this.log('action-network-error',{requestId:request.requestId,error:String(error)});this.pending.delete(request.requestId);this.rebase();if(!this.stopped)this.notify('Confirmation lost; refreshing world state');}finally{this.metric('confirmation',performance.now()-start);}})();
+    }catch(error){this.log('action-network-error',{requestId:request.requestId,error:String(error)});this.pending.delete(request.requestId);this.rebase();if(!this.stopped)this.notify('Confirmation lost; refreshing world state');}finally{
+      if(![...this.pending.values()].some(p=>p.request.targetId===record.id))this.predictionStartedAt.delete(record.id);
+      this.metric('confirmation',performance.now()-start);
+    }})();
   }
   acceptCollisions(collisions:{id:string;revision:number;boxes:CollisionBox[]}[]){for(const c of collisions){const r=this.authoritative.get(c.id);if(r&&!r.removed&&r.revision===c.revision){this.boxes.set(c.id,c.boxes);this.building.scene.setDamageCollision(r,c.boxes);}}}
   acceptMotion(message:any){for(const state of message.states){const old=this.authoritative.get(state.id);if(!old||old.removed||old.revision!==state.revision)continue;const to={...old,pose:state.pose,fall:state.fall};this.authoritative.set(state.id,to);const from=this.building.scene.edits.get(state.id)??old;if(from.pose&&to.pose)this.poses.set(state.id,{from,to,time:performance.now()});else{this.building.scene.edits.set(state.id,to);this.renderer.updateDamagedPose(to);}}}

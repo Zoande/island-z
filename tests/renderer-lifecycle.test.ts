@@ -44,3 +44,22 @@ describe('renderer initialization cancellation',()=>{
     renderer.dispose();
   });
 });
+
+it('timestamps only submitted strokes and distinguishes a superseded preview',()=>{
+  const renderer=new IslandRenderer({}as HTMLCanvasElement,config);
+  const a=terrainRecord([1,0,1],()=>({height:.5,normal:[0,1,0]}),()=>[1,0,0,0,0,0,0,0]);
+  a.volume.soil=new Int16Array([0,1,17]);
+  const b={...a,id:'terrain:2:0:1',prop:{...a.prop,x:2}};
+  const accepted=vi.fn(),corrected=vi.fn();
+  renderer.observeEditSubmission([a],accepted);
+  renderer.observeEditSubmission([a,b],corrected);
+  expect(accepted).not.toHaveBeenCalled();
+  renderer['groundBatches'].visible.push({record:structuredClone(a),geometry:[]},
+    {record:{...b,volume:{...b.volume,soil:new Int16Array([0,1,29])}},geometry:[]});
+  renderer['reportEditSubmissions']();
+  renderer['reportEditSubmissions']();
+  expect(accepted).toHaveBeenCalledOnce();
+  expect(accepted).toHaveBeenCalledWith(true,expect.any(Number));
+  expect(corrected).toHaveBeenCalledWith(false,accepted.mock.calls[0][1]);
+  renderer.dispose();
+});

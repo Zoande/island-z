@@ -127,6 +127,23 @@ export class IslandRenderer {
   private impostors!:TreeImpostors;
   private impostorPipeline!:GPURenderPipeline;
   private frameLayout!:GPUBindGroupLayout;
+  private editObservers:((now:number)=>void)[]=[];
+  /** Resolve once on the render thread after submitting the next frame.
+   * This is a CPU queue submission, not a GPU fence or display timestamp. */
+  observeEditSubmission(records:SolidRecord[],done:(submitted:boolean,time:number)=>void){
+    this.editObservers.push(now=>{
+      const submitted=records.every(r=>{
+        const current=r.volume.soil?this.groundBatches.visible.find(c=>c.record.id===r.id)?.record:this.damaged.get(r.id)?.record;
+        return !!current&&!!current.removed===!!r.removed&&current.opening===r.opening&&sameSolidVolume(r,current);
+      });
+      done(submitted,now);
+    });
+  }
+  private reportEditSubmissions(){
+    if(!this.editObservers.length)return;
+    const now=performance.now();
+    for(const observe of this.editObservers.splice(0))observe(now);
+  }
   private readonly groundBatches=new GroundBatches();
   private readonly groundMask=new MiningMask();
   private damaged=new Map<string,DamageDraw>();private treeGeometry=new Map<string,GeometryData[]>();private damageVisibility='';private damageVisibilityRevision='';private damageGeometryRevision=0;
@@ -1363,11 +1380,13 @@ export class IslandRenderer {
     post.setPipeline(this.postPipeline); post.setBindGroup(0, this.postGroup); post.draw(3); post.end();
     this.software?.copy(encoder);
     const sampleGpuCounts=gpuMode?this.sampleGpuScenery(encoder,gpuDraws):undefined;
-    this.gpuProfiler?.resolveInto(encoder);this.device.queue.submit([encoder.finish()]);this.gpuProfiler?.submitted();sampleGpuCounts?.();
+    this.gpuProfiler?.resolveInto(encoder);this.device.queue.submit([encoder.finish()]);
+    this.reportEditSubmissions();
+    this.gpuProfiler?.submitted();sampleGpuCounts?.();
     void this.software?.present().catch(error=>this.onFatal(String(error)));
     this.profiler.endStage('encodeSubmit',stage);
   }
-  dispose() {for(const label of this.labels.values())label.remove();this.labels.clear();
+  dispose() {this.editObservers.length=0;for(const label of this.labels.values())label.remove();this.labels.clear();
     this.disposed = true;
     this.software?.dispose();
     this.gpuProfiler?.dispose();

@@ -233,6 +233,13 @@ try{
   await checkSoil();
   if(dig.bytes>2048)throw Error('Single shovel stroke exceeded the event budget');
   report.ground={cells:cellsDug.length,bytes:dig.bytes};
+  // Inspect the frame after staging. Software adapters can spend several
+  // seconds on a frame and an acknowledged cut may outlive its preview.
+  await p.waitForFunction(()=>{
+    const {renderer:r,building:b}=(window as any).__island;
+    const d=b.destruction;
+    return !r.editObservers.length&&!d.tasks.size&&!d.workerBusy;
+  },null,{timeout:60000});
   report.performance=await p.evaluate(()=>(window as any).__island.building.destruction.performanceReport());
   await p.screenshot({path:output+'.png',timeout:60000});
   stage('Reload and verify the persisted excavation, wall and bench');
