@@ -377,24 +377,71 @@ export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:Vol
     cells[id]={point,normal:localGradient(d,q[0],q[1],q[2]),material:cutMaterial(closest.material,base)};
   }
   const extracted=performance.now();
-  const groups=new Map<string,{vertices:number[];indices:number[]}>();
-  const packed=new WeakMap<ContourCell,number[]>(),ids=new Map<string,Map<ContourCell,number>>();
-  const pack=(c:ContourCell)=>{let p=packed.get(c);if(p)return p;const n=c.normal,axis=Math.abs(n[1])>=Math.max(Math.abs(n[0]),Math.abs(n[2]))?1:Math.abs(n[0])>Math.abs(n[2])?0:2,uv=axis===1?[c.point[0],c.point[2]]:axis===0?[c.point[2],c.point[1]]:[c.point[0],c.point[1]];p=[...c.point,...n,...uv,0,0,0,0,0,0,0,0];packed.set(c,p);return p;};
-  const triangle=(corners:ContourCell[])=>{
-    let contained=true;for(let k=0;k<3;k++){const a=corners[0].point[k],b=corners[1].point[k],c=corners[2].point[k];if(Math.max(a,b,c)<bounds[0][k]||Math.min(a,b,c)>bounds[1][k])return;if(Math.min(a,b,c)<bounds[0][k]||Math.max(a,b,c)>bounds[1][k])contained=false;}
-    const material=corners[0].material;let group=groups.get(material);if(!group){group={vertices:[],indices:[]};groups.set(material,group);}
-    if(contained){let index=ids.get(material);if(!index){index=new Map();ids.set(material,index);}for(const c of corners){let id=index.get(c);if(id===undefined){id=group.vertices.length/16;group.vertices.push(...pack(c));index.set(c,id);}group.indices.push(id);}return;}
-    let polygon=corners.map(pack);
+  type Group={vertices:number[];indices:number[];ids:Map<ContourCell,number>};
+  const groups=new Map<string,Group>();
+  // Each cell is shared by up to six faces. Only material boundaries need
+  // separate indices. Emit packed vertices directly for interior triangles.
+  const append=(out:number[],c:ContourCell)=>{
+    const p=c.point,n=c.normal,axis=Math.abs(n[1])>=Math.max(Math.abs(n[0]),Math.abs(n[2]))?1:Math.abs(n[0])>Math.abs(n[2])?0:2;
+    out.push(p[0],p[1],p[2],n[0],n[1],n[2],axis===0?p[2]:p[0],axis===1?p[2]:p[1],0,0,0,0,0,0,0,0);
+    return out;
+  };
+  const emit=(g:Group,c:ContourCell)=>{
+    let id=g.ids.get(c);
+    if(id===undefined){
+      id=g.vertices.length/16;
+      append(g.vertices,c);
+      g.ids.set(c,id);
+    }
+    g.indices.push(id);
+  };
+  const triangle=(u:ContourCell,v:ContourCell,w:ContourCell)=>{
+    let contained=true;
+    for(let k=0;k<3;k++){
+      const lo=Math.min(u.point[k],v.point[k],w.point[k]),hi=Math.max(u.point[k],v.point[k],w.point[k]);
+      if(hi<bounds[0][k]||lo>bounds[1][k])return;
+      if(lo<bounds[0][k]||hi>bounds[1][k])contained=false;
+    }
+    const material=u.material;
+    let group=groups.get(material);
+    if(!group){group={vertices:[],indices:[],ids:new Map()};groups.set(material,group);}
+    if(contained){emit(group,u);emit(group,v);emit(group,w);return;}
+    let polygon=[append([],u),append([],v),append([],w)];
     // Clip at the same bounds used to suppress the old skin in the GPU. No
     // duplicate surfaces or holes at overlapping prediction-region edges.
-    if(!contained)for(let axis=0;axis<3;axis++)for(const side of [0,1]){const edge=bounds[side][axis],output:number[][]=[];for(let i=0;i<polygon.length;i++){const a=polygon[i],b=polygon[(i+1)%polygon.length],inside=(p:number[])=>side?p[axis]<=edge:p[axis]>=edge,ai=inside(a),bi=inside(b);if(ai)output.push(a);if(ai!==bi){const t=(edge-a[axis])/(b[axis]-a[axis]),p=a.map((v,k)=>v+(b[k]-v)*t);p[axis]=edge;output.push(p);}}polygon=output;}
-    if(polygon.length<3)return;const first=group.vertices.length/16;for(const p of polygon)group.vertices.push(...p);for(let i=1;i<polygon.length-1;i++)group.indices.push(first,first+i,first+i+1);
+    for(let axis=0;axis<3;axis++)for(let side=0;side<2;side++){
+      const edge=bounds[side][axis];
+      if(polygon.every(p=>side?p[axis]<=edge:p[axis]>=edge))continue;
+      const out:number[][]=[];
+      for(let i=0;i<polygon.length;i++){
+        const a=polygon[i],b=polygon[(i+1)%polygon.length];
+        const ai=side?a[axis]<=edge:a[axis]>=edge,bi=side?b[axis]<=edge:b[axis]>=edge;
+        if(ai)out.push(a);
+        if(ai!==bi){
+          const t=(edge-a[axis])/(b[axis]-a[axis]),p=a.map((val,k)=>val+(b[k]-val)*t);
+          p[axis]=edge;out.push(p);
+        }
+      }
+      polygon=out;
+      if(!polygon.length)return;
+    }
+    if(polygon.length<3)return;
+    const first=group.vertices.length/16;
+    for(const p of polygon)group.vertices.push(...p);
+    for(let i=1;i<polygon.length-1;i++)group.indices.push(first,first+i,first+i+1);
   };
-  const quad=(ids:number[],inside:boolean)=>{const c=ids.map(k=>cells[k]);if(c.some(v=>!v))return;const order=inside?[0,1,2,0,2,3]:[0,2,1,0,3,2];triangle(order.slice(0,3).map(i=>c[i]!));triangle(order.slice(3).map(i=>c[i]!));};
-  for(let z=lo[2]+1;z<hi[2];z++)for(let y=lo[1]+1;y<hi[1];y++)for(let x=lo[0]+1;x<hi[0];x++){const id=sampleIndex(x,y,z),d=samples[id];
-    if((d<0)!==(samples[id+1]<0))quad([id-nx-nx*ny,id-nx*ny,id,id-nx],d<0);
-    if((d<0)!==(samples[id+nx]<0))quad([id-1-nx*ny,id-1,id,id-nx*ny],d<0);
-    if((d<0)!==(samples[id+nx*ny]<0))quad([id-1-nx,id-nx,id,id-1],d<0);
+  const quad=(i:number,j:number,k:number,l:number,inside:boolean)=>{
+    const a=cells[i],b=cells[j],c=cells[k],d=cells[l];
+    if(!a||!b||!c||!d)return;
+    if(inside){triangle(a,b,c);triangle(a,c,d);}
+    else{triangle(a,c,b);triangle(a,d,c);}
+  };
+  const plane=nx*ny;
+  for(let z=lo[2]+1;z<hi[2];z++)for(let y=lo[1]+1;y<hi[1];y++)for(let x=lo[0]+1;x<hi[0];x++){
+    const id=sampleIndex(x,y,z),inside=samples[id]<0;
+    if(inside!==(samples[id+1]<0))quad(id-nx-plane,id-plane,id,id-nx,inside);
+    if(inside!==(samples[id+nx]<0))quad(id-1-plane,id-1,id,id-plane,inside);
+    if(inside!==(samples[id+plane]<0))quad(id-1-nx,id-nx,id,id-1,inside);
   }
   if(timing)timing.push(sampled-start,extracted-sampled,performance.now()-extracted);
   return [...groups].map(([material,g])=>({material,vertices:new Float32Array(g.vertices),indices:new Uint32Array(g.indices)}));

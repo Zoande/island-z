@@ -37,10 +37,12 @@ function run(){
     const edited=performance.now(),wood=isTimber(next.source);
     const regions=wood||carvedSurface(next)?timberRegions(next.source,next.volume):
       requestedRegions??mergeVolumeRegions(strokes.flatMap(s=>s.brush?[brushRegion(s.brush)]:[]));
-    // A broad axe strike can display a 50 mm draft until the fine contour
-    // arrives. Sampling is on the same integer lattice. Never downsample the
-    // actual edited field, or a narrow cut through a twig or furniture leg.
-    const stride=wood&&strokes.every(s=>(s.brush?.radius??0)>.155)?2:1;
+    // Broad cuts in trunks and thick uninterrupted slabs can display a
+    // 50 mm draft on the same integer lattice until the fine mesh arrives.
+    // The field stays full resolution. Thin legs and joinery always use it.
+    const only=next.source.primitives.length===1?next.source.primitives[0]:undefined;
+    const thick=only?.type==='box'&&Math.min(...only.half)>=.09;
+    const stride=(wood||thick)&&strokes.every(s=>s.action==='cut'&&(s.brush?.radius??0)>.155)?2:1;
     let meshes=next.removed?[]:regions.flatMap(r=>meshVolumeRegion(next.source,next.volume,r,undefined,stride));
     if(next.prop.kind==='terrain')meshes=shadeTerrainMeshes(next.source,meshes);
     const end=performance.now();
@@ -60,4 +62,11 @@ const wood=solidSource([
 const draft=new SparseVolume(wood,undefined,true);
 draft.edit({axis:[0,0,-1],center:[0,.42,.31],radius:.215,depth:.235,profile:'wedge',seed:1,edge:[1,0,0]});
 for(const r of timberRegions(wood,draft.state))meshVolumeRegion(wood,draft.state,r,undefined,2);
+// V8 specializes the wood pass on tapered stems. Exercise a flat face
+// as well, so switching to building materials does not compile a second
+// set of field and contour paths during the first visible hammer impact.
+const plank=solidSource([{type:'box',center:[0,1.25,0],half:[1.5,1.25,.11],material:'wall-wood'}]);
+const hit=new SparseVolume(plank,undefined,true);
+hit.edit({axis:[0,0,-1],center:[0,1.2,.11],radius:.18,depth:.115,profile:'fracture',seed:2});
+for(const r of timberRegions(plank,hit.state))meshVolumeRegion(plank,hit.state,r,undefined,2);
 self.postMessage({ready:true});
