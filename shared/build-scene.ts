@@ -86,7 +86,7 @@ export class BuildScene {
     }return result;
   }
   gradingSignature(x:number,z:number,extent:number):string{return [...this.floors.query(x+extent/2,z+extent/2,extent*.71+7),...this.permanentFloors.query(x+extent/2,z+extent/2,extent*.71+7)].filter(o=>Math.abs(o.position[0]-(x+extent/2))<extent/2+7&&Math.abs(o.position[2]-(z+extent/2))<extent/2+7).map(o=>JSON.stringify(o)).sort().join('|');}
-  floorAt(x:number,z:number):boolean {return this.floors.query(x,z,0).some(o=>{const a=objectDefinition(o.definitionId).slab!;return floorFootprintContains(o.position,o.normal,o.rotation,a.width+.2,a.depth+.2,x,z);});}
+  floorAt(x:number,z:number):boolean {return this.floors.size>0&&this.floors.query(x,z,0).some(o=>{const a=objectDefinition(o.definitionId).slab!;return floorFootprintContains(o.position,o.normal,o.rotation,a.width+.2,a.depth+.2,x,z);});}
   solid(prop:Prop,id:string,object?:BuildObject):BuildSolid {
     const boxes=boxColliders(prop),collider=boxes?.[0]?.floorPlane?{...boxes[0],kind:'floor' as const}:boxes?.length?{kind:'wall' as const,x:prop.x,z:prop.z,bottom:Math.min(...boxes.map(b=>b.bottom)),top:Math.max(...boxes.map(b=>b.top)),radius:Math.max(...boxes.map(b=>Math.hypot(b.x-prop.x,b.z-prop.z)+b.radius)),wall:boxes[0].wall}:playerCollider(prop,this.rocks[prop.variant]);if(!collider)throw new Error('Object has no physical shape');
     let shape:ConvexShape;

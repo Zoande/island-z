@@ -1,3 +1,4 @@
+import {understorey} from './flora';
 import {isForestSpecies,treeSize} from './species';
 import type {Prop} from './world';
 import type {CharacterCollider} from './character';
@@ -34,8 +35,10 @@ export function playerCollider(prop:Prop,points?:Point3[]):CharacterCollider|nul
   }
   if(prop.kind==='palm')return {x:prop.x,z:prop.z,radius:.42*prop.scale,bottom:prop.y,top:prop.y+[12,17,14][prop.variant]*prop.scale,kind:'tree'};
   if(prop.kind==='bush') {
-    const height=[1.2,1.8,2.4,3.1][prop.variant]*prop.scale;
-    return {x:prop.x,z:prop.z,radius:height*.6+.2*prop.scale,bottom:prop.y,top:prop.y+height,kind:'bush'};
+    const plant=understorey[prop.variant-4];
+    const height=(plant?.height??[1.2,1.8,2.4,3.1][prop.variant])*prop.scale;
+    const radius=plant?plant.spread*.78*prop.scale:height*.6+.2*prop.scale;
+    return {x:prop.x,z:prop.z,radius,bottom:prop.y,top:prop.y+height,kind:'bush'};
   }
   return null;
 }

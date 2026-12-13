@@ -1,3 +1,6 @@
+import {terrainId} from '../shared/terrain-volume';
+import {groundCover,understorey} from '../shared/flora';
+import {coverGeometry,shrubGeometry} from './understorey';
 import {forestGeometry} from './tree-geometry';
 import {isTreeKind,forestSpecies,forestVariants,treeSpecies} from '../shared/species';
 import {kitGeometry} from './joinery-geometry';
@@ -371,6 +374,17 @@ export class IslandRenderer {
     this.assertActive();
     for (let i = 0; i < 12; i++)for(let lod=0;lod<3;lod++) this.meshes.set(`rock-${i}-lod${lod}`, [this.mesh(rockMesh(this.config.seed, i,lod))]);
     for (let i = 0; i < 4; i++)for(let lod=0;lod<3;lod++) this.meshes.set(`grass-${i}-lod${lod}`, [this.mesh(grassMesh(i,lod))]);
+    if(this.world.relief){
+      for(const [kind,plants,build,count] of [['grass',groundCover,coverGeometry,3],['bush',understorey,shrubGeometry,2]] as const){
+        plants.forEach((_,i)=>{
+          for(let lod=0;lod<count;lod++){
+            const data=build(i,lod),name=kind+'-'+(i+4)+'-lod'+lod;
+            this.meshes.set(name,[this.mesh(data)]);
+            if(!lod)this.modelBounds.set(name,modelBounds([data]));
+          }
+        });
+      }
+    }
     for(let lod=0;lod<3;lod++)this.meshes.set(`algae-0-lod${lod}`,[this.mesh({...grassMesh(0,lod),material:'algae'})]);
     for(const definition of objectRegistry.values()){
       if(definition.wall&&definition.asset!=='blender')for(const opening of [undefined,'door','window']as const){const stem=`${definition.id}${opening?'-'+opening:''}-0-lod0`,data=[wallGeometry(definition.id,opening)];this.meshes.set(stem,data.map(d=>this.mesh(d)));this.modelBounds.set(stem,modelBounds(data));}
@@ -448,7 +462,7 @@ export class IslandRenderer {
     this.device.queue.submit([encoder.finish()]); source.destroy(); this.textures.push(texture); return texture;
   }
   private async loadMaterials() {
-    const [terrain, terrainNormal, bark, barkNormal, oak, birch, grass, flat, ground, groundNormal, bush, palm, palmNormal, frond,wood,woodNormal,linen,linenNormal,sprays] = await Promise.all([
+    const [terrain, terrainNormal, bark, barkNormal, oak, birch, grass, flat, ground, groundNormal, bush, palm, palmNormal, frond,wood,woodNormal,linen,linenNormal,sprays,herbs] = await Promise.all([
       this.loadTexture('/textures/terrain-albedo.png', true, 2, 2), this.loadTexture('/textures/terrain-normal-roughness.png', false, 2, 2),
       this.loadTexture('/textures/bark-albedo.png', true, 2, 1), this.loadTexture('/textures/bark-normal-roughness.png', false, 2, 1),
       this.loadTexture('/textures/oak-foliage.png', true, 1, 1, true), this.loadTexture('/textures/birch-foliage.png', true, 1, 1, true),
@@ -460,6 +474,7 @@ export class IslandRenderer {
       this.loadTexture('/textures/wall-wood-albedo.png',true),this.loadTexture('/textures/wall-wood-normal-roughness.png',false),
       this.loadTexture('/textures/linen-albedo.png',true),this.loadTexture('/textures/linen-normal-roughness.png',false),
       this.loadTexture('/textures/sprays.png',true,3,2,true),
+      this.world.relief?this.loadTexture('/textures/understorey.png',true,8,4,true):undefined,
     ]);
     const sampler = this.device.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4 });
     const add = (name: string, color: GPUTexture, normal: GPUTexture, tile: number[], flags: number[], tint = [1, 1, 1, 1]) => {
@@ -488,6 +503,11 @@ export class IslandRenderer {
     add('palm-foliage', frond, flat, [0,0,1,1], [2,1,.30,.38]);
     add('palm-dry-foliage', frond, flat, [0,0,1,1], [2,1,.30,.38], [.85,.65,.38,1]);
     for (let i = 0; i < 4; i++) add(`grass-${i}`, grass, flat, [i, 0, 1, 1], [4, 1, 1.7, .36]);
+    if(herbs){
+      groundCover.forEach((plant,i)=>add('herb-'+i,herbs,flat,[plant.layer,0,1,1],
+        [4,1,plant.shape==='fungus'?0:plant.shape==='tuft'?1.65:1,.27],[...plant.tint,1]));
+      understorey.forEach((plant,i)=>add('shrub-'+i,herbs,flat,[plant.layer,0,1,1],[2,1,.93,.34],[...plant.tint,1]));
+    }
     add('algae',grass,flat,[0,0,1,1],[4,1,1.1,.36],[.42,.70,.34,1]);
     add('wood-interior',wood,woodNormal,[0,2,1,1],[1,1,0,0],[1.42,.84,.387,1]);
     add('deck-cedar',wood,woodNormal,[0,1,1,1],[1,.97,0,0],[.64,.455,.337,1]);
@@ -663,6 +683,15 @@ export class IslandRenderer {
       this.gpuStats=stats;buffer.unmap();
     }).catch(()=>{}).finally(()=>{buffer.destroy();if(this.gpuStatsBuffer===buffer)this.gpuStatsBuffer=undefined;this.gpuStatsBusy=false;});};
   }
+  /** Ordinary grass never needs a second terrain query on the render thread.
+   * Check only an edited voxel containing the root of this placed plant. */
+  private uprooted(prop:Prop):boolean{
+    const scene=this.buildScene;
+    if(!scene?.edits.size)return false;
+    const inset=prop.kind==='bush'?.20:prop.kind==='pebble'?.08*prop.scale:prop.kind==='grass'&&prop.variant>=4?.028:.04;
+    const point:Point3=[prop.x,prop.y+inset-.025,prop.z];
+    return scene.edits.has(terrainId(point))&&scene.groundDistance(point)>0;
+  }
   private prepareGpuScenery(drawn:Resident[],signature:string,damageVisibility:string,camera:PlayerCamera) {
     const origin:Point3=[Math.floor(camera.position[0]/1024)*1024,0,Math.floor(camera.position[2]/1024)*1024];
     const originChanged=origin[0]!==this.gpuOrigin[0]||origin[2]!==this.gpuOrigin[2];
@@ -675,7 +704,7 @@ export class IslandRenderer {
       const groups=new Map<string,{meshes:Mesh[][];tree:boolean;view:GpuSceneryCandidate[];shadow:GpuSceneryCandidate[]}>();
       const add=(prop:Prop,id:string,chunk?:Resident)=>{
         if((!natural||prop.kind==='rock'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(id)?.removed||this.damaged.has(id)))return;
-        if(natural&&['grass','pebble','algae','bush'].includes(prop.kind)&&this.buildScene&&this.buildScene.groundDistance([prop.x,this.buildScene.terrain(prop.x,prop.z).height-.025,prop.z])>0)return;
+        if(natural&&['grass','pebble','algae','bush'].includes(prop.kind)&&this.uprooted(prop))return;
         const info=this.renderInfo(prop,settings,!natural),key=`${prop.kind}/${prop.variant}/${prop.aperture??''}`;
         let group=groups.get(key);if(!group){group={meshes:info.meshes,tree:info.tree,view:[],shadow:[]};groups.set(key,group);}
         const transform=new Float32Array([prop.x-origin[0],prop.y,prop.z-origin[2],prop.scale,...orientation(prop.normal??[0,1,0],prop.rotation)]);
@@ -851,6 +880,7 @@ export class IslandRenderer {
       chunk.placedProps = d.props.filter(prop=>!['grass','pebble','algae'].includes(prop.kind)||!this.buildScene?.floorAt(prop.x,prop.z)).map(prop => {
         const surface = surfaceOnMesh(d, chunk.surfaceVertices!, prop.x, prop.z);
         if (prop.kind === 'pebble') return { ...prop, y: surface.height - .08 * prop.scale, normal: surface.normal };
+        if(prop.kind==='grass'&&prop.variant>=4)return {...prop,y:surface.height-.028,normal:surface.normal};
         if (prop.kind !== 'rock') return { ...prop, y: surface.height - (prop.kind === 'grass'||prop.kind==='algae' ? .04 : .20) };
         const rotation = orientation(surface.normal, prop.rotation);
         const y = embeddedRockHeight(this.rockShapes[prop.variant], prop.x, prop.z, prop.scale, rotation,
@@ -957,7 +987,7 @@ export class IslandRenderer {
       if(!sphereInFrustum(viewPlanes,cx,cy,cz,chunkRadius)&&!sphereInFrustum(lightPlanes,cx,cy,cz,chunkRadius))continue;
       if(Math.hypot(Math.max(d.x-camera.position[0],0,camera.position[0]-d.x-e),Math.max(d.z-camera.position[2],0,camera.position[2]-d.z-e))>1000)continue;
       for (const prop of chunk.placedProps ?? []) {
-      if(['grass','pebble','algae','bush'].includes(prop.kind)&&this.buildScene&&this.buildScene.groundDistance([prop.x,this.buildScene.terrain(prop.x,prop.z).height-.025,prop.z])>0)continue;
+      if(['grass','pebble','algae','bush'].includes(prop.kind)&&this.uprooted(prop))continue;
       if((prop.kind==='rock'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(naturalId(prop))?.removed||this.damaged.has(naturalId(prop))))continue;
       const distance = Math.hypot(prop.x - camera.position[0], prop.z - camera.position[2]);
       if(distance>1000)continue;

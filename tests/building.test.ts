@@ -21,7 +21,9 @@ function request(id='request-0001',definitionId='wall-wood',target:Point3=[0,0,0
 const wall=(id:string,position:Point3=[0,-.1,0],rotation=0):BuildObject=>({id,definitionId:'wall-wood',variant:0,position,rotation,normal:[0,1,0],support:{kind:'terrain'}});
 describe('object registry and collision geometry',()=>{
   it('has nine slots, separate wall IDs, valid reused variants and empty unequip slots',()=>{
-    expect(hotbarSlots).toHaveLength(9);expect(hotbarSlots[8]).toBeNull();expect(objectDefinition('rock').variants).toHaveLength(24);expect(objectDefinition('tree').variants).toHaveLength(15);
+    expect(hotbarSlots).toHaveLength(9);expect(hotbarSlots[8]).toBeNull();expect(objectDefinition('rock').variants).toHaveLength(24);expect(objectDefinition('tree').variants).toHaveLength(30);
+    expect(objectDefinition('tree').variants.slice(0,15).map(v=>v.kind)).toEqual([
+      ...Array(6).fill('oak'),...Array(6).fill('birch'),...Array(3).fill('palm')]);
     for(const d of objectRegistry.values()){expect(d.id).toBeTruthy();if(d.wall)expect(d.variants).toHaveLength(1);}
     for(const id of ['wall-wood','wall-stone']){const m=wallGeometry(id),w=objectDefinition(id).wall!;expect(m.material).toBe(id);for(let i=0;i<m.vertices.length;i+=16){expect(Math.abs(m.vertices[i])).toBeLessThanOrEqual(w.width/2+.0001);expect(m.vertices[i+1]).toBeGreaterThanOrEqual(0);expect(m.vertices[i+1]).toBeLessThanOrEqual(w.height+.0001);expect(Math.abs(m.vertices[i+2])).toBeLessThanOrEqual(w.depth/2+.0001);}}
   });

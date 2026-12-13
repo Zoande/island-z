@@ -1,6 +1,7 @@
 import {CLASSIC_GENERATOR_VERSION,type WorldConfig} from './config';
 import {treeSpecies,isForestSpecies,type TreeKind} from './species';
 import {habitat,forestTree,landingGrove} from './ecology';
+import {acceptsCover,coverVariant,shrubVariant} from './flora';
 import {IslandRelief} from './landforms';
 import { fbm, hash, noise, seedHash, smooth } from './noise';
 import { rockPoints, rockFootprintRadius } from './rocks';
@@ -257,7 +258,7 @@ export class WorldGenerator {
       }
     return props;
   }
-  props(x0: number, z0: number, extent: number, includeGrass = true): Prop[] {
+  props(x0: number, z0: number, extent: number, includeGrass = true, gridSample?:(x:number,z:number)=>SurfaceSample|undefined): Prop[] {
     const props: Prop[] = [], endX = x0 + extent, endZ = z0 + extent;
     const trees = new Map<string, Prop | null>();
     const treeAt = (x: number, z: number) => {
@@ -269,15 +270,40 @@ export class WorldGenerator {
       const tree = treeAt(x, z);
       if (tree && tree.x >= x0 && tree.x < endX && tree.z >= z0 && tree.z < endZ) props.push(tree);
     }
+    // Ground cover is decorative. Reuse the native mesh's 4 m habitat
+    // samples and project a local plane for the acceptance test. Final roots
+    // attach to the exact rendered triangle, including stitched boundaries.
+    // The global lattice also works in independently queried subregions.
+    const patches=new Map<number,SurfaceSample>();
+    const groundPatch=(x:number,z:number):SurfaceSample=>{
+      const px=Math.round(x/4)*4,pz=Math.round(z/4)*4;
+      const key=px*1_000_000+pz;
+      let patch=gridSample?.(px,pz)??patches.get(key);
+      if(!patch){
+        patch=this.sample(px,pz);
+        patches.set(key,patch);
+      }
+      const n=patch.normal;
+      const height=patch.height-((x-px)*n[0]+(z-pz)*n[2])/Math.max(.5,n[1]);
+      return {height,normal:n,forest:patch.forest,weights:patch.weights};
+    };
     const addCandidates = (kind: 'rock' | 'grass' | 'bush', spacing: number, salt: number) => {
       for (let cz = Math.floor(z0 / spacing); cz < Math.ceil(endZ / spacing); cz++) for (let cx = Math.floor(x0 / spacing); cx < Math.ceil(endX / spacing); cx++) {
         const x = (cx + 0.1 + hash(cx, cz, this.seed + salt) * 0.8) * spacing;
         const z = (cz + 0.1 + hash(cx, cz, this.seed + salt + 1) * 0.8) * spacing;
         if (x < x0 || x >= endX || z < z0 || z >= endZ) continue;
-        const surface = this.sample(x, z), chance = hash(cx, cz, this.seed + salt + 2);
+        const surface = kind==='grass'&&this.relief?groundPatch(x,z):this.sample(x,z);
+        const chance = hash(cx, cz, this.seed + salt + 2);
         const water = this.water.sample(x,z);
         if (water && water.level > surface.height && water.bank > .25) continue;
-        if (kind === 'grass' ? surface.height < 5 || surface.weights[0] > .3 || surface.normal[1] < .85
+        if(this.relief&&kind==='grass'){
+          if(!acceptsCover(x,z,this.seed,surface,chance))continue;
+        }else if(this.relief&&kind==='bush'){
+          if(surface.height<1.88||surface.normal[1]<.90||surface.weights[0]>.72||surface.weights[3]>.45
+            ||chance>(.26+surface.forest*.34)*smooth(.26,.64,noise(x/53,z/53,this.seed+461)))continue;
+          const [lx,lz]=this.relief.landing;
+          if(Math.abs(x-lx)<4&&z>lz-22&&z<lz+4)continue;
+        }else if (kind === 'grass' ? surface.height < 5 || surface.weights[0] > .3 || surface.normal[1] < .85
           || chance > (.74 - surface.forest * .32) * (1 - surface.weights[4]) * (1 - surface.weights[5])
           : kind === 'bush' ? surface.height < 7 || surface.normal[1] < .90 || surface.weights[0] > .25
           || chance > (.08 + surface.forest * .25) * smooth(.32, .60, noise(x / 70, z / 70, this.seed + 461))
@@ -286,11 +312,13 @@ export class WorldGenerator {
         const sizeRoll = kind === 'rock' ? hash(cx * 3 + 17, cz * 5 - 23, this.seed + salt + 701) : hash(cx, cz, this.seed + salt + 3);
         const large = kind === 'rock' && sizeRoll > .978 && surface.normal[1] > .65;
         const variant = kind === 'rock' ? large ? (hash(cx, cz, this.seed + salt + 5) < .5 ? 3 : 9) : Math.floor(hash(cx, cz, this.seed + salt + 5) * 12)
+          : this.relief?kind==='grass'?coverVariant(x,z,this.seed,this.config.islandSizeMeters,surface,hash(cx,cz,this.seed+salt+5)):
+            shrubVariant(x,z,this.seed,this.config.islandSizeMeters,surface,this.coastDistance(x,z),hash(cx,cz,this.seed+salt+5))
           : kind === 'bush' ? Math.floor(hash(cx, cz, this.seed + salt + 5) * 4)
           : surface.weights[7] > .20 ? 2 : surface.forest > .5 ? 3 : sizeRoll > .66 ? 1 : 0;
         const scale = kind === 'grass' ? .75 + sizeRoll * .70 : kind === 'bush' ? .70 + sizeRoll * .65 : (large ? 3.6 + (sizeRoll - .978) / .022 * 2.4
           : sizeRoll > .78 ? 1.65 + (sizeRoll - .78) / .22 * 1.85 : .55 + sizeRoll / .78 * .95) * (.60 + surface.normal[1] * .40);
-        const clearance = kind === 'rock' ? this.rockRadii[variant] * scale + 1.5 : kind === 'bush' ? 2.3 * scale : 1.1;
+        const clearance = kind === 'rock' ? this.rockRadii[variant] * scale + 1.5 : kind === 'bush' ? 2.3 * scale : this.relief?.61:1.1;
         let blocked = false;
         const treeX = Math.floor(x / 11), treeZ = Math.floor(z / 11);
         const reach = Math.ceil(clearance / 11);
@@ -303,14 +331,14 @@ export class WorldGenerator {
           scale,
           rotation: hash(cx, cz, this.seed + salt + 4) * Math.PI * 2,
           variant,
-          normal: kind === 'rock' ? surface.normal : undefined });
+          normal: kind === 'rock'||this.relief&&kind==='grass' ? surface.normal : undefined });
       }
     };
     addCandidates('rock', 16, 201);
     addCandidates('bush', 9, 451);
     if (includeGrass) {
       props.push(...this.algaeProps(x0,z0,extent));
-      addCandidates('grass', 3.2, 301);
+      addCandidates('grass', this.relief?1.68:3.2, 301);
       // Sparse global patch owners scatter small angular stones without a visible grid.
       // Include a margin so patches crossing chunk boundaries keep identical ownership.
       const spacing = 18, radius = 3;
