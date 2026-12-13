@@ -74,6 +74,8 @@ describe('renderer persistent GPU scenery cache',()=>{
     const {instance:renderer,culler,chunk}=makeRenderer([prop('oak',80,60),prop('rock',130,90,2)]);
     const drawn=chunk();invoke(renderer,drawn);
     const uploads=culler.candidateUploads,allocations=culler.outputAllocations,batches=[...renderer.gpuNaturalDraws],candidateLists=batches.map((draw:any)=>draw.batch.candidates),outputs=batches.map((draw:any)=>draw.batch.output);
+    const views=batches.filter(draw=>!draw.shadow);
+    expect(views.map(d=>d.mesh.key).sort()).toEqual(['oak-lod0','oak-lod1','oak-lod2','rock-lod0','rock-lod1','rock-lod2']);
     for(let i=1;i<=1000;i++)invoke(renderer,drawn,'topology:1','removed:none',i%1024,(i*13)%1024);
     expect(culler.candidateUploads).toBe(uploads);expect(culler.outputAllocations).toBe(allocations);
     expect(renderer.gpuNaturalDraws).toHaveLength(batches.length);

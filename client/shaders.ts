@@ -156,11 +156,22 @@ fn transform(v: Vertex) -> Interpolated {
   p += 2.0 * cross(q.xyz, cross(q.xyz, p) + q.w * p);
   let n = v.normal + 2.0 * cross(q.xyz, cross(q.xyz, v.normal) + q.w * v.normal);
   let anchor = v.instance.xyz;
-  let windAmount = select(material.flags.z * max(v.position.y, 0.0), 0.0, frame.settings.z > .5);
-  let phase = (anchor.x + frame.camera.x) * .021 + (anchor.z + frame.camera.z) * .031;
-  let wave = sin(frame.time.x * 1.3 + phase);
-  p.x += wave * windAmount * .04 * lighting.weather.z;
-  p.z += sin(frame.time.x * 1.6 + phase) * windAmount * .025 * lighting.weather.z;
+  if (material.flags.z > 0.0 && frame.settings.z < .5) {
+    // Vegetation bends with a shared long wave and a faster ripple along
+    // exposed tips. Limit displacement of tall crowns at the branch sockets.
+    let world = anchor.xz + frame.camera.xz;
+    let phase = dot(world, vec2f(.17, .091));
+    let time = frame.time.x;
+    let above = max(v.position.y, 0.0);
+    let leafy = material.flags.x == 2.0;
+    let tip = clamp(1.0-v.uv.y,0.0,1.0);
+    let sway = select(min(above,2.4),min(above,3.8)*(.08+.92*tip),leafy);
+    let amount = material.flags.z * sway * lighting.weather.z;
+    let gust = sin(time*1.52+phase) + .38*sin(time*2.35+phase*2.15);
+    let ripple = sin(time*3.1 + dot(world+p.xz,vec2f(.79,.52)) + .66*p.y);
+    p.x += (.041*gust+.022*ripple*tip)*amount;
+    p.z += (.021*gust-.018*ripple*tip)*amount;
+  }
   var out: Interpolated;
   out.position = p + anchor;
   out.clip = frame.vp * vec4f(out.position, 1.0);

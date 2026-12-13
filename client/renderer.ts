@@ -671,7 +671,7 @@ export class IslandRenderer {
     const builtSignature=`${this.buildScene?.revision??0}/${damageVisibility}/${this.propInfoSignature}/${this.frontToBack}/${origin}`;
     const settings=qualities[this.quality];
     const rebuild=(old:GpuSceneryDraw[],natural:boolean)=>{
-      // Candidate data is shared across material parts, LODs and distance bins.
+      // Candidate data is shared across material parts and LODs.
       const groups=new Map<string,{meshes:Mesh[][];tree:boolean;view:GpuSceneryCandidate[];shadow:GpuSceneryCandidate[]}>();
       const add=(prop:Prop,id:string,chunk?:Resident)=>{
         if((!natural||prop.kind==='rock'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(id)?.removed||this.damaged.has(id)))return;
@@ -698,9 +698,12 @@ export class IslandRenderer {
       };
       try{
         for(const [groupKey,group] of groups){
-          const bins=this.frontToBack?[[0,100],[100,250],[250,1e20]]:[[0,1e20]];
-          for(let level=0;level<group.meshes.length;level++)for(const mesh of group.meshes[level]??[])for(let bin=0;bin<bins.length;bin++){
-            emit(mesh,group.view,{mode:'view',level,boundaries:[],range:settings.trees,tree:group.tree&&natural,distanceMin:bins[bin][0],distanceMax:bins[bin][1],indexCount:mesh.count},false,bin,groupKey);
+          // Each LOD already selects a distance interval (including its fade).
+          // Use it as the coarse depth order without running the entire GPU
+          // selection and indexed draw three times for each mesh.
+          for(let level=0;level<group.meshes.length;level++)for(const mesh of group.meshes[level]??[]){
+            emit(mesh,group.view,{mode:'view',level,boundaries:[],range:settings.trees,tree:group.tree&&natural,
+              indexCount:mesh.count},false,this.frontToBack?level:0,groupKey);
           }
           const offset=group.tree?settings.shadowLodOffset:0;
           if(group.shadow.length)for(let level=0;level<group.meshes.length-offset;level++)for(const mesh of group.meshes[level+offset]??[]){
