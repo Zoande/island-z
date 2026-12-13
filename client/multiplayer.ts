@@ -28,6 +28,9 @@ export class MultiplayerClient {
    try{const result=await this.request('command',{kind,request});if(result.inventory)this.inventoryPrediction.accept(result.inventory,request.requestId);return result;}
    finally{this.inventoryPrediction.settle(request.requestId);}
  }
+ seedTimber(models:Map<string,import('../shared/destruction').TreeSolidAsset>){
+   this.worker.postMessage({type:'timber',models:[...models]});
+ }
  setInterest(cells:string[]){this.worker.postMessage({type:'interest',cells});}
  selectSlot(slot:number){if(!Number.isInteger(slot)||slot<0||slot>8)return;this.selectedSlot=slot;this.worker.postMessage({type:'slot',slot});}
  private receive(m:any){if(m.rpc){const p=this.requests.get(m.rpc);if(p){this.requests.delete(m.rpc);if(m.error)p.reject(new Error(m.error));else p.resolve(m.value);}return;}

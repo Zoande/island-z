@@ -1,3 +1,4 @@
+import {solidStroke} from '../shared/solid-stroke';
 import {workTool} from '../shared/tools';
 import {groundDelta,compactGround} from '../shared/terrain-stroke';
 import {SpatialIndex} from '../shared/spatial-index';
@@ -46,7 +47,13 @@ export class WorldRuntime {
  private rememberReceipt(id:string,fingerprint:string,result:any){this.receipts.set(id,{fingerprint,result});while(this.receipts.size>512)this.receipts.delete(this.receipts.keys().next().value!);}
  private relevant(s:Session,r:any){return solidCells(r).some(k=>s.cells.has(k));}
  private publish(patch:WorldPatch){for(const s of this.sessions.values())for(const r of patch.solids){if(r.removed)s.environment.remove(r.id);else{const collision=this.edits.collision(r.id);if(collision)s.environment.install(r,collision.boxes);}}
-   for(const [connection,s]of this.sessions){const solids=patch.solids.filter(r=>this.relevant(s,r)),ids=new Set(solids.map(r=>r.id)),removedLeveling=(patch.removedLeveling??[]).filter(id=>{const r=patch.solids.find(v=>v.id===id),o=r?.object??this.builds.scene.placed.get(id)?.prop;return !!o&&s.cells.has(buildCell('position'in o?o.position[0]:o.x,'position'in o?o.position[2]:o.z));});const filtered={...patch,solids,removedBuilds:patch.removedBuilds.filter(id=>ids.has(id)),leveling:patch.leveling.filter(o=>s.cells.has(buildCell(o.position[0],o.position[2]))),removedLeveling,openings:patch.openings.filter(o=>ids.has(o.id)||this.builds.scene.placed.get(o.id)&&s.cells.has(buildCell(this.builds.scene.placed.get(o.id)!.prop.x,this.builds.scene.placed.get(o.id)!.prop.z)))};
+   const cut=patch.stroke&&patch.solids.length===1?solidStroke(patch.solids[0],patch.stroke):undefined;
+   for(const [connection,s]of this.sessions){const solids=patch.solids.filter(r=>this.relevant(s,r)),ids=new Set(solids.map(r=>r.id)),removedLeveling=(patch.removedLeveling??[]).filter(id=>{const r=patch.solids.find(v=>v.id===id),o=r?.object??this.builds.scene.placed.get(id)?.prop;return !!o&&s.cells.has(buildCell('position'in o?o.position[0]:o.x,'position'in o?o.position[2]:o.z));});const filtered={...patch,stroke:undefined,solids,removedBuilds:patch.removedBuilds.filter(id=>ids.has(id)),leveling:patch.leveling.filter(o=>s.cells.has(buildCell(o.position[0],o.position[2]))),removedLeveling,openings:patch.openings.filter(o=>ids.has(o.id)||this.builds.scene.placed.get(o.id)&&s.cells.has(buildCell(this.builds.scene.placed.get(o.id)!.prop.x,this.builds.scene.placed.get(o.id)!.prop.z)))};
+   if(s.compact&&cut&&solids.length){
+     this.emit(connection,{type:'world',tick:this.tick,buildRevision:this.builds.revision,cut,
+       patch:{...filtered,solids:[]}});
+     continue;
+   }
    if(patch.ground&&solids.length){
      // The binary event contains only the brush and per-cell revision/digest.
      // Peers derive the visible and collision geometry on their own workers.

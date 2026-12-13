@@ -1,3 +1,4 @@
+import {replaySolid} from '../shared/solid-stroke';
 import {replayGround,restoreGround} from '../shared/terrain-stroke';
 import {collisionBoxes} from '../shared/volume-collision';
 import {WorldGenerator} from '../shared/world';
@@ -7,7 +8,7 @@ import {SimulationEnvironment} from '../shared/simulation';
 import {initializePhysics} from '../shared/solid-physics';
 import {encodeMessage,decodeMessage,PROTOCOL_VERSION,type InputStep,type PlayerState,unpackPose,type PosePlayer} from '../shared/network';
 import type {WorldPatch,SolidRecord} from '../shared/destruction';
-import {solidCells} from '../shared/destruction';
+import {isTree,solidCells,treeSolidAssets} from '../shared/destruction';
 import {closeForReconnect} from './socket-close';
 import {mayPredictDuringReconnect,trimAcknowledgedInputs,MAX_RECONNECT_INPUTS} from './reconnect-policy';
 import {emptyInventory,validateInventory,normalizeInventory} from '../shared/inventory';
@@ -34,7 +35,21 @@ function reconcileOwn(state:CharacterState,time:number){
 }
 function send(m:any){if(socket?.readyState!==WebSocket.OPEN)return false;if(socket.bufferedAmount>128*1024){closeForReconnect(socket,'Send queue full');return false;}const bytes=encodeMessage(m);metrics.sentBytes+=bytes.length;socket.send(bytes);return true;}
 function flushInputs(drain=false){if(!connected)return false;do{if(!outgoing.length)return true;const steps=outgoing.slice(0,24),drainsQueue=steps.length===outgoing.length;const sent=send({type:'inputs',steps,...(!antiCheatEnabled&&drainsQueue?{state:character.capture(),stateSeq:steps[steps.length-1].seq}:{})});if(!sent)return false;outgoing.splice(0,steps.length);}while(drain&&outgoing.length);return outgoing.length===0;}
+function repairRegion(x:number,z:number){
+  const near=wanted.filter(k=>{
+    const [cx,cz]=k.split(':').map(Number);
+    return Math.abs(cx-Math.floor(x/512))<=1&&Math.abs(cz-Math.floor(z/512))<=1;
+  });
+  if(near.length)void baseline(near).catch(()=>closeForReconnect(socket,'World resync needed'));
+}
 function applyWorld(m:any){
+ if(m.cut){
+   const record=replaySolid(m.cut,scene);
+   if(!record){repairRegion(m.cut.prop.x,m.cut.prop.z);return;}
+   m.patch.solids=[record];
+   m.collisions=record.removed?[]:[{id:record.id,revision:record.revision,
+     boxes:collisionBoxes(record.source,record.volume,isTree(record.prop)?.1:.05)}];
+ }
  if(m.edits?.ground?.length){
    const records=restoreGround(m.edits.ground,p=>scene.terrainRecord(p));
    for(const r of records){
@@ -49,8 +64,7 @@ function applyWorld(m:any){
      // The event cannot safely be applied on a missing or divergent base.
      // Reload a small authoritative neighbourhood while queuing later events.
      const [x,,z]=m.excavation.brush.center;
-     const near=wanted.filter(k=>{const [cx,cz]=k.split(':').map(Number);return Math.abs(cx-Math.floor(x/512))<=1&&Math.abs(cz-Math.floor(z/512))<=1;});
-     if(near.length)void baseline(near).catch(()=>closeForReconnect(socket,'Ground resync needed'));
+     repairRegion(x,z);
      return;
    }
    m.patch.solids=records;
@@ -87,6 +101,7 @@ async function baseline(cells:string[]){const g=generation;await subscription;if
 }
 self.onmessage=async(e:MessageEvent)=>{const m=e.data;try{
  if(m.type==='start'){await initializePhysics();identity=m.identity;nickname=m.nickname;endpoint=m.endpoint;api=m.api;scene=new BuildScene(new WorldGenerator(m.config));environment=new SimulationEnvironment(scene,identity,()=>[...remote.values()].map(p=>({id:p.id,feet:p.state.feet})),()=>simTime);character=new Character(environment);connect();}
+ else if(m.type==='timber'){for(const [id,asset]of m.models)treeSolidAssets.set(id,asset);}
  else if(m.type==='input')input={...m.input,slot:selectedSlot};
  else if(m.type==='slot'&&Number.isInteger(m.slot)&&m.slot>=0&&m.slot<9){selectedSlot=m.slot;input={...input,slot:selectedSlot};applyHands();}
  else if(m.type==='interest')subscribe(m.cells);

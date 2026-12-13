@@ -61,7 +61,11 @@ export class DestructionStore {
     const interval=a.action==='cut'?swingInterval(a.tool):DESTRUCTION.intervalMs;
     const now=a.actionTime??Date.now();if(this.antiCheatEnabled&&now-(this.cadence.get(a.sessionId)??-Infinity)<interval-25)return fail('cadence','Wait for the next stroke');
     await this.hydrateNear(a.eye[0],a.eye[2]);const scene=this.builds.scene,hit=scene.raycast(a.eye,a.direction,DESTRUCTION.reach,a.action==='repair',true);if(!hit?.solid||(hit.solid.id!==a.targetId&&!(hit.solid.prop.kind==='terrain'&&(a.action==='cut'||a.action==='fill')&&a.targetId.startsWith('terrain:'))))return fail('target','Target moved or is out of reach');
-    const solid=hit.solid,old=scene.edits.get(solid.id);if(this.antiCheatEnabled&&solid.prop.kind!=='terrain'&&(old?.revision??0)!==a.targetRevision)return fail('revision','Target changed · aim again');const rule=destructionRule(solid.prop);if(!rule)return fail('target','This object cannot be destroyed');
+    const solid=hit.solid,old=scene.edits.get(solid.id);
+    // A second player may have carved this stationary object since the aim
+    // sample. This lane already raycast the latest material at the same ID.
+    const reaim=a.action==='cut'&&a.tool&&!old?.fall&&(old?.revision??0)>a.targetRevision;
+    if(this.antiCheatEnabled&&!reaim&&solid.prop.kind!=='terrain'&&(old?.revision??0)!==a.targetRevision)return fail('revision','Target changed · aim again');const rule=destructionRule(solid.prop);if(!rule)return fail('target','This object cannot be destroyed');
     if(a.action==='fill'&&solid.prop.kind!=='terrain')return fail('target','Aim at an excavated surface to backfill');
     if(a.action==='repair'&&(!solid.object||!rule.repairable||old?.fall))return fail('repair','Only surviving built walls, floors, and roofs can be repaired');
     if(a.action==='dismantle'&&rule.mode!=='whole'||a.action==='cut'&&rule.mode==='whole')return fail('mode','Wrong action for this object');
@@ -92,6 +96,7 @@ export class DestructionStore {
     }else{
       const start=performance.now(),volume=new SparseVolume(record.source,record.volume);if(!old&&record.opening)volume.edit(openingBrush(record,record.opening));
       const brush=actionBrush(record,hit.point,a.direction,a.action==='repair',brushSeed(a.requestId),a.tool);
+      if(a.action==='cut')patch.stroke=brush;
       const players=[a.feet,...[...this.actors].filter(([id,p])=>id!==a.sessionId&&Date.now()-p.touched<5000).map(([,p])=>p.feet)];
       const obstacles=a.action==='repair'?scene.nearby(hit.point[0],hit.point[2],1):[];
       const allowed=a.action==='repair'?(p:Point3)=>{const w=worldPoint(record,p);if(players.some(feet=>Math.hypot(w[0]-feet[0],w[2]-feet[2])<.39&&w[1]>feet[1]-.025&&w[1]<feet[1]+2.19))return false;for(const other of obstacles){if(other.id===record.id)continue;if(other.object?.support.kind==='wall'&&other.object.support.id===record.id&&['door','window'].includes(objectDefinition(other.object.definitionId).attachment??'')){const o=openingBrush(record,objectDefinition(other.object.definitionId).attachment as 'door'|'window');if(Math.abs(p[0])<o.box![0]+.025&&Math.abs(p[1]-o.center[1])<o.box![1]+.025)return false;}else if(pointInSolid(other,w))return false;}return true;}:undefined;
