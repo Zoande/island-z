@@ -15,7 +15,33 @@ export function primitiveDistance(p:Point3,s:SolidPrimitive):number {
   if(s.type==='box'){const x=Math.abs(p[0]-s.center[0])-s.half[0],y=Math.abs(p[1]-s.center[1])-s.half[1],z=Math.abs(p[2]-s.center[2])-s.half[2];return Math.hypot(Math.max(0,x),Math.max(0,y),Math.max(0,z))+Math.min(0,Math.max(x,y,z));}
   if(s.type==='planes'){let d=-Infinity;for(const v of s.planes)d=Math.max(d,v[0]*p[0]+v[1]*p[1]+v[2]*p[2]-v[3]);return d;}
   if(s.type==='heightfield'){const u=Math.max(0,Math.min(s.grid-1e-8,(p[0]-s.bounds[0][0])/s.spacing)),v=Math.max(0,Math.min(s.grid-1e-8,(p[2]-s.bounds[0][2])/s.spacing)),x=Math.floor(u),z=Math.floor(v),f=u-x,g=v-z,n=s.grid+1,a=s.heights[z*n+x],b=s.heights[z*n+x+1],c=s.heights[(z+1)*n+x],d=s.heights[(z+1)*n+x+1],h=f+g<=1?a+(b-a)*f+(c-a)*g:b*(1-g)+d*(f+g-1)+c*(1-f),dx=(f+g<=1?b-a:d-c)/s.spacing,dz=(f+g<=1?c-a:d-b)/s.spacing;if(s.terrain)return (p[1]-h)/Math.hypot(dx,1,dz);return Math.max((p[1]-h)/Math.hypot(dx,1,dz),s.bounds[0][1]-p[1],s.bounds[0][0]-p[0],p[0]-s.bounds[1][0],s.bounds[0][2]-p[2],p[2]-s.bounds[1][2]);}
-  const x=s.b[0]-s.a[0],y=s.b[1]-s.a[1],z=s.b[2]-s.a[2],px=p[0]-s.a[0],py=p[1]-s.a[1],pz=p[2]-s.a[2],length=Math.hypot(x,y,z),raw=(px*x+py*y+pz*z)/Math.max(1e-12,length*length),t=Math.max(0,Math.min(1,raw));if(s.type==='cylinder'){const radial=Math.hypot(px-x*raw,py-y*raw,pz-z*raw)-(s.r0+(s.r1-s.r0)*t),cap=Math.max(-raw,raw-1)*length;return Math.hypot(Math.max(0,radial),Math.max(0,cap))+Math.min(0,Math.max(radial,cap));}return Math.hypot(px-x*t,py-y*t,pz-z*t)-(s.r0+(s.r1-s.r0)*t);
+  const x=s.b[0]-s.a[0],y=s.b[1]-s.a[1],z=s.b[2]-s.a[2],px=p[0]-s.a[0],py=p[1]-s.a[1],pz=p[2]-s.a[2];
+  const length2=x*x+y*y+z*z,raw=(px*x+py*y+pz*z)/Math.max(1e-12,length2),t=Math.max(0,Math.min(1,raw));
+  if(s.type==='cylinder'){const length=Math.sqrt(length2);const radial=Math.hypot(px-x*raw,py-y*raw,pz-z*raw)-(s.r0+(s.r1-s.r0)*t),cap=Math.max(-raw,raw-1)*length;return Math.hypot(Math.max(0,radial),Math.max(0,cap))+Math.min(0,Math.max(radial,cap));}
+  return Math.sqrt((px-x*t)**2+(py-y*t)**2+(pz-z*t)**2)-(s.r0+(s.r1-s.r0)*t);
+}
+/** Bound the minimum distance over an entire sample brick. Projection onto
+ * a segment is non-expansive. A taper adds at most its radial slope to the
+ * distance Lipschitz bound. This also handles a root intersecting a trunk. */
+function brickCandidates(primitives:SolidPrimitive[],x:number,y:number,z:number){
+  if(primitives.length<2)return primitives;
+  const center:Point3=[(8*x+3.5)*VOXEL_SIZE,(8*y+3.5)*VOXEL_SIZE,(8*z+3.5)*VOXEL_SIZE];
+  const radius=3.5*VOXEL_SIZE*Math.sqrt(3);
+  const lower:number[]=[];
+  let upper=Infinity;
+  for(const s of primitives){
+    if(s.type==='heightfield'||s.type==='planes')return primitives;
+    const spread=radius*(s.type==='box'?1:1+Math.abs(s.r1-s.r0)/Math.max(1e-10,Math.hypot(s.b[0]-s.a[0],s.b[1]-s.a[1],s.b[2]-s.a[2])));
+    const d=primitiveDistance(center,s);
+    upper=Math.min(upper,d+spread);
+    lower.push(d-spread);
+  }
+  return primitives.filter((_,i)=>lower[i]<=upper+1e-7);
+}
+function closestDistance(p:Point3,candidates:SolidPrimitive[]){
+  let d=Infinity;
+  for(let i=0;i<candidates.length;i++)d=Math.min(d,primitiveDistance(p,candidates[i]));
+  return d;
 }
 const sourceIndices=new WeakMap<SolidSource,Map<string,SolidPrimitive[]>>();
 const localBounds=new WeakMap<SolidSource,[Point3,Point3][]>();
@@ -88,16 +114,42 @@ export class SparseVolume {
     for(let z=0;z<2;z++)for(let y=0;y<2;y++)for(let x=0;x<2;x++)value+=this.sample(i[0]+x,i[1]+y,i[2]+z)*(x?f[0]:1-f[0])*(y?f[1]:1-f[1])*(z?f[2]:1-f[2]);return value;
   }
   normal(p:Point3):Point3 {const h=VOXEL_SIZE*.5,v=[0,1,2].map(i=>{const a=[...p]as Point3,b=[...p]as Point3;a[i]+=h;b[i]-=h;return this.distance(a)-this.distance(b);}),length=Math.hypot(...v)||1;return v.map(n=>n/length)as Point3;}
-  private brick(key:string):Int16Array{const old=this.state.bricks[key];if(old)return old;const [x,y,z]=key.split(':').map(Number),values=new Int16Array(512);for(let k=0;k<8;k++)for(let j=0;j<8;j++)for(let i=0;i<8;i++)values[k*64+j*8+i]=quantize(this.base([(x*8+i)*VOXEL_SIZE,(y*8+j)*VOXEL_SIZE,(z*8+k)*VOXEL_SIZE]));this.state.bricks[key]=values;return values;}
+  private brick(key:string,activate=true):Int16Array{
+    const old=this.state.bricks[key];if(old)return old;
+    const [x,y,z]=key.split(':').map(Number),values=new Int16Array(512);
+    const candidates=brickCandidates(this.source.primitives,x,y,z),p:Point3=[0,0,0];
+    for(let k=0;k<8;k++)for(let j=0;j<8;j++)for(let i=0;i<8;i++){
+      p[0]=(x*8+i)*VOXEL_SIZE;p[1]=(y*8+j)*VOXEL_SIZE;p[2]=(z*8+k)*VOXEL_SIZE;
+      let d=closestDistance(p,candidates);
+      for(const c of this.state.clips??[])d=Math.max(d,dot(p,c.normal)-c.offset);
+      values[k*64+j*8+i]=quantize(d);
+    }
+    if(activate)this.state.bricks[key]=values;
+    return values;
+  }
   edit(brush:EditBrush,repair=false,allowed?:(p:Point3)=>boolean):boolean {
     if(this.state.soil)throw Error('Use a world-space terrain edit for ground');
     const extent=brush.box??brush.axis.map(v=>Math.abs(v)*brush.depth+brush.radius+VOXEL_SIZE)as Point3;
     const lo=brush.center.map((v,i)=>Math.floor((v-extent[i]-VOXEL_SIZE)/VOXEL_SIZE)),hi=brush.center.map((v,i)=>Math.ceil((v+extent[i]+VOXEL_SIZE)/VOXEL_SIZE));
-    const copied=new Set<string>();let changed=false;
+    const copied=new Set<string>(),fresh=new Map<string,Int16Array>();
+    const plain=!repair&&!this.state.mask&&!this.state.clips?.length;
+    let changed=false;
+    const p:Point3=[0,0,0];
     for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
-      const p:[number,number,number]=[x*VOXEL_SIZE,y*VOXEL_SIZE,z*VOXEL_SIZE],d=brushDistance(p,brush);if(d>VOXEL_SIZE*2||allowed&&!allowed(p))continue;
-      const before=this.sample(x,y,z),after=repair?Math.max(this.base(p),Math.min(before,d)):Math.max(before,-d),value=quantize(after);if(value===quantize(before))continue;
-      const c=coordinates(x,y,z);if(!copied.has(c.key)){this.state.bricks[c.key]=this.brick(c.key).slice();copied.add(c.key);}this.state.bricks[c.key][c.index]=value;changed=true;
+      p[0]=x*VOXEL_SIZE;p[1]=y*VOXEL_SIZE;p[2]=z*VOXEL_SIZE;
+      const d=brushDistance(p,brush);
+      if(d>VOXEL_SIZE*2||allowed&&!allowed(p))continue;
+      const c=coordinates(x,y,z);
+      let samples=this.state.bricks[c.key]??fresh.get(c.key);
+      if(!samples){samples=this.brick(c.key,false);fresh.set(c.key,samples);}
+      const before=plain?samples[c.index]*DISTANCE_UNIT:this.sample(x,y,z);
+      const after=repair?Math.max(this.base(p),Math.min(before,d)):Math.max(before,-d),value=quantize(after);
+      if(value===quantize(before))continue;
+      if(!copied.has(c.key)){
+        this.state.bricks[c.key]=fresh.has(c.key)?samples:samples.slice();
+        copied.add(c.key);
+      }
+      this.state.bricks[c.key][c.index]=value;changed=true;
       if(repair&&this.state.mask){if(!copied.has('mask:'+c.key)){this.state.mask[c.key]=(this.state.mask[c.key]??new Array(16).fill(0)).slice();copied.add('mask:'+c.key);}this.state.mask[c.key][c.index>>>5]|=1<<(c.index&31);}
     }
     // A fully repaired brick returns to the implicit source, keeping saves small.
@@ -227,9 +279,10 @@ export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:Vol
   const point:Point3=[0,0,0];
   for(let bz=Math.floor(lo[2]/8);bz<=Math.floor((hi[2]+1)/8);bz++)for(let by=Math.floor(lo[1]/8);by<=Math.floor((hi[1]+1)/8);by++)for(let bx=Math.floor(lo[0]/8);bx<=Math.floor((hi[0]+1)/8);bx++){
     const key=`${bx}:${by}:${bz}`,brick=state.bricks[key],mask=state.mask?.[key];
+    const candidates=brick?primitives:brickCandidates(primitives,bx,by,bz);
     for(let z=Math.max(lo[2],bz*8);z<=Math.min(hi[2]+1,bz*8+7);z++)for(let y=Math.max(lo[1],by*8);y<=Math.min(hi[1]+1,by*8+7);y++)for(let x=Math.max(lo[0],bx*8);x<=Math.min(hi[0]+1,bx*8+7);x++){
       const index=(z-bz*8)*64+(y-by*8)*8+x-bx*8;point[0]=x*VOXEL_SIZE;point[1]=y*VOXEL_SIZE;point[2]=z*VOXEL_SIZE;
-      let d=Infinity;if(brick)d=brick[index]*DISTANCE_UNIT;else{for(const s of primitives)d=Math.min(d,primitiveDistance(point,s));d=quantize(d)*DISTANCE_UNIT;}
+      let d=(brick?brick[index]:quantize(closestDistance(point,candidates)))*DISTANCE_UNIT;
       for(const c of state.clips??[])d=Math.max(d,quantize(dot(point,c.normal)-c.offset)*DISTANCE_UNIT);
       if(d<0&&state.mask&&!((mask?.[index>>>5]??0)&(1<<(index&31))))d=VOXEL_SIZE*.5;
       samples[sampleIndex(x,y,z)]=d;
