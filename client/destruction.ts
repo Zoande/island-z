@@ -1,3 +1,4 @@
+import {isForestSpecies,treeSpecies} from '../shared/species';
 import {windfalls} from '../shared/windfall';
 import {isSeat,usableSurface} from '../shared/rest';
 import {hasCargo} from '../shared/storage';
@@ -275,8 +276,8 @@ export class DestructionController {
     if(!shouldSampleTarget(now,this.lastTargetSample,signature,this.targetSignature))return;
     this.targetSignature=signature;this.lastTargetSample=now;
     const hit=this.building.scene.raycast([...eye]as Point3,this.camera.forward,DESTRUCTION.reach,this.repair,true),solid=hit?.solid;
-    if(!solid){this.targetContext=this.building.connectionState!=='Connected'?this.building.connectionState==='Connecting'?'Waiting for the world':'Reconnecting':this.repair?'No repair target within 4 m':'No target within 4 m · Right-click gather';return;}
-    const rule=destructionRule(solid.prop),name=solid.object?objectDefinition(solid.object.definitionId).label:objectRegistry.get(solid.prop.kind)?.label??(solid.prop.kind==='terrain'?'Ground':solid.prop.kind==='rock'?'Rock':solid.prop.kind==='windfall'?windfalls[solid.prop.variant].label:isTree(solid.prop)?'Tree':'Solid');
+    if(!solid){this.targetContext=this.building.connectionState!=='Connected'?this.building.connectionState==='Connecting'?'Waiting for the world':'Reconnecting':this.repair?'No repair target within 4 m':'';return;}
+    const rule=destructionRule(solid.prop),name=solid.object?objectDefinition(solid.object.definitionId).label:objectRegistry.get(solid.prop.kind)?.label??(solid.prop.kind==='terrain'?'Ground':solid.prop.kind==='rock'?'Rock':solid.prop.kind==='windfall'?windfalls[solid.prop.variant].label:isForestSpecies(solid.prop.kind)?treeSpecies[solid.prop.kind].label:solid.prop.kind==='palm'?'Coconut palm':solid.prop.kind==='birch'?'Birch':solid.prop.kind==='oak'?'Oak':'Solid');
     const toggle=solid.object&&canToggle(objectDefinition(solid.object.definitionId));
     if(solid.object&&!this.repair&&isSeat(solid.object.definitionId)){
       const mode=solid.object.definitionId==='bed'?'F rest':solid.object.definitionId==='bench'?'F sit on this side':'F sit';
@@ -306,6 +307,7 @@ export class DestructionController {
       return;
     }
     this.targetContext=describeTargetAction({name,kind:solid.prop.kind==='terrain'?'terrain':solid.prop.kind==='rock'?'rock':isTree(solid.prop)?'tree':'solid',mode:toolMode(solid.prop,this.tool),repairable:!!solid.object&&!!rule?.repairable,desk:solid.prop.kind==='crafting-desk'||solid.object?.definitionId==='crafting-desk',lamp:solid.prop.kind==='lantern',doorOpen:toggle?!!solid.object?.state?.open:undefined,interactionOutOfReach:hit!.distance>3&&(solid.object?.definitionId==='crafting-desk'||toggle)},{repair:this.repair,rightArmUsable:effects.rightArmUsable,canBuild:effects.canBuild,worldIdentity:this.building.worldIdentity,connectionState:this.building.connectionState});
+    if(!this.repair&&solid.object&&solid.record?.revision&&rule?.repairable)this.targetContext+=' · Hold R repair';
   }
   update(){
     if(this.camera.rest){this.right=false;this.repair=false;}

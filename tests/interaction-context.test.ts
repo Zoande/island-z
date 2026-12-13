@@ -17,15 +17,15 @@ describe('interaction HUD context',()=>{
     expect(itemDisplayName('wood')).toBe('Wood');
     expect(itemDisplayName('bandage',undefined,'Bandage')).toBe('Bandage');
     expect(itemDisplayName('crutches',undefined,'Crutches')).toBe('Crutches');
-    expect(describeHud({itemName:'Hands',pending:false})).toEqual({hint:'Hands',controls:'Right-click gather · Hold R repair · E inventory · 1–9 select'});
+    expect(describeHud({itemName:'Hands',pending:false})).toEqual({hint:'Hands',controls:'Right-click gather'});
   });
 
   it('keeps placement rejection reasons visible beside build controls',()=>{
-    expect(describeHud({itemName:'Wood floor',placementReason:'The ground is too steep',pending:false,buildControls:'Click place · T / Wheel tilt'})).toEqual({hint:'Wood floor · The ground is too steep',controls:'Click place · T / Wheel tilt · Right-click gather/cut/dismantle · Hold R repair'});
+    expect(describeHud({itemName:'Wood floor',placementReason:'The ground is too steep',pending:false,buildControls:'Click place · T / Wheel tilt'})).toEqual({hint:'Wood floor · The ground is too steep',controls:'Click place · T / Wheel tilt'});
   });
 
   it('puts door and desk actions ahead of placement controls',()=>{
-    expect(describeHud({itemName:'Wall',pending:false,buildControls:'Click place · T turn',target:'Crafting desk · E use'}).controls).toBe('Crafting desk · E use · Click place · T turn · Hold R repair');
+    expect(describeHud({itemName:'Wall',pending:false,buildControls:'Click place · T turn',target:'Crafting desk · E use'}).controls).toBe('Crafting desk · E use · Click place · T turn');
   });
 
   it('names resource actions and gives doors and desks their primary key action',()=>{

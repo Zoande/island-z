@@ -16,6 +16,7 @@ try{
   page.on('pageerror',e=>errors.push(e.message));
   page.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
   await page.route('**/api/world',()=>{});
+  await page.addInitScript('window.__name = fn => fn');
   await page.goto(front.resolvedUrls!.local[0]);
   const name=page.locator('#nickname'),submit=page.locator('#join button');
   await name.waitFor({timeout:5000});
@@ -34,8 +35,60 @@ try{
   await page.reload();
   await page.locator('#overlay').waitFor();
   assert(await name.isHidden());assert.deepEqual(await profile(),saved);
+  // Real HUD markup and controllers over a static backdrop while the
+  // world is paused. The landscape check also exercises these in WebGPU.
+  await page.evaluate(async()=>{
+    const load=(path:string)=>import(/* @vite-ignore */path);
+    const [{InventoryController},{createHud},{healthyBody}]=await Promise.all([
+      load('/client/inventory.ts'),load('/client/hud.ts'),load('/shared/health.ts')
+    ]);
+    const overlay=document.querySelector<HTMLElement>('#overlay')!;
+    const background=getComputedStyle(overlay).backgroundImage.split('url(').at(-1);
+    document.querySelector<HTMLElement>('#world')!.style.background='url('+background+' center/cover';
+    overlay.classList.add('hidden');
+    const slots=Array.from({length:29},(_,i)=>i<3?{item:['wood','stone','shovel'][i],count:[12,5,1][i]}:null);
+    const state={revision:0,slots,offhand:null};
+    const inventory=new InventoryController({canvas:document.querySelector('#world')},{
+      getInventory:()=>state,getSelected:()=>2,isConnected:()=>true
+    });
+    inventory.update(state,healthyBody());
+    const hud=createHud();
+    hud.conditions('Split Rock Cove','11:03','Scattered cloud','Online',63);
+    hud.update(-Math.PI/2,{oxygen:60,oxygenCapacity:60,stamina:88});
+    document.querySelector('#build-hint')!.textContent='Field shovel';
+    document.querySelector<HTMLElement>('#build-controls')!.hidden=false;
+    document.querySelector('#build-controls')!.textContent='Gravel · Right-click scoop · Hold R to fill';
+  });
+  assert.equal(await page.locator('#bearing').textContent(),'270°');
+  assert(await page.locator('#oxygen').isHidden());
+  for(const [width,height] of [[1440,820],[1024,640],[800,490],[680,510],[390,844]]){
+    await page.setViewportSize({width,height});
+    await page.screenshot({path:'artifacts/hud-'+width+'.png'});
+    const overlaps=await page.evaluate(()=>{
+      const keys=['.location','.compass','.status-pill','.panel','.vitals','.body-health-hud','.quick-actions','.hotbar'];
+      const faults:string[]=[];
+      keys.forEach((a,i)=>{
+        const x=document.querySelector(a)!.getBoundingClientRect();
+        if(x.left<0||x.top<0||x.right>innerWidth||x.bottom>innerHeight)faults.push('out of bounds '+a);
+        for(const b of keys.slice(i+1)){
+          const y=document.querySelector(b)!.getBoundingClientRect();
+          if(x.left<y.right&&x.right>y.left&&x.top<y.bottom&&x.bottom>y.top)faults.push(a+' and '+b);
+        }
+      });
+      return faults;
+    });
+    assert.deepEqual(overlaps,[],width+'px '+overlaps.join(', '));
+  }
+  await page.evaluate(async()=>{
+    const path='/client/hud.ts';
+    const {createHud}=await import(/* @vite-ignore */path);
+    createHud().update(2*Math.PI-.001,{swimming:true,underwater:true,oxygenCapacity:60,oxygen:10,oxygenDrainRate:2,stamina:39});
+  });
+  assert(await page.locator('#oxygen').isVisible());
+  assert.equal(await page.locator('#oxygen-time').textContent(),'5s');
+  assert.equal(await page.locator('#bearing').textContent(),'000°');
   assert.deepEqual(errors,[]);
-  console.log('First arrival, keyboard submission and returning identity passed.');
+  console.log('First arrival, keyboard submission, returning identity and HUD layout passed.');
 }finally{
   await browser?.close();
   await front.close();

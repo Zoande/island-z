@@ -41,3 +41,5 @@ Object.assign(icons,{
   shelves:'<path d="M7 4h26v32H7zM7 14h26M7 24h26M12 14V8h4v6m6 0 3-6 4 2-2 4M13 24v-6h6v6m5 0v-5h4v5M9 33h22"/>',
   lantern:'<path d="M9 34h22v-5H9zM12 29l-2-15 5-5h10l5 5-2 15M10 14h20M16 9V7a4 4 0 0 1 8 0v2M19 18c0 3-4 4-2 8q3 4 6 0c2-3-1-6-4-8Z"/>',
 });
+
+icons.hands='<path d="M12 34C9 29 4 25 4 20c0-3 3-4 5-1l4 4V8c0-4 5-4 5 0v9V5c0-4 5-4 5 0v12V7c0-4 5-4 5 0v12-8c0-4 5-4 5 0v11c0 5-2 8-4 12Zm1-11q8-1 9 5M12 37h17"/>';

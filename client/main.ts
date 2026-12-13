@@ -4,8 +4,8 @@ import {IslandAudio} from './soundscape';
 import {apiURL} from './api';
 import {MultiplayerClient} from './multiplayer';
 import './style.css';
-import './arrival.css';
 import {arrival} from './arrival';
+import {createHud,directionHud,settingsIcon,quickActions} from './hud';
 import { parseWorldConfig, type WorldDescriptor } from '../shared/config';
 import { WorldGenerator } from '../shared/world';
 import { CHARACTER } from '../shared/character';
@@ -22,9 +22,8 @@ import {InventoryController} from './inventory';
 const canvas=document.querySelector<HTMLCanvasElement>('#world')!;
 const app=document.querySelector<HTMLDivElement>('#app')!;
 app.innerHTML=`
-  <div class="masthead"><div class="mark">IZ</div><div><div class="brand">ISLAND Z</div><div class="subtitle">FIRST PERSON / ISLAND EXPLORER</div></div></div>
-  <div class="status-pill" role="status" aria-live="polite" data-tooltip=" " data-tooltip-title="World connection" data-tooltip-detail="Connection status updates as the world loads or reconnects."><span class="dot"></span><span id="status">Connecting</span></div>
-  <section class="panel collapsed" aria-label="Settings"><button class="panel-head" aria-expanded="false" aria-controls="settings-body" data-tooltip=" " data-tooltip-title="Settings & controls" data-tooltip-detail="Adjust the island lighting and render quality. Expand this panel to see movement controls."><span>Settings & controls</span><span id="collapse" aria-hidden="true">+</span></button>
+  ${directionHud}
+  <section class="panel collapsed" aria-label="Settings"><button class="panel-head" aria-keyshortcuts="F1" aria-label="Settings and controls" aria-expanded="false" aria-controls="settings-body" data-tooltip=" " data-tooltip-title="Settings & controls" data-tooltip-detail="Adjust the island lighting and render quality. Expand this panel to see movement controls.">${settingsIcon}<span>Settings & controls</span><span id="collapse" aria-hidden="true">+</span></button>
     <div class="panel-body" id="settings-body"><hr class="rule"/>
     <div class="meta-row"><label>Frame rate</label><span id="fps" class="value">—</span></div>
     <div class="meta-row" id="network-debug" hidden><label>Network</label><span id="network-stats" class="value"></span></div>
@@ -37,16 +36,19 @@ app.innerHTML=`
     <p id="daylight-help" class="setting-note">3-hour day · 1½-hour night. Changing the time only affects your view.</p>
     <div class="meta-row field"><label for="quality">Render quality</label><select id="quality" data-tooltip=" " data-tooltip-title="Render quality" data-tooltip-detail="${qualityDescriptions.low}"><option value="low" selected>Low</option><option value="medium">Medium</option><option value="high">High</option></select></div>
     <p id="quality-description" class="setting-note">${qualityDescriptions.low}</p>
-    <div class="controls"><span><kbd>W A S D</kbd>Move / swim</span><span><kbd>SPACE</kbd>Jump / swim up</span><span><kbd>SHIFT</kbd>Sprint / dive</span><span><kbd>MOUSE</kbd>Look / steer</span><span><kbd>C</kbd>Tap crouch / stand · Hold crawl</span><span><kbd>ESC</kbd>Release mouse</span></div>
+    <div class="controls"><span><kbd>W A S D</kbd>Move / swim</span><span><kbd>SPACE</kbd>Jump / swim up</span><span><kbd>SHIFT</kbd>Sprint / dive</span><span><kbd>MOUSE</kbd>Look / steer</span><span><kbd>C</kbd>Tap crouch / stand · Hold crawl</span><span><kbd>1–9</kbd>Select a belt slot</span>
+      <span><kbd>E</kbd>Pack, desk or chest</span><span><kbd>B</kbd>Craft</span>
+      <span><kbd>F</kbd>Use a fitting or sit</span><span><kbd>RIGHT CLICK</kbd>Gather or cut</span>
+      <span><kbd>HOLD R</kbd>Repair or backfill</span><span><kbd>F1</kbd>Settings</span>
+      <span><kbd>F2</kbd>Toggle HUD</span><span><kbd>ESC</kbd>Release mouse</span></div>
     </div></section>
-  <div class="caption"><div id="biome" class="biome">Coastal grassland</div></div>
   <div class="vitals" aria-label="Player vitals"><div class="vital-label"><span>Oxygen</span><span id="oxygen-time">60s</span></div><div id="oxygen" class="oxygen" role="progressbar" aria-label="Oxygen" aria-valuemin="0" aria-valuemax="60" aria-valuetext="60 seconds available" data-tooltip=" " data-tooltip-title="Oxygen" data-tooltip-detail="Available breath while underwater. Reach the surface before it runs out.">${Array.from({length:6},()=>'<i class="bubble"></i>').join('')}</div><div class="vital-label"><span>Stamina</span><span id="stamina-state"></span></div><div id="stamina" class="stamina" role="progressbar" aria-label="Stamina" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="100 percent" data-tooltip=" " data-tooltip-title="Stamina" data-tooltip-detail="Used while sprinting. Slow down to recover."><i></i></div></div>
   <div id="respawn-note" class="respawn-note" role="status" aria-live="assertive"></div>
   <div class="building-hud"><div id="build-hint" class="build-hint" role="status"></div><div id="build-controls" class="build-controls" hidden>Left click place · Wheel fine rotate · T turn 90°</div><nav id="hotbar" class="hotbar" aria-label="Building hotbar"></nav></div>
-  <div class="play-hint">Click the landscape to explore</div><div class="reticle" aria-hidden="true"></div>
+  ${quickActions}
   ${arrival}`;
 const get=(id:string)=>document.getElementById(id)!;
-const vitalsUI={oxygen:get('oxygen'),oxygenTime:get('oxygen-time'),bubbles:[...document.querySelectorAll<HTMLElement>('.bubble')],stamina:get('stamina'),staminaState:get('stamina-state'),root:document.querySelector<HTMLElement>('.vitals')!};
+const hud=createHud();
 get('network-debug').hidden=!new URLSearchParams(location.search).has('netdebug');
 const overlay=get('overlay');
 const clockNow=()=>Date.now()/1000;
@@ -170,18 +172,16 @@ async function start() {
           Math.max(0,1-Math.abs(world.coastDistance(c.position[0],c.position[2]))/70),r.conditions.wind*.68,r.conditions.rain,shelter,world.water.spring?.falls,c.yaw);
         if(player.respawns!==respawns){respawns=player.respawns;noteUntil=now+4500;const cause=player.lastDeathCause;get('respawn-note').textContent=`${cause==='drowning'?'Drowned':cause==='fall'?'Fatal fall':cause==='bleeding'?'Bled out':'Fatal injury'} — returned to shore`;}
         if(now>noteUntil)get('respawn-note').textContent='';
-        const oxygenMax=player.oxygenCapacity.toFixed(1),oxygen=player.oxygen.toFixed(1);if(vitalsUI.oxygen.getAttribute('aria-valuemax')!==oxygenMax)vitalsUI.oxygen.setAttribute('aria-valuemax',oxygenMax);if(vitalsUI.oxygen.getAttribute('aria-valuenow')!==oxygen)vitalsUI.oxygen.setAttribute('aria-valuenow',oxygen);
-        const oxygenTime=`${Math.ceil(player.oxygen/(player.underwater?player.oxygenDrainRate:1))}s`;if(vitalsUI.oxygenTime.textContent!==oxygenTime)vitalsUI.oxygenTime.textContent=oxygenTime;const oxygenDescription=`${Math.ceil(player.oxygen/(player.underwater?player.oxygenDrainRate:1))} seconds of breath remaining`;if(vitalsUI.oxygen.getAttribute('aria-valuetext')!==oxygenDescription)vitalsUI.oxygen.setAttribute('aria-valuetext',oxygenDescription);
-        const oxygenFill=player.oxygen/player.oxygenCapacity*6;vitalsUI.bubbles.forEach((bubble,i)=>{const fill=String(Math.max(0,Math.min(1,oxygenFill-i)));if(bubble.style.getPropertyValue('--fill')!==fill)bubble.style.setProperty('--fill',fill);});
-        const staminaFill=String(player.stamina/100),stamina=player.stamina.toFixed(1);if(vitalsUI.stamina.style.getPropertyValue('--fill')!==staminaFill)vitalsUI.stamina.style.setProperty('--fill',staminaFill);if(vitalsUI.stamina.getAttribute('aria-valuenow')!==stamina)vitalsUI.stamina.setAttribute('aria-valuenow',stamina);const staminaDescription=`${Math.round(player.stamina)} percent`;if(vitalsUI.stamina.getAttribute('aria-valuetext')!==staminaDescription)vitalsUI.stamina.setAttribute('aria-valuetext',staminaDescription);
-        const staminaState=player.exhausted?'Exhausted':player.swimming?'Swimming':'';if(vitalsUI.staminaState.textContent!==staminaState)vitalsUI.staminaState.textContent=staminaState;
-        const lowOxygen=player.oxygen<player.oxygenCapacity*.25;if(vitalsUI.root.classList.contains('low-oxygen')!==lowOxygen)vitalsUI.root.classList.toggle('low-oxygen',lowOxygen);
+        hud.update(c.yaw,player);
         if(c.character.ready&&!failed&&(!r.software||r.software.displayed))overlay.classList.add('hidden');
         if(now-lastUI>300) {
           daylightUI();get('weather').textContent=r.conditions.label;
-          lastUI=now;const statusText=!multiplayer!.connected?'Reconnecting':c.character.ready?'Exploring':'Preparing';if(get('status').textContent!==statusText)get('status').textContent=statusText;get('fps').textContent=`${fps<1?fps.toFixed(1):Math.round(fps)} fps`;
-          const net=multiplayer!.metrics;get('network-stats').textContent=`${Math.round(net.rtt)} ms / ${net.snapshotHz.toFixed(0)} Hz / ${net.correction.toFixed(2)} m`;
-          get('biome').textContent=world.region(c.position[0],c.position[2]);
+          lastUI=now;
+          const net=network.metrics;
+          hud.conditions(world.region(c.position[0],c.position[2]),get('daylight-value').textContent!.slice(0,5),
+            r.conditions.label,!network.connected?'Reconnecting':c.character.ready?'Online':'Preparing',net.rtt);
+          get('fps').textContent=`${fps<1?fps.toFixed(1):Math.round(fps)} fps`;
+          get('network-stats').textContent=`${Math.round(net.rtt)} ms / ${net.snapshotHz.toFixed(0)} Hz / ${net.correction.toFixed(2)} m`;
         }
         if(drawing&&r.profiler.enabled)r.profiler.finish(r.resources);animation=requestAnimationFrame(frame);
       }catch(error){fail(error instanceof Error?error.message:String(error));}
@@ -190,20 +190,46 @@ async function start() {
   }catch(error){if(currentAttempt===attempt)fail(error instanceof Error?error.message:String(error));}
 }
 get('retry').addEventListener('click',()=>void start(),{signal:events.signal});
-window.addEventListener('keydown',e=>{if(e.code!=='KeyE'||e.repeat||!inventory||failed)return;const target=e.target as HTMLElement;if(target.matches('input,textarea,select,[contenteditable="true"]'))return;e.preventDefault();if(inventory.isOpen)inventory.close();else {
+const panel=document.querySelector<HTMLElement>('.panel')!;
+const settings=panel.querySelector<HTMLButtonElement>('.panel-head')!;
+function showSettings(show:boolean){
+  if(show&&document.pointerLockElement===canvas)document.exitPointerLock();
+  panel.classList.toggle('collapsed',!show);
+  settings.setAttribute('aria-expanded',String(show));
+  get('collapse').textContent=show?'×':'+';
+  if(show)panel.scrollTop=0;
+}
+function togglePack(craft:boolean){
+  if(!inventory||failed||!overlay.classList.contains('hidden'))return;
+  if(inventory.isOpen){inventory.close();return;}
+  showSettings(false);
+  app.classList.remove('no-hud');
   const target=building?.stationTarget;
-  inventory.open(target?.definitionId==='crafting-desk'?target.id:undefined,target?.definitionId==='sea-chest'?target.id:undefined);
-}},{signal:events.signal});
-document.querySelector('.panel-head')!.addEventListener('click',()=>{
-  const collapsed=document.querySelector('.panel')!.classList.toggle('collapsed');
-  document.querySelector('.panel-head')!.setAttribute('aria-expanded',String(!collapsed));get('collapse').textContent=collapsed?'+':'−';
+  inventory.open(target?.definitionId==='crafting-desk'?target.id:undefined,
+    !craft&&target?.definitionId==='sea-chest'?target.id:undefined,craft);
+}
+get('open-pack').addEventListener('click',()=>togglePack(false),{signal:events.signal});
+get('open-craft').addEventListener('click',()=>togglePack(true),{signal:events.signal});
+settings.addEventListener('click',()=>showSettings(panel.classList.contains('collapsed')),{signal:events.signal});
+window.addEventListener('keydown',e=>{
+  if(e.repeat||e.altKey||e.ctrlKey||e.metaKey||!inventory||failed||!overlay.classList.contains('hidden'))return;
+  const target=e.target as HTMLElement;
+  if(e.code==='Escape'&&!panel.classList.contains('collapsed')){showSettings(false);settings.focus();return;}
+  if(target.matches('input:not([type=range]),textarea,select,[contenteditable="true"]'))return;
+  if(e.code==='KeyE'||e.code==='KeyB'){e.preventDefault();togglePack(e.code==='KeyB');}
+  else if(e.code==='F1'&&!inventory.isOpen){e.preventDefault();app.classList.remove('no-hud');showSettings(panel.classList.contains('collapsed'));}
+  else if(e.code==='F2'&&!inventory.isOpen){e.preventDefault();showSettings(false);app.classList.toggle('no-hud');}
 },{signal:events.signal});
 get('shared-clock').addEventListener('click',()=>{daylight.followIsland(()=>multiplayer?.islandAge??0);saveDaylight();daylightUI();},{signal:events.signal});
 get('daylight-time').addEventListener('input',e=>{daylight.setHour(Number((e.target as HTMLInputElement).value),clockNow());saveDaylight();daylightUI();},{signal:events.signal});
 get('daylight-auto').addEventListener('change',e=>{daylight.setAutomatic((e.target as HTMLInputElement).checked,clockNow());saveDaylight();daylightUI();},{signal:events.signal});
 document.querySelectorAll<HTMLButtonElement>('[data-hour]').forEach(button=>button.addEventListener('click',()=>{daylight.setHour(Number(button.dataset.hour),clockNow());saveDaylight();daylightUI();},{signal:events.signal}));
 get('quality').addEventListener('change',e=>{const quality=(e.target as HTMLSelectElement).value as Quality;if(renderer)renderer.quality=quality;get('quality-description').textContent=qualityDescriptions[quality];get('quality').dataset.tooltipDetail=qualityDescriptions[quality];},{signal:events.signal});
-document.addEventListener('pointerlockchange',()=>app.classList.toggle('locked',document.pointerLockElement===canvas),{signal:events.signal});
+document.addEventListener('pointerlockchange',()=>{
+  const locked=document.pointerLockElement===canvas;
+  app.classList.toggle('locked',locked);
+  if(locked)showSettings(false);
+},{signal:events.signal});
 window.addEventListener('pagehide',()=>{dispose();events.abort();},{signal:events.signal});
 if(import.meta.hot)import.meta.hot.dispose(()=>{attempt++;dispose();events.abort();});
 void start();

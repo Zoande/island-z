@@ -1,0 +1,170 @@
+/* A clear centre for aiming, the status strip at top and the tool belt
+   below. The pack borrows the same belt when moving items. */
+#app {
+  --edge:clamp(16px,2.1vw,36px);
+  --hud-y:clamp(16px,3.2vh,36px);
+  --belt:clamp(41px,4.38vw,63px);
+  --ink-shadow:0 2px 6px #041215be,0 1px 2px #08161a99;
+}
+#app::before {
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(180deg,#06151791,transparent min(146px,23vh)),
+    linear-gradient(0deg,#020e136e,transparent min(170px,25vh));
+}
+#app.no-hud::before, #app.no-hud>:not(.overlay):not(.inventory-window-layer) {visibility:hidden}
+.location,.compass,.status-pill,.quick-actions,.vitals,.body-health-hud,.play-hint {
+  position:absolute; color:var(--paper); text-shadow:var(--ink-shadow);
+}
+.location {top:var(--hud-y);left:var(--edge);display:flex;align-items:center;gap:12px}
+.location .cove-emblem {width:48px;color:var(--paper);filter:drop-shadow(0 1px 4px #08161a92)}
+#biome {font:700 clamp(19px,1.9vw,29px)/1 var(--title);letter-spacing:.02em}
+.conditions {display:flex;align-items:center;gap:8px;font-size:11px;font-weight:650;margin-top:6px;color:#eff4e7}
+.conditions time {font:600 12px var(--mono);letter-spacing:.025em}
+#forecast:not(:empty)::before {content:"";display:inline-block;width:3px;height:3px;border-radius:50%;background:var(--amber);margin:0 8px 3px 0}
+.compass {width:min(32vw,388px);left:50%;transform:translateX(-50%);top:calc(var(--hud-y) - 6px);text-align:center}
+.bearing-clip {position:relative;overflow:hidden;height:34px;mask-image:linear-gradient(90deg,transparent,#000 22% 78%,transparent)}
+#bearing-strip {position:absolute;left:50%;top:0;will-change:transform}
+#bearing-strip i {position:absolute;top:0;display:block;height:31px;transform:translateX(-50%);font:700 14px var(--title);letter-spacing:.04em}
+#bearing-strip i::after {content:"";position:absolute;bottom:2px;left:50%;height:4px;width:1px;background:#fffae5a1;box-shadow:0 1px 2px #02151988}
+#bearing-strip .major::after,#bearing-strip .cardinal::after {height:8px;background:var(--paper)}
+.needle {position:absolute;left:50%;width:0;height:0;top:28px;transform:translateX(-50%);border:4px solid transparent;border-bottom:7px solid var(--amber);filter:drop-shadow(0 0 2px #0005)}
+#bearing {font:700 12px var(--mono);margin-top:7px;letter-spacing:.06em}
+.status-pill {top:var(--hud-y);right:calc(var(--edge) + 52px);height:40px;display:flex;gap:10px;align-items:center;pointer-events:auto;font-size:12px;font-weight:650}
+.dot {display:block;width:7px;height:7px;border-radius:50%;background:#c2efa6;box-shadow:0 0 0 3px #162c2540,0 0 6px #a5e95b68}
+.offline .dot {background:var(--amber)}
+#ping {font:600 11px var(--mono);padding-right:7px;border-left:1px solid #fff8df75;padding-left:9px}
+#ping:empty {display:none}
+.panel {
+  position:absolute;right:var(--edge);top:var(--hud-y);width:min(344px,100% - var(--edge)*2);
+  background:#0b1c20f5;border:1px solid var(--border);border-radius:8px;pointer-events:auto;z-index:18;
+  max-height:calc(100dvh - var(--hud-y)*2);overflow-y:auto;scrollbar-width:thin;box-shadow:0 14px 40px #04141966;
+}
+.panel.collapsed {width:40px;height:40px;background:#091c2285;box-shadow:none;overflow:visible}
+.panel-head {
+  display:flex;align-items:center;gap:12px;width:100%;padding:16px 18px;font:700 17px var(--title);letter-spacing:.08em;
+  text-transform:uppercase;background:transparent;color:var(--paper);border:none;cursor:pointer;
+}
+.panel-head svg {width:20px;flex:none}
+.panel-head #collapse {font:24px/1 var(--display);margin-left:auto}
+.collapsed .panel-head {height:100%;justify-content:center;padding:0}
+.collapsed .panel-head span {display:none}
+.panel-head:hover {color:var(--amber)}
+.play-hint,.respawn-note {
+  top:calc(var(--hud-y) + 79px);left:50%;transform:translateX(-50%);display:flex;
+  align-items:center;gap:9px;font-size:13px;font-weight:700;background:#0b1e22cf;
+  white-space:nowrap; padding:10px 18px;border:1px solid #cfe6d433;border-radius:5px;
+}
+.play-hint svg {width:17px;color:var(--amber)}
+.locked .play-hint,.respawn-note:empty,#app:has(.respawn-note:not(:empty)) .play-hint {display:none}
+.respawn-note {position:absolute;color:#ffd69d;white-space:normal;width:max-content;max-width:90vw}
+.reticle {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:5px;height:5px;border-radius:50%;background:#fffce9;box-shadow:0 0 0 1px #0e1e237d,0 1px 4px #0007;display:none}
+.locked .reticle {display:block}
+
+/* Stamina shares the lower left with the six independently injured limbs.
+   The air gauge and detailed health readout appear only when relevant. */
+.body-health-hud {left:var(--edge);bottom:var(--hud-y);height:62px;pointer-events:auto;display:flex;align-items:center;gap:9px}
+.body-diagram.body-hud-diagram {display:block;width:36px;height:62px;filter:drop-shadow(0 1px 4px #071116a5)}
+.body-health-hud .body-hp,.body-health-hud .body-bleed-badge,.body-hud-title {display:none}
+.body-hud-regions {
+  display:grid;grid-template-columns:repeat(3,1fr);gap:4px;position:absolute;bottom:calc(100% + 20px);
+  background:#0b2124ee;border:1px solid var(--border);border-radius:5px;padding:7px;opacity:0;pointer-events:none;
+}
+.body-health-hud:is(:hover,:focus-within,.hurt) .body-hud-regions {opacity:1}
+.body-hud-region {display:flex;gap:4px;font:600 10px var(--mono);padding:3px 4px}
+.body-hud-region b {color:#b4c6bf;font-weight:400}
+.body-hud-region.injured {color:var(--amber)}
+.body-hud-region.bleeding {color:#ff927e;background:#b8362540}
+.vitals {bottom:calc(var(--hud-y) + 12px);left:calc(var(--edge) + 46px);width:clamp(112px,11vw,168px);font-size:11px;font-weight:700}
+.vital-label {display:flex;justify-content:space-between;margin-bottom:7px;align-items:center}
+#stamina-state {color:#ffe5b2;font:600 9px var(--display)}
+.stamina,.oxygen {pointer-events:auto;cursor:help}
+.stamina {--fill:1;width:100%;height:6px;border-radius:2px;background:#04141697;box-shadow:0 1px 4px #0005,0 0 0 1px #172a2990;overflow:hidden}
+.stamina i {display:block;width:100%;height:100%;transform-origin:left center;transform:scaleX(var(--fill));background:var(--teal)}
+.exhausted .stamina i {background:var(--amber)}
+.oxygen {display:flex;justify-content:space-between;margin-bottom:11px}
+.bubble {display:block;position:relative;width:14px;height:14px;overflow:hidden;border:1px solid #c7f7ff;border-radius:50%;background:#0b212477;box-shadow:0 1px 4px #07171780}
+.bubble::after {content:"";display:block;width:100%;height:100%;transform-origin:bottom;transform:scaleY(var(--fill,1));background:#aaddf4}
+.low-oxygen .bubble::after {background:#ffc490}
+.low-oxygen .vital-label:first-child {color:#ffd296}
+.vitals:not(.show-breath) :is(.vital-label:first-child,.oxygen) {display:none}
+#app:has(.show-breath) .body-hud-regions {bottom:calc(100% + 60px)}
+
+.building-hud {position:absolute;bottom:var(--hud-y);left:50%;width:max-content;max-width:96vw;transform:translateX(-50%);text-align:center}
+.hotbar {display:flex;align-items:center;gap:clamp(3px,.39vw,6px);pointer-events:auto;justify-content:center}
+.hotbar-slot,.offhand-slot {
+  position:relative;width:var(--belt);height:var(--belt);padding:0;display:grid;place-items:center;
+  border:1px solid #eff8eb4f;border-radius:5px;background:#0b2025a6;box-shadow:0 2px 5px #07151922;
+  color:#efeeda;text-shadow:0 1px 3px #001115bb;user-select:none;
+}
+.hotbar-slot.occupied,.offhand-slot.occupied {background:#0a1c20da}
+.hotbar-slot:hover,.offhand-slot:hover {border-color:var(--paper)}
+.hotbar-slot.selected,.hotbar-slot.moving,.offhand-slot.moving {
+  background:linear-gradient(145deg,#3b372be8,#201f1bd9);border-color:#ffcd82;color:#ffca81;
+  box-shadow:inset 0 0 0 1px #ffcf8877,0 2px 8px #2c201638;
+}
+.hotbar-slot.selected::after {content:"";position:absolute;bottom:-1px;width:48%;height:3px;background:var(--amber);border-radius:2px}
+.unusable {color:#ffa082}
+.slot-number,.offhand-kicker,.slot-quantity {position:absolute;left:5px;top:4px;font:600 10px/1 var(--mono);pointer-events:none}
+.hotbar-slot:not(.occupied):not(.selected):not([data-slot="8"]) .slot-number {color:#d8e1deae}
+.slot-quantity {left:auto;top:auto;bottom:4px;right:4px;text-shadow:0 0 3px #06141b,0 0 5px #06141b}
+.slot-label,.hotbar .offhand-label {display:none}
+.slot-item-glyph,.offhand-glyph {display:grid;place-items:center;pointer-events:none}
+.slot-item-glyph svg,.offhand-glyph svg {width:calc(var(--belt)*.61);height:auto;fill:#d9eedc1a;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+.hotbar .offhand-slot {margin-right:clamp(3px,.78vw,12px);border-style:dashed}
+.offhand-kicker {font-size:9px;opacity:.76}
+.health-offhand-slot .offhand-label {font-size:9px;position:absolute;bottom:7px}
+.build-hint,.build-controls {
+  display:inline-block;vertical-align:middle;line-height:1.4;padding:6px 11px;color:#fff9e6;font-weight:650;
+  background:#091e23c9;margin:0 0 10px;border-radius:4px;font-size:12px;max-width:min(660px,80vw);
+}
+.build-hint {color:#ffd598}
+.build-hint.invalid {color:#ffbaa8;background:#371a17e6}
+.build-controls {margin-left:4px;font-size:11px}
+.build-controls:empty,.build-controls[hidden],.build-hint:empty {display:none}
+.quick-actions {right:var(--edge);bottom:calc(var(--hud-y) + 7px);display:flex;align-items:center;gap:16px;pointer-events:auto}
+.quick-actions button {color:var(--paper);font:700 13px var(--display);text-shadow:var(--ink-shadow);padding:5px 0;border:none;background:none;display:flex;align-items:center;gap:7px}
+.quick-actions button:hover {color:var(--amber)}
+.quick-actions kbd {display:grid;place-content:center;background:#081c22a8;border:1px solid #fff6d8a1;border-radius:4px;min-width:24px;height:24px;flex:none;padding:0;font:700 13px var(--mono)}
+body.inventory-open .building-hud {z-index:21}
+body.inventory-open :is(.build-controls,.build-hint,.compass,.location,.quick-actions,.panel,.play-hint,.body-health-hud,.vitals,.status-pill) {display:none}
+@media(max-width:1020px) {
+  #app {--belt:clamp(36px,4.6vw,46px)}
+  .quick-actions {flex-direction:column;align-items:start;gap:3px;bottom:var(--hud-y)}
+  .quick-actions button {padding:0;font-size:11px}
+  .quick-actions kbd {min-width:21px;height:21px}
+  #ping {display:none}
+  .body-diagram.body-hud-diagram {width:29px;height:52px}
+  .body-health-hud {height:50px}
+  .vitals {width:100px;left:calc(var(--edge) + 34px);bottom:calc(var(--hud-y) + 5px)}
+  .vital-label {font-size:10px}
+  #stamina-state {font-size:8px}
+  .location {gap:7px}
+  .location .cove-emblem {width:38px}
+  .slot-number {left:3px;top:3px;font-size:9px}
+}
+@media(max-width:760px) {
+  #app {--belt:clamp(30px,8.48vw,43px);--edge:14px;--hud-y:13px}
+  .status-pill {right:calc(var(--edge) + 52px)}
+  .location .cove-emblem,#forecast {display:none}
+  .compass {width:26vw}
+  .body-health-hud,.quick-actions {bottom:calc(var(--hud-y) + var(--belt) + 14px)}
+  .vitals {bottom:calc(var(--hud-y) + var(--belt) + 21px)}
+  .hotbar {gap:3px}
+  .building-hud {width:100%}
+  .build-hint,.build-controls {font-size:10px;max-width:90vw;line-height:1.45;margin:3px;padding:3px 6px}
+  .build-controls:not(:empty):not([hidden]) {display:block;margin:0 auto 69px;width:fit-content}
+  .building-hud:not(:has(.build-controls:not([hidden]):not(:empty))) .build-hint {margin-bottom:69px}
+  .quick-actions {flex-direction:row;align-items:center;gap:11px}
+  .play-hint {top:76px;font-size:11px;padding:7px 12px}
+}
+@media(max-width:540px) {
+  .compass {width:79px}
+  .location {max-width:34vw}
+  #biome {font-size:16px}
+  .conditions {margin-top:4px}
+  .conditions time {font-size:10px}
+  .status-pill:not(.offline) #status {display:none}
+  .offline #status {font-size:10px}
+  .slot-quantity,.slot-number,.offhand-kicker {font-size:8px}
+  .hotbar {gap:2px}
+}

@@ -72,11 +72,10 @@ export function describeHud(input: {
   interaction?: string;
 }): { hint: string; controls: string } {
   const hint = input.notice || `${input.itemName}${input.placementReason ? ` · ${input.placementReason}` : ''}${input.pending ? ' · Saving…' : ''}`;
-  const controls = input.target
-    ? `${input.target} · ${input.buildControls ? `${input.buildControls} · Hold R repair` : 'Hold R repair · E inventory · 1–9 select'}`
-    : input.buildControls
-      ? `${input.buildControls} · Right-click gather/cut/dismantle · Hold R repair`
-      : 'Right-click gather · Hold R repair · E inventory · 1–9 select';
+  // The belt, E and B have persistent key labels. Reserve this space for
+  // an action that can be taken on the current target.
+  const controls = [input.target,input.buildControls].filter(Boolean).join(' · ')
+    || (input.interaction?'':'Right-click gather');
   if (input.interaction) return {hint: `${hint} · ${input.interaction}`, controls};
   return {hint, controls};
 }
