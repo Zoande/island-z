@@ -159,7 +159,7 @@ async function start() {
         r.islandAge=network.islandAge;r.daylightHour=daylight.hour(clockNow());r.render(c,s,multiplayer!.worldTime);
         const player=c.character;
         sound.update(player,dt,document.pointerLockElement===canvas&&!document.hidden,
-          Math.max(0,1-Math.abs(world.coastDistance(c.position[0],c.position[2]))/70),r.conditions.wind*.68,r.conditions.rain,shelter);
+          Math.max(0,1-Math.abs(world.coastDistance(c.position[0],c.position[2]))/70),r.conditions.wind*.68,r.conditions.rain,shelter,world.water.spring?.falls,c.yaw);
         if(player.respawns!==respawns){respawns=player.respawns;noteUntil=now+4500;const cause=player.lastDeathCause;get('respawn-note').textContent=`${cause==='drowning'?'Drowned':cause==='fall'?'Fatal fall':cause==='bleeding'?'Bled out':'Fatal injury'} — returned to shore`;}
         if(now>noteUntil)get('respawn-note').textContent='';
         const oxygenMax=player.oxygenCapacity.toFixed(1),oxygen=player.oxygen.toFixed(1);if(vitalsUI.oxygen.getAttribute('aria-valuemax')!==oxygenMax)vitalsUI.oxygen.setAttribute('aria-valuemax',oxygenMax);if(vitalsUI.oxygen.getAttribute('aria-valuenow')!==oxygen)vitalsUI.oxygen.setAttribute('aria-valuenow',oxygen);
