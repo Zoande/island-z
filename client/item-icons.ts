@@ -15,3 +15,9 @@ Object.assign(icons,{
   hammer:'<path d="m6 31 15-19 5 5-15 18H6ZM11 10l5-6 10 2 10 9-5 9-10-7ZM18 5l-5 6M30 11l-5 9"/>',
   hoe:'<path d="M6 33 29 5l4 3L10 36ZM29 13l5 7-12 1-6 10 13 3 6-12M16 31l13 3"/>',
 });
+Object.assign(icons,{
+  'stilt-deck':'<path d="M4 13 20 5l16 8-16 9ZM4 13v5l16 9 16-9v-5M20 22v13M17 25v10h6V25M5 19v9h4v-7m22 0v7h4v-9M10 10l16 9M16 7l16 9"/>',
+  'porch-frame':'<path d="M3 5h34v5H3zM6 10v25h5V10m18 0v25h5V10M11 18l8-8M29 18l-8-8M4 35h9m14 0h9"/>',
+  'mine-support':'<path d="M4 7h32v5H4zM7 12v23h5V12m16 0v23h5V12M12 19l7-7m9 7-7-7M6 27h7m14 0h7M3 34l9 1m16 0h9M4 3l8 3m10-4 9 4"/>',
+  'porch-rail':'<path d="M6 35V8l3-3 3 3v27ZM28 35V8l3-3 3 3v27ZM12 12h16v5H12ZM12 24h16v5H12Z"/>',
+});

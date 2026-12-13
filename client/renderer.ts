@@ -388,8 +388,8 @@ export class IslandRenderer {
     for(let lod=0;lod<3;lod++)this.meshes.set(`algae-0-lod${lod}`,[this.mesh({...grassMesh(0,lod),material:'algae'})]);
     for(const definition of objectRegistry.values()){
       if(definition.wall&&definition.asset!=='blender')for(const opening of [undefined,'door','window']as const){const stem=`${definition.id}${opening?'-'+opening:''}-0-lod0`,data=cladWall(definition.id,opening);this.meshes.set(stem,data.map(d=>this.mesh(d)));this.modelBounds.set(stem,modelBounds(data));}
-      if(definition.slab){const data=slabGeometry(definition.id);this.meshes.set(`${definition.id}-0-lod0`,data.map(d=>this.mesh(d)));this.modelBounds.set(`${definition.id}-0-lod0`,modelBounds(data));}
-      if(definition.family==='furniture'){
+      if(definition.slab&&!definition.frame){const data=slabGeometry(definition.id);this.meshes.set(`${definition.id}-0-lod0`,data.map(d=>this.mesh(d)));this.modelBounds.set(`${definition.id}-0-lod0`,modelBounds(data));}
+      if(definition.family==='furniture'||definition.frame){
         const data=mergeGeometry(kitGeometry(definition.id)),id=definition.id+'-0-lod0';
         this.meshes.set(id,data.map(d=>this.mesh(d)));this.modelBounds.set(id,modelBounds(data));
       }

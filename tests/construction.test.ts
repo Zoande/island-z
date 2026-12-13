@@ -1,0 +1,73 @@
+import {describe,expect,it} from 'vitest';
+import {BuildScene} from '../shared/build-scene';
+import {CHARACTER} from '../shared/character';
+import {solvePlacement} from '../shared/build-placement';
+import {objectDefinition,validBuildObject,type BuildObject,type BuildRequest} from '../shared/object-registry';
+import {construction} from '../shared/framing';
+import {kitSource} from '../shared/joinery';
+import {solidComponents} from '../shared/solid-components';
+import {emptyVolume} from '../shared/volume';
+import {recipes} from '../shared/inventory';
+import {kitGeometry} from '../client/joinery-geometry';
+import {mergeGeometry} from '../client/catalogue-geometry';
+import type {WorldGenerator} from '../shared/world';
+import type {Point3} from '../shared/rocks';
+
+function plain(height=(x:number,z:number)=>0){
+  return new BuildScene({config:{seed:'yard',islandSizeMeters:1024},height,props:()=>[],surfaceWater:()=>null}as unknown as WorldGenerator);
+}
+let n=0;
+function aim(definitionId:string,point:Point3=[0,0,0],feet:Point3=[0,0,4],rotation=0):BuildRequest{
+  const eye:Point3=[feet[0],feet[1]+CHARACTER.eyeHeight,feet[2]];
+  const v=point.map((t,i)=>t-eye[i]);
+  return {definitionId,eye,direction:v.map(t=>t/Math.hypot(...v))as Point3,feet,standing:true,
+    variant:0,requestId:'building-kit-'+(++n),rotation};
+}
+function place(s:BuildScene,...args:Parameters<typeof aim>):BuildObject{
+  const request=aim(...args),result=solvePlacement(s,request);
+  expect(result.valid,args[0]+': '+result.reason).toBe(true);
+  expect(validBuildObject(result.object)).toBe(true);
+  const peer=solvePlacement(s,{...request,expected:result.object});
+  expect(peer).toEqual(result);
+  s.add(result.object);
+  return result.object;
+}
+describe('modular construction',()=>{
+  it.each(construction)('joins every structural part of $id with a real material contact',({id})=>{
+    const d=objectDefinition(id);
+    expect(recipes.find(r=>r.output.item===id)?.cost.wood).toBeGreaterThan(0);
+    const source=kitSource(id)!;
+    expect(source.primitives.length).toBe(d.boxes!.length);
+    expect(solidComponents(source,emptyVolume()).length).toBe(1);
+    const geometry=mergeGeometry(kitGeometry(id));
+    expect(geometry.length).toBeLessThanOrEqual(6);
+    for(const g of geometry)expect(g.vertices.every(Number.isFinite)).toBe(true);
+  });
+  it('sinks all posts into uneven ground, preserves soil and refuses a floating corner',()=>{
+    const s=plain(x=>x*.12),deck=place(s,'stilt-deck');
+    expect(deck.position[1]).toBeCloseTo(.82,3);
+    expect(deck.normal).toEqual([0,1,0]);
+    expect(s.standingHeight(0,0,1)).toBeCloseTo(1.02);
+    expect(s.grade(0,0,0)).toEqual(0);
+    expect(s.raycast([0,.27,2],[0,0,-1],4)).toBeNull();
+    expect(solvePlacement(plain(x=>x*.36),aim('stilt-deck')).code).toBe('support');
+  });
+  it('builds a walk-through porch, sharing corner posts without crossing walls',()=>{
+    const s=plain(),deck=place(s,'stilt-deck');
+    const feet:Point3=[0,.84,0];
+    const bay=place(s,'porch-frame',[0,.84,1.4],feet);
+    expect(bay.support).toEqual({kind:'floor',id:deck.id,socket:'front'});
+    expect(s.raycast([0,2,0],[0,0,1],4)).toBeNull();
+    expect(place(s,'wall-wood',[1.42,.84,0],feet).rotation).toBeCloseTo(Math.PI/2);
+    expect(place(s,'porch-rail',[-1.42,.84,0],feet).position[0]).toBeCloseTo(-1.5);
+    expect(solvePlacement(s,aim('wall-wood',[0,.84,1.4],feet)).valid).toBe(false);
+    const roof=place(s,'roof-wood',[.38,3.21,1.5],[0,0,4]);
+    expect(roof.position[1]).toBeCloseTo(3.34);
+    expect(roof.position[2]).toBeCloseTo(0);
+  });
+  it('leaves the middle of a mine support open at full standing height',()=>{
+    const s=plain();place(s,'mine-support');
+    expect(s.raycast([0,CHARACTER.height,2],[0,0,-1],4)).toBeNull();
+    expect(s.raycast([0,2.38,2],[0,0,-1],4)?.solid?.object?.definitionId).toBe('mine-support');
+  });
+});

@@ -33,8 +33,8 @@ export class BuildingController {
   constructor(readonly camera:PlayerCamera,world:WorldGenerator,readonly renderer:IslandRenderer,readonly transport:BuildTransport) {
     this.scene=new BuildScene(world);renderer.buildScene=this.scene;this.destruction=new DestructionController(this,camera,renderer,message=>this.notify(message));
     const options={signal:this.abort.signal};
-    window.addEventListener('keydown',e=>{if(this.menuOpen||document.pointerLockElement!==camera.canvas||e.repeat)return;if(/^Digit[1-9]$/.test(e.code)){e.preventDefault();this.select(Number(e.code.slice(-1))-1);}else if(e.code==='KeyT'&&this.definitionId){e.preventDefault();if(objectDefinition(this.definitionId).family==='floor')this.adjustTilt(Math.PI/36);else this.rotate(Math.PI/2);}else if(e.code==='KeyF'){e.preventDefault();this.toggleDoor();}},options);
-    camera.canvas.addEventListener('wheel',e=>{if(this.menuOpen||document.pointerLockElement!==camera.canvas||!this.definitionId)return;e.preventDefault();const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?100:1);if(objectDefinition(this.definitionId).family==='floor')this.adjustTilt(Math.max(-5,Math.min(5,delta/100))*Math.PI/180);else this.rotate(Math.max(-5,Math.min(5,delta/100))*Math.PI/180);},{...options,passive:false});
+    window.addEventListener('keydown',e=>{if(this.menuOpen||document.pointerLockElement!==camera.canvas||e.repeat)return;if(/^Digit[1-9]$/.test(e.code)){e.preventDefault();this.select(Number(e.code.slice(-1))-1);}else if(e.code==='KeyT'&&this.definitionId){e.preventDefault();if(tiltable(this.definitionId))this.adjustTilt(Math.PI/36);else this.rotate(Math.PI/2);}else if(e.code==='KeyF'){e.preventDefault();this.toggleDoor();}},options);
+    camera.canvas.addEventListener('wheel',e=>{if(this.menuOpen||document.pointerLockElement!==camera.canvas||!this.definitionId)return;e.preventDefault();const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?100:1);if(tiltable(this.definitionId))this.adjustTilt(Math.max(-5,Math.min(5,delta/100))*Math.PI/180);else this.rotate(Math.max(-5,Math.min(5,delta/100))*Math.PI/180);},{...options,passive:false});
     camera.canvas.addEventListener('click',e=>{if(e.button===0&&document.pointerLockElement===camera.canvas)this.place();},options);
   }
   select(slot:number) {
@@ -46,7 +46,7 @@ export class BuildingController {
   private rotate(angle:number){if(this.preview?.object.support.kind==='wall'&&this.preview.object.support.socket==='top'&&this.definitionId&&objectDefinition(this.definitionId).family==='wall')return;this.rotation=(this.rotation+angle)%(Math.PI*2);this.previewSignature='';this.update(0);}
   private adjustTilt(angle:number){this.tilt=Math.max(-Math.PI/6,Math.min(Math.PI/6,this.tilt+angle));this.previewSignature='';this.update(0);}
   private request(id='preview-00000000'):BuildRequest {
-    return {requestId:id,worldKey:this.worldKey,definitionId:this.definitionId!,variant:this.variant,rotation:this.rotation,tilt:this.definitionId&&objectDefinition(this.definitionId).family==='floor'?this.tilt:undefined,
+    return {requestId:id,worldKey:this.worldKey,definitionId:this.definitionId!,variant:this.variant,rotation:this.rotation,tilt:this.definitionId&&tiltable(this.definitionId)?this.tilt:undefined,
       eye:[...this.camera.position]as [number,number,number],direction:this.camera.forward,feet:[...this.camera.character.feet]as [number,number,number],standing:this.camera.character.grounded&&!this.camera.character.swimming&&!this.camera.character.crawling};
   }
   get worldIdentity(){return this.worldKey;}
@@ -78,9 +78,9 @@ export class BuildingController {
     const target=this.destruction.targetContext,signature=`${this.selected}/${this.selectedStack?.item}/${id}/${reason}/${interaction}/${target}/${this.preview?.valid}/${this.pending.size}/${this.menuOpen}`;if(signature===this.hudSignature)return;this.hudSignature=signature;
     const controls=document.getElementById('build-controls')!;
     let buildControls:string|undefined;
-    if(id){buildControls=objectDefinition(id).family==='floor'?'Click place · T tilt 5° · Wheel tilt 1°':'Click place · Wheel fine rotate · T turn 90°';
+    if(id){buildControls=tiltable(id)?'Click place · T tilt 5° · Wheel tilt 1°':'Click place · Wheel fine rotate · T turn 90°';
       if(objectDefinition(id).attachment)buildControls='Click attach · alignment follows the wall';
-      if(this.preview?.object.support.kind==='wall'&&this.preview.object.support.socket==='top')buildControls=objectDefinition(id).family==='roof'?'Click place · T switch roof side':objectDefinition(id).family==='floor'?'Click connect · T / Wheel tilt':'Click stack · follows wall below';}
+      if(this.preview?.object.support.kind==='wall'&&this.preview.object.support.socket==='top')buildControls=objectDefinition(id).family==='roof'?'Click place · T switch roof side':tiltable(id)?'Click connect · T / Wheel tilt':'Click stack · follows wall below';}
     const stack=this.selectedStack,itemName=itemDisplayName(stack?.item,id?objectDefinition(id).label:undefined,stack?inventoryItem(stack.item)?.label:undefined),hud=describeHud({itemName,placementReason:this.preview?.reason||(!this.worldKey?'Connecting building service':''),notice,pending:!!id&&this.pending.size>0,buildControls,target,interaction:target?'':interaction});
     const hint=document.getElementById('build-hint')!;hint.textContent=hud.hint;hint.classList.toggle('invalid',!!notice||!!this.preview&&!this.preview.valid);
     controls.textContent=hud.controls;controls.hidden=this.menuOpen;
@@ -156,3 +156,5 @@ export class BuildingController {
   }
   dispose(){this.disposed=true;this.destruction.dispose();this.abort.abort();this.pending.clear();this.confirmed.clear();this.cells.clear();this.scene.placed.clear();this.renderer.buildPreview=null;this.renderer.buildScene=undefined;}
 }
+
+function tiltable(id:string){const d=objectDefinition(id);return d.family==='floor'&&!d.frame;}

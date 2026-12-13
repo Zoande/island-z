@@ -1,3 +1,4 @@
+import {deckClearance,postDepth} from './framing';
 import type {BuildScene,BuildSolid} from './build-scene';
 import {buildProp,objectDefinition,BUILD_REACH,SNAP_DISTANCE,type BuildRequest,type BuildObject,type SnapSocket} from './object-registry';
 import {OPENINGS} from './build-parts';
@@ -8,6 +9,26 @@ import type {Placement} from './build-placement';
 import {orientation,rotate,floorTiltNormal} from './placement';
 import {FLOOR_MAX_GRADE_DEPTH,floorPlaneHeight,floorFootprintContains} from './build-terrain';
 const pairHit=(a:BuildSolid,b:BuildSolid)=>a.shapes.some(x=>b.shapes.some(y=>intersects(x,y)));
+function headerHeight(o:BuildObject){
+  const d=objectDefinition(o.definitionId);
+  return d.wall?.height??(d.frame==='portal'?2.5:undefined);
+}
+function wallEnd(o:BuildObject):boolean {
+  const d=objectDefinition(o.definitionId);
+  return !!d.wall||d.frame==='rail'||d.frame==='portal';
+}
+/** Perpendicular neighbours can share one corner post. Requiring coincident
+ * ends prevents crossing a fence anywhere along the middle of a wall. */
+function sharedCorner(a:BuildObject,b:BuildObject){
+  if(!wallEnd(a)||!wallEnd(b)||Math.abs(a.position[1]-b.position[1])>.015||
+    Math.abs(Math.cos(a.rotation-b.rotation))>.0001)return false;
+  const end=(o:BuildObject,s:number)=>[o.position[0]+1.5*s*Math.cos(o.rotation),o.position[2]-1.5*s*Math.sin(o.rotation)];
+  for(const s of [-1,1])for(const t of [-1,1]){
+    const x=end(a,s),y=end(b,t);
+    if(Math.hypot(x[0]-y[0],x[1]-y[1])<.015)return true;
+  }
+  return false;
+}
 export function finishPlacement(scene:BuildScene,r:BuildRequest,object:BuildObject,anchor?:BuildSolid):Placement {
   const fail=(code:string,reason:string):Placement=>({object,valid:false,code,reason}),candidate=scene.solid(buildProp(object),object.id,object);
   if(Math.hypot(object.position[0]-r.eye[0],object.position[1]-r.eye[1],object.position[2]-r.eye[2])>BUILD_REACH+.65)return fail('reach','Placement is beyond your reach');
@@ -15,7 +36,7 @@ export function finishPlacement(scene:BuildScene,r:BuildRequest,object:BuildObje
   const player:ConvexShape={kind:'cylinder',center:[r.feet[0],r.feet[1]+CHARACTER.height/2,r.feet[2]],radius:CHARACTER.radius+.05,halfHeight:CHARACTER.height/2};
   if(candidate.shapes.some(s=>intersects(s,player)))return fail('player','Leave room for yourself');
   for(const s of scene.nearby(candidate.prop.x,candidate.prop.z,candidate.collider.radius+.2)){
-    if(s.id===object.id||s.id===anchor?.id)continue;
+    if(s.id===object.id||s.id===anchor?.id||s.object&&sharedCorner(object,s.object))continue;
     if(pairHit(candidate,s))return fail('overlap',`Overlaps ${s.object?'another build':s.collider.kind==='bush'?'a bush':s.collider.kind==='tree'?'a tree':'a rock'}`);
   }
   if(r.expected){const e=r.expected,d=Math.atan2(Math.sin(e.rotation-object.rotation),Math.cos(e.rotation-object.rotation));if(Math.hypot(...object.position.map((n,i)=>n-e.position[i]))>.035||Math.abs(d)>.001||e.normal&&Math.hypot(...object.normal.map((n,i)=>n-e.normal![i]))>.001||JSON.stringify(e.support)!==JSON.stringify(object.support))return fail('changed','The placement changed; aim again');}
@@ -24,7 +45,7 @@ export function finishPlacement(scene:BuildScene,r:BuildRequest,object:BuildObje
 export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|null {
   const d=objectDefinition(r.definitionId),hit=scene.raycast(r.eye,r.direction),p=hit?.point??r.eye;
   const floorHit=hit?.solid?.object&&objectDefinition(hit.solid.object.definitionId).family==='floor';
-  if(!['floor','roof','furniture','attachment'].includes(d.family)&&!(d.family==='fixture'&&floorHit)&&!(d.wall&&floorHit))return null;
+  if(!['frame','floor','roof','furniture','attachment'].includes(d.family)&&!(d.family==='fixture'&&floorHit)&&!(d.wall&&floorHit))return null;
   const object:BuildObject={id:r.requestId,definitionId:r.definitionId,variant:r.variant,position:[p[0],scene.groundSurface(p[0],p[2],p[1]).height,p[2]],rotation:r.rotation%(Math.PI*2),normal:[0,1,0],support:{kind:'terrain'}};
   const fail=(code:string,reason:string):Placement=>({object,valid:false,code,reason});if(!hit)return fail('reach','Look at a surface within 10 meters');
   let anchor:BuildSolid|undefined;
@@ -62,18 +83,30 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
     else if(d.family==='roof'){
       anchor=hit.solid;
       if(anchor?.object&&objectDefinition(anchor.object.definitionId).attachment&&anchor.object.support.kind==='wall')anchor=scene.placed.get(anchor.object.support.id);
-      if(!anchor?.object||!objectDefinition(anchor.object.definitionId).wall)return fail('support','Roofs need a wall top or another roof edge');
-      const parent=anchor.object,w=objectDefinition(parent.definitionId).wall!,c=Math.cos(parent.rotation),s=Math.sin(parent.rotation);
+      if(!anchor?.object||!headerHeight(anchor.object))return fail('support','Aim at a wall, timber bay or roof edge');
+      const parent=anchor.object,height=headerHeight(parent)!,c=Math.cos(parent.rotation),s=Math.sin(parent.rotation);
       let base=parent;for(let i=0;i<32&&base.support.kind==='wall'&&base.support.socket==='top';i++){const next=scene.placed.get(base.support.id)?.object;if(!next)break;base=next;}
       const floor=base.support.kind==='floor'?scene.placed.get(base.support.id)?.object:undefined;
       const reference=floor?.position??r.eye,projection=(reference[0]-parent.position[0])*s+(reference[2]-parent.position[2])*c;
       const defaultSide=(projection>=0?1:-1)*(floor?1:-1),side=defaultSide*(Math.abs(Math.round(r.rotation/(Math.PI/2)))%2?-1:1);
-      object.rotation=parent.rotation;object.position=[parent.position[0]+s*1.5*side,parent.position[1]+w.height,parent.position[2]+c*1.5*side];object.support={kind:'wall',id:parent.id,socket:'top'};
-    }else if(d.family==='floor'&&hit.solid?.object&&objectDefinition(hit.solid.object.definitionId).wall){
-      anchor=hit.solid;const parent=anchor.object!,wall=objectDefinition(parent.definitionId).wall!,c=Math.cos(parent.rotation),s=Math.sin(parent.rotation),projection=(r.eye[0]-parent.position[0])*s+(r.eye[2]-parent.position[2])*c,side=projection>=0?1:-1;
-      object.rotation=parent.rotation;object.normal=floorTiltNormal([0,1,0],r.direction,r.tilt??0,parent.rotation);object.position=[parent.position[0]+s*1.5*side,parent.position[1]+wall.height,parent.position[2]+c*1.5*side];object.support={kind:'wall',id:parent.id,socket:'top'};
+      object.rotation=parent.rotation;object.position=[parent.position[0]+s*1.5*side,parent.position[1]+height,parent.position[2]+c*1.5*side];object.support={kind:'wall',id:parent.id,socket:'top'};
+    }else if(d.family==='floor'&&d.frame!=='deck'&&hit.solid?.object&&headerHeight(hit.solid.object)){
+      anchor=hit.solid;const parent=anchor.object!,height=headerHeight(parent)!,c=Math.cos(parent.rotation),s=Math.sin(parent.rotation),projection=(r.eye[0]-parent.position[0])*s+(r.eye[2]-parent.position[2])*c,side=projection>=0?1:-1;
+      object.rotation=parent.rotation;object.normal=floorTiltNormal([0,1,0],r.direction,r.tilt??0,parent.rotation);object.position=[parent.position[0]+s*1.5*side,parent.position[1]+height,parent.position[2]+c*1.5*side];object.support={kind:'wall',id:parent.id,socket:'top'};
     }else if(hit.solid)return fail('support','Floors need ground, a wall top, or a floor edge');
-    if(d.family==='floor'){
+    if(d.frame==='deck'){
+      if(anchor&&object.normal[1]<.99999)return fail('slope','Connect deck posts to a level floor');
+      object.normal=[0,1,0];
+      const heights=footprint(3,3,object).map(([x,,z])=>scene.groundSurface(x,z,object.position[1]).height);
+      const high=Math.max(...heights);
+      if(!anchor)object.position[1]=high+deckClearance;
+      if(object.position[1]<high+.09)return fail('ground','Leave clearance below the deck beams');
+      for(const signX of [-1,1])for(const signZ of [-1,1]){
+        const off=rotate([1.338*signX,0,1.344*signZ],orientation(object.normal,object.rotation));
+        const surface=scene.groundSurface(object.position[0]+off[0],object.position[2]+off[2],object.position[1]);
+        if(object.position[1]-surface.height>postDepth-.02)return fail('support','All four posts must reach solid ground');
+      }
+    }else if(d.family==='floor'){
       const terrain=scene.groundSurface(object.position[0],object.position[2],object.position[1]);
       if(!anchor)object.normal=floorTiltNormal(terrain.normal,r.direction,r.tilt??0);
       if(object.normal[1]<.5)return fail('slope','The floor tilt is too steep');
@@ -85,7 +118,7 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
       const samples=footprint(d.slab.width,d.slab.depth,object);
       if(!anchor&&samples.some(pt=>floorPlaneHeight(object.position,object.normal,pt[0],pt[2])-scene.groundSurface(pt[0],pt[2],object.position[1]).height>.48))return fail('support','The floor would leave too much unsupported ground');
     }
-  }else if(d.wall&&floorHit){
+  }else if((d.wall||d.frame==='rail'||d.frame==='portal')&&floorHit){
     anchor=hit.solid!;const parent=anchor.object!,slab=objectDefinition(parent.definitionId).slab!,dx=p[0]-parent.position[0],dz=p[2]-parent.position[2],c=Math.cos(parent.rotation),s=Math.sin(parent.rotation),x=dx*c-dz*s,z=dx*s+dz*c;
     const alongX=Math.abs(z)>=Math.abs(x),side=(alongX?z:x)>=0?1:-1;
     object.rotation=parent.rotation+(alongX?0:Math.PI/2)+r.rotation;object.position=[parent.position[0]+(alongX?s:c)*1.5*side,parent.position[1]+slab.height,parent.position[2]+(alongX?c:-s)*1.5*side];object.support={kind:'floor',id:parent.id,socket:alongX?(side>0?'front':'back'):(side>0?'right':'left')};

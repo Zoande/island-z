@@ -1,3 +1,4 @@
+import {construction} from './framing';
 import {isTreeKind} from './species';
 import {toolIds,toolSpecs} from './tools';
 import {inventoryItem,objectRegistry} from './object-registry';
@@ -11,6 +12,7 @@ export const INVENTORY_SLOTS=29, HOTBAR_SLOTS=9, INVENTORY_STACK=100;
 export type Recipe={id:string;label:string;output:ItemStack;cost:Partial<Record<Resource,number>>;station:'hand'|'desk'};
 
 const recipeDefs:Recipe[]=[
+ ...construction.map(({id,label,wood,station})=>({id,label,output:{item:id,count:1},cost:{wood},station})),
  ...toolIds.map(id=>{
    const {label,wood,stone,station}=toolSpecs[id];
    return {id,label,output:{item:id,count:1},cost:{wood,stone},station};

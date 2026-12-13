@@ -6,7 +6,7 @@ function cutMaterial(material:string,distance:number){
   // Keep the 20 mm bark layer used by existing contour caches. Finished
   // planks have a thinner edge and reveal the core at a shallower cut.
   if(material.endsWith('-bark'))return distance<-.02?'wood-interior':material;
-  if(distance<-.016&&(material==='wall-wood'||material==='wood-honey'||material==='wood-oiled'))return 'wood-interior';
+  if(distance<-.016&&(material==='wall-wood'||material==='deck-cedar'||material==='wood-honey'||material==='wood-oiled'))return 'wood-interior';
   return material;
 }
 

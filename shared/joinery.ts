@@ -1,3 +1,4 @@
+import {registerFrames} from './framing';
 import {boxSource,type Box} from './inclined-box';
 import type {Point3} from './rocks';
 import {solidSource,type SolidPrimitive,type SolidSource} from './volume';
@@ -146,3 +147,6 @@ const sides=[-1,1];
   pin(.46,.835,.578,.014,.286,1);
   for(const y of [.70,.965])pin(.46,y,.578,.023,.028,1,wood);
 }
+
+export type JoineryKit=ReturnType<typeof kit>;
+registerFrames(kit);
