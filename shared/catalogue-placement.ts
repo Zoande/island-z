@@ -29,6 +29,15 @@ function sharedCorner(a:BuildObject,b:BuildObject){
   }
   return false;
 }
+function gableSeam(a:BuildObject,b:BuildObject){
+  const roof=a.definitionId==='roof-cedar'?a:b,gable=a===roof?b:a;
+  if(roof.definitionId!=='roof-cedar'||gable.definitionId!=='gable-vent')return false;
+  const dx=gable.position[0]-roof.position[0],dz=gable.position[2]-roof.position[2];
+  const c=Math.cos(roof.rotation),s=Math.sin(roof.rotation);
+  return Math.abs(Math.cos(roof.rotation-gable.rotation))<.001&&
+    Math.abs(gable.position[1]-roof.position[1])<.01&&Math.abs(dx*s+dz*c)<.01&&
+    Math.abs(Math.abs(dx*c-dz*s)-1.5)<.01;
+}
 export function finishPlacement(scene:BuildScene,r:BuildRequest,object:BuildObject,anchor?:BuildSolid):Placement {
   const fail=(code:string,reason:string):Placement=>({object,valid:false,code,reason}),candidate=scene.solid(buildProp(object),object.id,object);
   if(Math.hypot(object.position[0]-r.eye[0],object.position[1]-r.eye[1],object.position[2]-r.eye[2])>BUILD_REACH+.65)return fail('reach','Placement is beyond your reach');
@@ -36,7 +45,7 @@ export function finishPlacement(scene:BuildScene,r:BuildRequest,object:BuildObje
   const player:ConvexShape={kind:'cylinder',center:[r.feet[0],r.feet[1]+CHARACTER.height/2,r.feet[2]],radius:CHARACTER.radius+.05,halfHeight:CHARACTER.height/2};
   if(candidate.shapes.some(s=>intersects(s,player)))return fail('player','Leave room for yourself');
   for(const s of scene.nearby(candidate.prop.x,candidate.prop.z,candidate.collider.radius+.2)){
-    if(s.id===object.id||s.id===anchor?.id||s.object&&sharedCorner(object,s.object))continue;
+    if(s.id===object.id||s.id===anchor?.id||s.object&&(sharedCorner(object,s.object)||gableSeam(object,s.object)))continue;
     if(pairHit(candidate,s))return fail('overlap',`Overlaps ${s.object?'another build':s.collider.kind==='bush'?'a bush':s.collider.kind==='tree'?'a tree':'a rock'}`);
   }
   if(r.expected){const e=r.expected,d=Math.atan2(Math.sin(e.rotation-object.rotation),Math.cos(e.rotation-object.rotation));if(Math.hypot(...object.position.map((n,i)=>n-e.position[i]))>.035||Math.abs(d)>.001||e.normal&&Math.hypot(...object.normal.map((n,i)=>n-e.normal![i]))>.001||JSON.stringify(e.support)!==JSON.stringify(object.support))return fail('changed','The placement changed; aim again');}
@@ -69,14 +78,22 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
       if(pairHit(frame,child))return fail('opening','The opening does not fit this wall');
       if(scene.placed.query(parent.position[0],parent.position[2],3).some(solid=>solid.object?.support.kind==='wall'&&solid.object.support.id===parent.id&&solid.object.support.socket==='mount'&&Math.abs((solid.prop.x-parent.position[0])*c-(solid.prop.z-parent.position[2])*s)<o.width/2+.15&&solid.collider.top>object.position[1]&&solid.collider.bottom<object.position[1]+o.height))return fail('overlap','The opening would remove a torch support');
     }
+  }else if(d.frame==='gable'){
+    anchor=hit.solid;
+    const parent=anchor?.object,h=parent&&headerHeight(parent);
+    if(!parent||!h)return fail('support','Fit the gable on an end wall or timber bay');
+    object.rotation=parent.rotation;
+    object.position=[parent.position[0],parent.position[1]+h,parent.position[2]];
+    object.support={kind:'wall',id:parent.id,socket:'top'};
   }else if(d.slab){
     let best=SNAP_DISTANCE,side:SnapSocket|undefined;
     for(const solid of scene.placed.query(p[0],p[2],5)){
-      const parent=solid.object!,pd=objectDefinition(parent.definitionId);if(pd.family!==d.family)continue;
+      const parent=solid.object!,pd=objectDefinition(parent.definitionId);if(pd.family!==d.family||d.family==='roof'&&pd.frame!==d.frame)continue;
       const a=pd.slab!,q=orientation(parent.normal,parent.rotation);
       for(const [socket,x,z]of [['left',-a.width/2,0],['right',a.width/2,0],['front',0,a.depth/2],['back',0,-a.depth/2]]as const){
+        if(d.frame&&d.family==='roof'&&z!==0)continue;
         const off=rotate([x,0,z],q),edge:[number,number,number]=[parent.position[0]+off[0],parent.position[1]+off[1],parent.position[2]+off[2]],distance=Math.hypot(p[0]-edge[0],p[2]-edge[2]);
-        if(distance<best&&Math.abs(p[1]-edge[1])<.65){best=distance;anchor=solid;side=socket;}
+        if(distance<best&&Math.abs(p[1]-edge[1])<(d.frame&&d.family==='roof'?1.5:.65)){best=distance;anchor=solid;side=socket;}
       }
     }
     if(anchor&&side){const a=anchor.object!,ad=objectDefinition(a.definitionId).slab!,q=orientation(a.normal,a.rotation),x=side==='left'?-(ad.width+d.slab.width)/2:side==='right'?(ad.width+d.slab.width)/2:0,z=side==='front'?(ad.depth+d.slab.depth)/2:side==='back'?-(ad.depth+d.slab.depth)/2:0,off=rotate([x,0,z],q);object.rotation=a.rotation;object.normal=d.family==='floor'?floorTiltNormal(a.normal,r.direction,r.tilt??0):a.normal;object.position=[a.position[0]+off[0],a.position[1]+off[1],a.position[2]+off[2]];object.support={kind:d.family as 'floor'|'roof',id:a.id,socket:side};}
@@ -89,7 +106,9 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
       const floor=base.support.kind==='floor'?scene.placed.get(base.support.id)?.object:undefined;
       const reference=floor?.position??r.eye,projection=(reference[0]-parent.position[0])*s+(reference[2]-parent.position[2])*c;
       const defaultSide=(projection>=0?1:-1)*(floor?1:-1),side=defaultSide*(Math.abs(Math.round(r.rotation/(Math.PI/2)))%2?-1:1);
-      object.rotation=parent.rotation;object.position=[parent.position[0]+s*1.5*side,parent.position[1]+height,parent.position[2]+c*1.5*side];object.support={kind:'wall',id:parent.id,socket:'top'};
+      const cross=d.frame==='ridge'&&Math.abs(Math.round(r.rotation/(Math.PI/2)))%4>=2;
+      object.rotation=parent.rotation+(cross?Math.PI/2:d.frame==='shed'&&side>0?Math.PI:0);
+      object.position=[parent.position[0]+s*1.5*side,parent.position[1]+height,parent.position[2]+c*1.5*side];object.support={kind:'wall',id:parent.id,socket:'top'};
     }else if(d.family==='floor'&&d.frame!=='deck'&&hit.solid?.object&&headerHeight(hit.solid.object)){
       anchor=hit.solid;const parent=anchor.object!,height=headerHeight(parent)!,c=Math.cos(parent.rotation),s=Math.sin(parent.rotation),projection=(r.eye[0]-parent.position[0])*s+(r.eye[2]-parent.position[2])*c,side=projection>=0?1:-1;
       object.rotation=parent.rotation;object.normal=floorTiltNormal([0,1,0],r.direction,r.tilt??0,parent.rotation);object.position=[parent.position[0]+s*1.5*side,parent.position[1]+height,parent.position[2]+c*1.5*side];object.support={kind:'wall',id:parent.id,socket:'top'};
@@ -123,7 +142,7 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
     const alongX=Math.abs(z)>=Math.abs(x),side=(alongX?z:x)>=0?1:-1;
     object.rotation=parent.rotation+(alongX?0:Math.PI/2)+r.rotation;object.position=[parent.position[0]+(alongX?s:c)*1.5*side,parent.position[1]+slab.height,parent.position[2]+(alongX?c:-s)*1.5*side];object.support={kind:'floor',id:parent.id,socket:alongX?(side>0?'front':'back'):(side>0?'right':'left')};
   }else{
-    if(hit.solid){anchor=hit.solid;const pd=anchor.object&&objectDefinition(anchor.object.definitionId);if(!pd||!pd.slab)return fail('support','Furniture needs ground or a floor');object.position[1]=anchor.collider.top;object.support={kind:pd.family as 'floor'|'roof',id:anchor.id,socket:'top'};}
+    if(hit.solid){anchor=hit.solid;const pd=anchor.object&&objectDefinition(anchor.object.definitionId);if(!pd||!pd.slab||pd.family==='roof'&&pd.frame)return fail('support','Furniture needs ground or a floor');object.position[1]=anchor.collider.top;object.support={kind:pd.family as 'floor'|'roof',id:anchor.id,socket:'top'};}
     // Use the rotated base of the legs. A blanket radius enclosing a back
     // rest or a tabletop makes a narrow bed need a square clearing.
     const boxes=d.boxes?.filter(b=>b.center[1]-b.size[1]*.5<.06);

@@ -4,6 +4,9 @@ import type {JoineryKit} from './joinery';
  * Posts extend below y = 0 and never stamp the soil. */
 export const deckClearance=.64,postDepth=1.44;
 export const construction=[
+  {id:'roof-cedar',label:'Cedar shingle roof',fit:'ridge',wood:10,station:'desk'},
+  {id:'roof-lean',label:'Lean-to roof',fit:'shed',wood:9,station:'desk'},
+  {id:'gable-vent',label:'Louvred gable',fit:'gable',wood:4,station:'desk'},
   {id:'stilt-deck',label:'Piled cedar deck',fit:'deck',wood:12,station:'hand'},
   {id:'porch-frame',label:'Braced timber bay',fit:'portal',wood:7,station:'hand'},
   {id:'mine-support',label:'Mine support',fit:'shore',wood:5,station:'hand'},
@@ -15,6 +18,7 @@ export type FrameFit=typeof construction[number]['fit'];
 const wood='wall-wood',cedar='deck-cedar',dark='wood-oiled',honey='wood-honey';
 const sides=[-1,1];
 export function registerFrames(kit:(id:string)=>JoineryKit){
+  roofKit(kit);
   {
     const {board,pin,incline}=kit('stilt-deck');
     // Continuous plank bed. Individual top planks share the tongue.
@@ -61,5 +65,62 @@ export function registerFrames(kit:(id:string)=>JoineryKit){
     }
     for(const y of [.315,.844])board(0,y,0,2.985,.15,.166,wood,.012);
     board(0,.932,0,2.987,.075,.19,cedar,.009);
+  }
+}
+
+/** One profile repeated along X. The shingle lips and weather variation
+ * are cosmetic. The sheathing, ridge, ties and rafters all carry loads. */
+function roofKit(kit:(id:string)=>JoineryKit){
+  const pitch=.63;
+  for(const shed of [false,true]){
+    const {board,incline}=kit(shed?'roof-lean':'roof-cedar');
+    const slope=shed?.32:pitch,angle=Math.atan(slope),scale=Math.hypot(slope,1);
+    const y=(distance:number)=>.228+(1.5-distance)*slope;
+    const start=shed?-1.455:.017,end=1.742;
+    for(const z of sides){
+      board(0,.084,z*1.418,3,.168,.143,dark,.009);
+      if(shed&&z<0)board(0,.602,-1.416,3,1.128,.104,cedar);
+    }
+    for(const x of sides)board(1.358*x,.08,0,.123,.16,2.973,cedar);
+    if(!shed)board(0,y(0)-.02,0,3,.26,.216,dark,.015);
+    for(const sign of shed?[1]:sides){
+      const midpoint=(start+end)/2,length=(end-start)*scale;
+      incline(0,sign*angle,0,y(midpoint),midpoint*sign,3,.145,length,cedar,.005);
+      for(const x of [-1.4,0,1.4]){
+        const mid=(start+1.505)/2;
+        incline(0,sign*angle,x,y(mid)-.10,mid*sign,.126,.118,(1.505-start)*scale,wood,.009);
+      }
+      board(0,y(end)-.014,(end-.002)*sign,3,.199,.085,dark,.011);
+      // A broken bond and slight differences in exposure keep long verandas
+      // from reading as a single corrugated sheet.
+      const rows=shed?13:8,step=(end-start)/rows;
+      for(let j=0;j<rows;j++){
+        const w=.375;
+        for(let i=0;i<8+(j%2);i++){
+          const a=Math.max(-1.5,-1.5+(i-(j%2)*.5)*w),b=Math.min(1.5,-1.5+(i+1-(j%2)*.5)*w);
+          const z=start+step*(j+.5)+((i*3+j*5)%4-1.5)*.003;
+          incline(0,sign*(angle-.066),(a+b)/2,y(z)+.089*scale,z*sign,
+            b-a-.004,.045,step*scale+.042,(i*7+j*3)%11<4?'wood-shake-light':'wood-shake',.005,true);
+        }
+      }
+      incline(0,sign*angle,0,y(start+.066)+.119*scale,(start+.066)*sign,3,.071,.222,dark,.008);
+    }
+    if(!shed)board(0,y(0)+.098,0,3,.199,.108,dark,.013);
+  }
+  {
+    const {board,incline,pin}=kit('gable-vent');
+    board(0,.083,0,3,.166,.162,dark,.009);
+    for(let i=-7;i<=7;i++){
+      const x=i*.194,h=.101+(1.5-Math.abs(x))*pitch;
+      board(x,h/2+.065,0,.19,h,.099,i%4===0?honey:wood,.005);
+    }
+    for(const sign of sides){
+      incline(2,-sign*Math.atan(pitch),sign*.731,.129+(1.5-.731)*pitch,0,
+        1.51*Math.hypot(1,pitch),.121,.164,dark,.009);
+      for(const x of sides)pin(x*1.264,.099,.085*sign,.025,.025,2);
+      board(0,.571,.056*sign,.526,.414,.03,dark,.007,true);
+      for(let j=0;j<4;j++)incline(0,sign*.46,0,.418+j*.097,.096*sign,.472,.047,.106,cedar,.006,true);
+      for(const x of sides)board(x*.257,.571,.067*sign,.04,.45,.048,honey,.006,true);
+    }
   }
 }

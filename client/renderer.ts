@@ -510,6 +510,8 @@ export class IslandRenderer {
     }
     add('algae',grass,flat,[0,0,1,1],[4,1,1.1,.36],[.42,.70,.34,1]);
     add('wood-interior',wood,woodNormal,[0,2,1,1],[1,1,0,0],[1.42,.84,.387,1]);
+    add('wood-shake',wood,woodNormal,[0,1,1,1],[1,.93,0,0],[.345,.256,.238,1]);
+    add('wood-shake-light',wood,woodNormal,[0,1,1,1],[1,.91,0,0],[.475,.339,.28,1]);
     add('deck-cedar',wood,woodNormal,[0,1,1,1],[1,.97,0,0],[.64,.455,.337,1]);
     add('wall-wood',wood,woodNormal,[0,1,1,1],[1,1,0,0],[.98,.712,.466,1]);
     add('wood-honey',wood,woodNormal,[0,1,1,1],[1,.84,0,0],[1.23,.727,.33,1]);

@@ -71,3 +71,30 @@ describe('modular construction',()=>{
     expect(s.raycast([0,2.38,2],[0,0,-1],4)?.solid?.object?.definitionId).toBe('mine-support');
   });
 });
+
+describe('roof joinery',()=>{
+  it.each([true,false])('fits an end gable with roof first = %s',roofFirst=>{
+    const s=plain(),feet:Point3=[0,.84,0];place(s,'stilt-deck');
+    place(s,'wall-wood',[0,.84,1.45],feet);
+    place(s,'wall-wood',[1.45,.84,0],feet);
+    const roof=()=>place(s,'roof-cedar',[0,2.4,1.5],feet);
+    const gable=()=>place(s,'gable-vent',[1.5,2,0],feet);
+    if(roofFirst){roof();gable();}else{gable();roof();}
+    expect(s.raycast([0,3.8,0],[1,0,0],4)?.solid?.object?.definitionId).toBe('gable-vent');
+    expect(s.raycast([0,3.8,0],[-1,0,0],4)).toBeNull();
+    const high=s.raycast([.61,2.6,.24],[0,1,0],4)!.point[1];
+    const low=s.raycast([.61,2.6,1.11],[0,1,0],4)!.point[1];
+    expect(high-low).toBeCloseTo(.87*.63,4);
+    expect(solvePlacement(s,aim('gable-vent',[1.5,1.87,0],feet)).valid).toBe(false);
+  });
+  it('extends the ridge from its end, keeps the slope continuous and cannot stack on a roof',()=>{
+    const s=plain(),feet:Point3=[0,.84,0];
+    place(s,'stilt-deck');
+    place(s,'wall-wood',[0,.84,1.45],feet);
+    const a=place(s,'roof-cedar',[0,2.4,1.5],feet);
+    const b=place(s,'roof-cedar',[1.48,4.35,0],[3,0,0]);
+    expect(b.support).toEqual({kind:'roof',id:a.id,socket:'right'});
+    expect(b.position[0]).toBeCloseTo(3);
+    expect(solvePlacement(s,aim('chair',[.7,4.6,.3],[0,4.62,0])).valid).toBe(false);
+  });
+});

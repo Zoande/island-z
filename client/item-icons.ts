@@ -21,3 +21,8 @@ Object.assign(icons,{
   'mine-support':'<path d="M4 7h32v5H4zM7 12v23h5V12m16 0v23h5V12M12 19l7-7m9 7-7-7M6 27h7m14 0h7M3 34l9 1m16 0h9M4 3l8 3m10-4 9 4"/>',
   'porch-rail':'<path d="M6 35V8l3-3 3 3v27ZM28 35V8l3-3 3 3v27ZM12 12h16v5H12ZM12 24h16v5H12Z"/>',
 });
+Object.assign(icons,{
+  'roof-cedar':'<path d="M3 25 14 9l15-3 9 14-17 5-7-10-8 12ZM14 9l9 12 15-3M20 17l15-4M17 13l15-4M21 25v6L6 34v-7"/>',
+  'roof-lean':'<path d="M4 23 14 9l22-3-9 13ZM4 23v4l23-4 9-13V6M11 22l10-14M19 20l9-13M7 27v7m25-19v13"/>',
+  'gable-vent':'<path d="M3 30 20 8l17 22ZM11 30l9-17 9 17M17 22h6m-8 4h10"/>',
+});

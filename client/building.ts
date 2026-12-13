@@ -80,7 +80,7 @@ export class BuildingController {
     let buildControls:string|undefined;
     if(id){buildControls=tiltable(id)?'Click place · T tilt 5° · Wheel tilt 1°':'Click place · Wheel fine rotate · T turn 90°';
       if(objectDefinition(id).attachment)buildControls='Click attach · alignment follows the wall';
-      if(this.preview?.object.support.kind==='wall'&&this.preview.object.support.socket==='top')buildControls=objectDefinition(id).family==='roof'?'Click place · T switch roof side':tiltable(id)?'Click connect · T / Wheel tilt':'Click stack · follows wall below';}
+      if(this.preview?.object.support.kind==='wall'&&this.preview.object.support.socket==='top')buildControls=id==='roof-cedar'?'Click place · T side · T twice turn ridge':objectDefinition(id).family==='roof'?'Click place · T switch roof side':tiltable(id)?'Click connect · T / Wheel tilt':'Click stack · follows wall below';}
     const stack=this.selectedStack,itemName=itemDisplayName(stack?.item,id?objectDefinition(id).label:undefined,stack?inventoryItem(stack.item)?.label:undefined),hud=describeHud({itemName,placementReason:this.preview?.reason||(!this.worldKey?'Connecting building service':''),notice,pending:!!id&&this.pending.size>0,buildControls,target,interaction:target?'':interaction});
     const hint=document.getElementById('build-hint')!;hint.textContent=hud.hint;hint.classList.toggle('invalid',!!notice||!!this.preview&&!this.preview.valid);
     controls.textContent=hud.controls;controls.hidden=this.menuOpen;
