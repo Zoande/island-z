@@ -136,6 +136,7 @@ export class IslandRenderer {
   private materialLayout!: GPUBindGroupLayout;
   private scenePipeline!: GPURenderPipeline;
   private minedPipeline!:GPURenderPipeline;private minedShadowPipeline!:GPURenderPipeline;
+  private heldPipeline!:GPURenderPipeline;
   private sceneryPipeline!:GPURenderPipeline;
   private editLayout!:GPUBindGroupLayout;private editPipelines!:Record<string,GPURenderPipeline>;
   readonly predictionTimings:{id:string;revision:number;milliseconds:number;meshMs:number;uploadMs:number;stages:number[];frame:number}[]=[];
@@ -287,6 +288,12 @@ export class IslandRenderer {
     });
     const sceneryModule=await createModule(sceneryShader,'Compact scenery WGSL');
     this.sceneryPipeline=await this.device.createRenderPipelineAsync({label:'Compact scenery',layout:sceneLayout,vertex:{module:sceneryModule,entryPoint:'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:sceneryModule,entryPoint:'fragmentMain',targets:[{format:'rgba16float'}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil});
+    // Composite alpha excludes first-person geometry from world depth effects.
+    this.heldPipeline=await this.device.createRenderPipelineAsync({
+      label:'Held items',layout:sceneLayout,vertex:{module:sceneryModule,entryPoint:'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},
+      fragment:{module:sceneryModule,entryPoint:'fragmentMain',targets:[{format:'rgba16float',blend:{
+        color:{srcFactor:'one',dstFactor:'zero'},alpha:{srcFactor:'zero',dstFactor:'zero'}}}]},
+      primitive:{topology:'triangle-list',cullMode:'none'},depthStencil});
     this.sceneryDepthPipeline=await this.device.createRenderPipelineAsync({label:'Scenery depth coverage',layout:sceneLayout,vertex:{module:sceneryModule,entryPoint:'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:sceneryModule,entryPoint:'depthFragment',targets:[{format:'rgba16float',writeMask:0}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil});
     this.sceneryEqualPipeline=await this.device.createRenderPipelineAsync({label:'Visible scenery shading',layout:sceneLayout,vertex:{module:sceneryModule,entryPoint:'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:sceneryModule,entryPoint:'fragmentMain',targets:[{format:'rgba16float'}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{...depthStencil,depthWriteEnabled:false,depthCompare:'equal'}});
     this.editLayout=this.device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'read-only-storage'}}]});
@@ -334,8 +341,9 @@ export class IslandRenderer {
     this.postLayout = this.device.createBindGroupLayout({ entries: [
       { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
       { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: {type:'uniform'} },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture:{sampleType:'depth'} },
     ] });
-    this.postUniform=this.device.createBuffer({label:'Underwater view',size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+    this.postUniform=this.device.createBuffer({label:'Post processing',size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     const post = await createModule(postShader, 'Tone mapping and antialiasing WGSL');
     this.postPipeline = await this.device.createRenderPipelineAsync({ layout: this.device.createPipelineLayout({ bindGroupLayouts: [this.postLayout] }),
       vertex: { module: post, entryPoint: 'vertexMain' }, fragment: { module: post, entryPoint: 'fragmentMain', targets: [{ format: this.format }] },
@@ -511,7 +519,7 @@ export class IslandRenderer {
     this.targets = [this.opaque, this.depth, this.composite, this.waterDepth];
     const sampler = this.device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
     this.waterGroup = this.device.createBindGroup({ layout: this.waterLayout, entries: [{ binding: 0, resource: this.opaque.createView() }, { binding: 1, resource: this.depth.createView() }, { binding: 2, resource: sampler }] });
-    this.postGroup = this.device.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: this.composite.createView() }, { binding: 1, resource: sampler },{binding:2,resource:{buffer:this.postUniform}}] });
+    this.postGroup = this.device.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: this.composite.createView() }, { binding: 1, resource: sampler },{binding:2,resource:{buffer:this.postUniform}},{binding:3,resource:this.depth.createView()}] });
   }
   private ingest(stream: TerrainStream) {
     for (let i = 0; i < 4 && stream.pending.length; i++) {
@@ -761,7 +769,7 @@ export class IslandRenderer {
     this.uniformValues.set(matrices.vp, 0); this.uniformValues.set(matrices.inverse, 16); this.uniformValues.set(light, 32);
     const waterDepth=Math.max(0,(camera.character.waterLevel??camera.position[1])-camera.position[1]);
     this.uniformValues.set([camera.position[0], camera.position[1], camera.position[2], waterDepth], 48);
-    this.postValues.set([waterDepth,time,daylight.exposure,0]);this.write(this.postUniform,this.postValues);
+    this.postValues.set([waterDepth,time,daylight.exposure,quality.contactSamples]);this.write(this.postUniform,this.postValues);
     this.activePointLights=packLighting(this.lightingValues,daylight,camera.position,this.buildScene?[...this.buildScene.placed.query(camera.position[0],camera.position[2],128),...[...this.buildScene.edits.values()].filter(r=>r.fall&&!r.removed&&['torch','torch-wall','campfire'].includes(r.prop.kind)).map(r=>this.buildScene!.solid(r.prop,r.id))]:[],quality.pointLights,time);
     this.write(this.lightingUniform,this.lightingValues);
     this.uniformValues.set([...sun, distant.texel], 52); this.uniformValues.set([time, this.distance, ...this.size], 56);
@@ -1094,7 +1102,7 @@ export class IslandRenderer {
       const pass=encoder.beginRenderPass({label:'First person tool',
         colorAttachments:[{view:this.composite.createView(),loadOp:'load',storeOp:'store'}],
         depthStencilAttachment:{view:this.waterDepth.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'discard'}});
-      pass.setPipeline(this.sceneryPipeline);pass.setBindGroup(0,this.frameGroup);
+      pass.setPipeline(this.heldPipeline);pass.setBindGroup(0,this.frameGroup);
       for(const mesh of this.meshes.get(key)!)draw(pass,mesh,this.toolInstance);
       pass.end();
     }

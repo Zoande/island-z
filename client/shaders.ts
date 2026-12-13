@@ -444,13 +444,49 @@ fn waveAt(xz: vec2f) -> vec3f {
   color += vec3f(.12,.15,.11)*caustic*exp(-thickness*.7)*(1.0-fresnel)*lighting.ambientSky.w;
   color=mix(color,vec3f(.88,.93,.90)*environmentBrightness(),foam);
   color+=localLighting(water,.3,n,v.position,0.0)*.35;
-  return vec4f(fog(color, v.position), 1.0);
+  return vec4f(fog(color, v.position), 0.0);
 }
 `;
 export const postShader = /* wgsl */`
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var sceneSampler: sampler;
 @group(0) @binding(2) var<uniform> waterView:vec4f;
+@group(0) @binding(3) var sceneDepth:texture_depth_2d;
+// View-space obscurance from the existing depth texture. Reconstruct the
+// shallower local gradient at silhouettes to keep the horizon off the subject.
+fn viewPixel(px:vec2i,center:vec2f,scale:f32)->vec3f {
+  let z=.06/max(1.0-textureLoad(sceneDepth,px,0),.00001);
+  return vec3f((vec2f(px)-center)*scale,1.0)*z;
+}
+fn contactLight(uv:vec2f)->f32 {
+  let dims=vec2f(textureDimensions(sceneDepth));
+  let px=vec2i(uv*dims);let center=dims*.5-.5;let scale=1.1547005/dims.y;
+  let p=viewPixel(px,center,scale);
+  if(p.z>32.0||p.z<.15||any(px<vec2i(1))||any(px>=vec2i(dims)-1)){return 1.0;}
+  let xl=p-viewPixel(px-vec2i(1,0),center,scale);
+  let xr=viewPixel(px+vec2i(1,0),center,scale)-p;
+  let yu=p-viewPixel(px-vec2i(0,1),center,scale);
+  let yd=viewPixel(px+vec2i(0,1),center,scale)-p;
+  let dx=select(xl,xr,abs(xl.z)>abs(xr.z));let dy=select(yu,yd,abs(yu.z)>abs(yd.z));
+  let n=-normalize(cross(dx,dy));
+  let span=clamp(.32/(p.z*scale),3.0,40.0);
+  let angle=6.283185*fract(52.982*fract(dot(vec2f(px),vec2f(.06711056,.00583715))));
+  var spiral=vec2f(cos(angle),sin(angle));
+  var occlusion=0.0;
+  let count=u32(waterView.w);
+  for(var i=0u;i<count;i++){
+    let f=(f32(i)+.5)/f32(count);
+    let at=px+vec2i(round(spiral*(1.0+span*f*f)));
+    spiral=vec2f(-spiral.x*.7374-spiral.y*.67549,spiral.x*.67549-spiral.y*.7374);
+    if(any(at<vec2i(0))||any(at>=vec2i(dims))){continue;}
+    let v=viewPixel(at,center,scale)-p;
+    let r2=dot(v,v);
+    let horizon=(dot(v,n)-.0012)*inverseSqrt(max(.000001,r2));
+    occlusion+=max(0.0,horizon-.07)*max(0.0,1.0-r2*5.0);
+  }
+  return 1.0-min(.56,occlusion*1.72/f32(count))*(1.0-smoothstep(14.0,32.0,p.z));
+}
+
 struct Out { @builtin(position) clip: vec4f, @location(0) uv: vec2f };
 @vertex fn vertexMain(@builtin(vertex_index) index: u32) -> Out {
   let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
@@ -463,7 +499,8 @@ fn luminance(x: vec3f) -> f32 { return dot(x, vec3f(0.299, 0.587, 0.114)); }
   let wet=smoothstep(0.0,.18,waterView.x);
   let warp=vec2f(sin(v.uv.y*32.0+waterView.y*1.4),cos(v.uv.x*27.0+waterView.y*1.1))*.0009*wet;
   let uv=clamp(v.uv+warp,vec2f(.001),vec2f(.999));
-  let c = textureSample(scene, sceneSampler, uv).rgb;
+  let centerSample=textureSample(scene,sceneSampler,uv);
+  let c=centerSample.rgb;
   let n = textureSample(scene, sceneSampler, uv + vec2f(0.0, -texel.y)).rgb;
   let s = textureSample(scene, sceneSampler, uv + vec2f(0.0, texel.y)).rgb;
   let e = textureSample(scene, sceneSampler, uv + vec2f(texel.x, 0.0)).rgb;
@@ -477,6 +514,7 @@ fn luminance(x: vec3f) -> f32 { return dot(x, vec3f(0.299, 0.587, 0.114)); }
     let offsets=array<vec2f,4>(vec2f(-4.0,-4.0),vec2f(4.0,-4.0),vec2f(-4.0,4.0),vec2f(4.0,4.0));
     glow+=max(textureSample(scene,sceneSampler,clamp(uv+offsets[i]*texel,vec2f(.001),vec2f(.999))).rgb-vec3f(1.4),vec3f(0.0))*.045;
   }
+  if(centerSample.a>.5 && waterView.w>0.0){filtered*=contactLight(uv);}
   filtered+=glow;
   let edge=smoothstep(.2,.7,length(v.uv-vec2f(.5)));
   filtered*=mix(vec3f(1.0),vec3f(.83,.96,.98)*(1.0-edge*.20),wet);
