@@ -1,7 +1,7 @@
 import type {CharacterCollider} from './character';
 import type {Prop} from './world';
 import {orientation,rotate,type MeshSurface} from './placement';
-import {ROCK_RINGS,ROCK_SEGMENTS,type Point3} from './rocks';
+import {FIRST_STRATUM,ROCK_RINGS,ROCK_SEGMENTS,type Point3} from './rocks';
 interface RockFace {
   a:Point3;b:Point3;c:Point3;normal:Point3;inverse:number;
   minX:number;maxX:number;minZ:number;maxZ:number;
@@ -14,7 +14,7 @@ export function rockCollider(prop:Prop,points:Point3[]):CharacterCollider {
   const vertices=points.map(p=>rotate([p[0]*prop.scale,p[1]*prop.scale,p[2]*prop.scale],q));
   // The articulated vaults have both a walking surface and an underside.
   // Ordinary buried boulders only need the upper triangle index.
-  const faces:RockFace[]=[],underside:RockFace[]|undefined=prop.variant>=12?[]:undefined;
+  const faces:RockFace[]=[],underside:RockFace[]|undefined=prop.variant>=FIRST_STRATUM?[]:undefined;
   const add=(ia:number,ib:number,ic:number)=>{
     const a=vertices[ia],b=vertices[ib],c=vertices[ic];
     const u=b.map((v,i)=>v-a[i]),v=c.map((v,i)=>v-a[i]);

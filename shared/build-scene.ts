@@ -1,5 +1,5 @@
 import {WorldGenerator,type Prop} from './world';
-import {rockPoints,ROCK_RINGS,ROCK_SEGMENTS,type Point3} from './rocks';
+import {rockPoints,ROCK_VARIANTS,FIRST_STRATUM,ROCK_RINGS,ROCK_SEGMENTS,type Point3} from './rocks';
 import {orientation,rotate,embeddedRockHeight,type MeshSurface} from './placement';
 import {playerCollider,propBoxShapes} from './object-colliders';
 import {rockSurface} from './rock-collision';
@@ -27,7 +27,7 @@ export class BuildScene {
   private floors=new SpatialIndex<BuildObject>();
   readonly rocks:Point3[][];
   private solidSources=new WeakMap<BuildSolid,SolidRecord>();private natural=new Map<string,BuildSolid[]>();private heights=new Map<string,number>();
-  constructor(readonly world:WorldGenerator){this.rocks=Array.from({length:12},(_,i)=>rockPoints(world.config.seed,i));}
+  constructor(readonly world:WorldGenerator){this.rocks=Array.from({length:ROCK_VARIANTS},(_,i)=>rockPoints(world.config.seed,i));}
   private terrainVolumes=new WeakMap<SolidRecord,SparseVolume>();
   private surfaceCache=new Map<string,ReturnType<WorldGenerator['sample']>>();
   terrainRecord(point:Point3):SolidRecord {
@@ -105,6 +105,7 @@ export class BuildScene {
       const key=`${tx}:${tz}`;let solids=this.natural.get(key);
       if(!solids) {
         solids=this.world.props(tx,tz,64,false).map(prop=>{
+          if(prop.kind==='rock'&&prop.variant>=FIRST_STRATUM)return this.solid(prop,naturalId(prop));
           const surface=this.terrain(prop.x,prop.z),placed={...prop,y:surface.height-.20};
           if(prop.kind==='rock'){placed.normal=surface.normal;placed.y=embeddedRockHeight(this.rocks[prop.variant],prop.x,prop.z,prop.scale,orientation(surface.normal,prop.rotation),(x,z)=>this.terrain(x,z).height);}
           return this.solid(placed,naturalId(prop));

@@ -28,7 +28,7 @@ import { BASE_CHUNK, VERTEX_FLOATS, type ChunkData } from '../shared/mesh';
 import type { Prop } from '../shared/world';
 import { WorldGenerator } from '../shared/world';
 import {gradedChunk} from '../shared/build-terrain';
-import { rockPoints, type Point3 } from '../shared/rocks';
+import { rockPoints, FIRST_STRATUM, ROCK_VARIANTS, type Point3 } from '../shared/rocks';
 import { surfaceOnMesh, surfaceFromTiles, orientation, embeddedRockHeight } from '../shared/placement';
 import type { PlayerCamera } from './camera';
 import type { CharacterCollider } from '../shared/character';
@@ -190,7 +190,7 @@ export class IslandRenderer {
   private instancePosition=[NaN,NaN,NaN];
   onFatal: (message: string) => void = () => {};
   constructor(readonly canvas: HTMLCanvasElement, readonly config: WorldConfig,world?:WorldGenerator) {
-    this.world = world??new WorldGenerator(config); this.rockShapes = Array.from({ length: 12 }, (_, i) => rockPoints(config.seed, i));
+    this.world = world??new WorldGenerator(config); this.rockShapes = Array.from({ length: ROCK_VARIANTS }, (_, i) => rockPoints(config.seed, i));
   }
   get distance() { return qualities[this.quality].distance; }
   collisionSurface(x:number,z:number):MeshSurface|null {
@@ -379,7 +379,11 @@ export class IslandRenderer {
       this.meshes.set(name,data.map(data=>this.mesh(data)));this.modelBounds.set(name,modelBounds(data));
     }));
     this.assertActive();
-    for (let i = 0; i < 12; i++)for(let lod=0;lod<3;lod++) this.meshes.set(`rock-${i}-lod${lod}`, [this.mesh(rockMesh(this.config.seed, i,lod))]);
+    for(let i=0;i<ROCK_VARIANTS;i++)for(let lod=0;lod<3;lod++){
+      const name=`rock-${i}-lod${lod}`,data=rockMesh(this.config.seed,i,lod);
+      this.meshes.set(name,[this.mesh(data)]);
+      this.modelBounds.set(name,modelBounds([data]));
+    }
     for (let i = 0; i < 4; i++)for(let lod=0;lod<3;lod++) this.meshes.set(`grass-${i}-lod${lod}`, [this.mesh(grassMesh(i,lod))]);
     if(this.world.relief){
       for(const [kind,plants,build,count] of [['grass',groundCover,coverGeometry,3],['bush',understorey,shrubGeometry,2]] as const){
@@ -923,6 +927,7 @@ export class IslandRenderer {
       chunk.support = signature;
       const tiles = [chunk, ...nearby.filter(other => other !== chunk)].map(other => ({ data: other.data, vertices: other.surfaceVertices ?? other.data.vertices }));
       chunk.placedProps = d.props.filter(prop=>!['grass','pebble','algae'].includes(prop.kind)||!this.buildScene?.floorAt(prop.x,prop.z)).map(prop => {
+        if(prop.kind==='rock'&&prop.variant>=FIRST_STRATUM)return prop;
         const surface = surfaceOnMesh(d, chunk.surfaceVertices!, prop.x, prop.z);
         if (prop.kind === 'pebble') return { ...prop, y: surface.height - .08 * prop.scale, normal: surface.normal };
         if(prop.kind==='grass'&&prop.variant>=4)return {...prop,y:surface.height-.028,normal:surface.normal};

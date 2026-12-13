@@ -1,11 +1,11 @@
 import {it,expect} from 'vitest';
-import {rockPoints} from '../shared/rocks';
+import {rockPoints,ROCK_VARIANTS} from '../shared/rocks';
 import {carvedSurface,recordFor} from '../shared/destruction';
 import {primitiveDistance} from '../shared/volume';
 import {rockSkin} from '../client/rock-skin';
 
 it('shares the actual convex field outside local stone patches and excludes detached fragments',()=>{
-  const models=Array.from({length:12},(_,i)=>rockPoints('island-z',i));
+  const models=Array.from({length:ROCK_VARIANTS},(_,i)=>rockPoints('island-z',i));
   for(let variant=0;variant<models.length;variant++){
     const record=recordFor('stone',{kind:'rock',variant,x:2,y:0,z:-2,rotation:0,scale:3},models);
     expect(carvedSurface(record)).toBe(true);
