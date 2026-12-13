@@ -2,7 +2,7 @@ import {worldPoint} from '../shared/destruction';
 import {objectRegistry} from '../shared/object-registry';
 import type {BuildSolid} from '../shared/build-scene';
 import type {DaylightLighting} from '../shared/daylight';
-export const MAX_POINT_LIGHTS=24,MAX_LIGHT_WALLS=16,LIGHTING_FLOATS=36+MAX_POINT_LIGHTS*8+MAX_LIGHT_WALLS*16+12;
+export const MAX_POINT_LIGHTS=24,MAX_LIGHT_WALLS=16,LIGHTING_FLOATS=36+MAX_POINT_LIGHTS*8+MAX_LIGHT_WALLS*16+16;
 const fade=(distance:number)=>{const t=Math.max(0,Math.min(1,(distance-96)/32));return 1-t*t*(3-2*t);};
 /** Fixed-size, camera-relative data. The registry owns light parameters; object
  * persistence and model geometry do not depend on the GPU light budget. */

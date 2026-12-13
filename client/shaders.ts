@@ -1,3 +1,4 @@
+import {coverFunctions} from './shelter';
 import {terrainSurface} from './terrain-surface';
 import {cloudLayer} from './clouds';
 import {lodShader} from './lod';
@@ -13,7 +14,7 @@ struct WallAxes {x:vec4f,y:vec4f};
 struct Lighting {
   sunDirection:vec4f,sunColor:vec4f,moonDirection:vec4f,moonColor:vec4f,
   ambientSky:vec4f,ambientGround:vec4f,zenith:vec4f,horizon:vec4f,counts:vec4f,
-  lights:array<PointLight,24>,walls:array<LightWall,16>,wallAxes:array<WallAxes,16>,coast:vec4f,weather:vec4f,climate:vec4f,
+  lights:array<PointLight,24>,walls:array<LightWall,16>,wallAxes:array<WallAxes,16>,shelter:vec4f,coast:vec4f,weather:vec4f,climate:vec4f,
 };
 @group(0) @binding(3) var<uniform> lighting:Lighting;
 fn worldHash(p: vec2i, seed: u32) -> f32 {
@@ -244,7 +245,12 @@ fn filteredShadow(sunMap:texture_depth_2d,p:vec3f,span:f32)->f32{
     +textureSampleCompareLevel(sunMap,shadowSampler,uv+vec2f(lo.x,hi.y)*texel,depth)*a.x*b.y
     +textureSampleCompareLevel(sunMap,shadowSampler,uv+hi*texel,depth)*b.x*b.y;
 }
-fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, foliage: f32) -> vec3f {
+${coverFunctions}
+fn pbr(albedo: vec3f, dryRoughness: f32, n: vec3f, position: vec3f, visibility: f32, foliage: f32) -> vec3f {
+  let sky = openSky(position,n);
+  let rain = lighting.weather.y * sky * (.35+.65*max(n.y,0.0));
+  let base = albedo*mix(vec3f(1.0),vec3f(.63,.69,.74),rain);
+  let roughness=mix(dryRoughness,min(dryRoughness,.225),rain*.89);
   let l = frame.sun.xyz; let view = normalize(-position); let h = normalize(l + view);
   let nl = max(dot(n, l), 0.0); let nv = max(dot(n, view), 0.001);
   let nh = max(dot(n, h), 0.0); let vh = max(dot(view, h), 0.0);
@@ -257,7 +263,8 @@ fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, 
   let specular = distribution * geometry * fresnel / max(4.0 * nl * nv, 0.001);
   let radiance=primaryRadiance();
   let direct = (base * (1.0 - fresnel) / 3.14159 + specular) * nl * radiance * visibility;
-  let ambient = base * mix(lighting.ambientGround.rgb, lighting.ambientSky.rgb, clamp(n.y * .5 + .5,0.0,1.0));
+  let bounce=mix(vec3f(.23,.27,.325),vec3f(1.0),sky);
+  let ambient = base * bounce * mix(lighting.ambientGround.rgb, lighting.ambientSky.rgb, clamp(n.y * .5 + .5,0.0,1.0));
   let transmitted = base * foliage * pow(max(dot(-n, l), 0.0), 1.5) * radiance * .085 * mix(.5,1.0,visibility);
   return direct + ambient + transmitted + localLighting(base,roughness,n,position,foliage);
 }
