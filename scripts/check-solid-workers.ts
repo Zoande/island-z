@@ -2,12 +2,14 @@ import {chromium} from 'playwright';
 import {createServer} from 'vite';
 import {mkdirSync,writeFileSync,readdirSync} from 'node:fs';
 import {strict as assert} from 'node:assert';
+import {forestVariants} from '../shared/species';
 
 const vite=await createServer({configFile:false,server:{host:'127.0.0.1',port:0,strictPort:false},logLevel:'error'});
 await vite.listen();
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium',args:['--disable-gpu']});
 try{
   const variants=readdirSync('public/models').filter(n=>n.endsWith('-solid.json')).map(n=>n.replace('-solid.json',''))
+    .concat(forestVariants.map(({kind,model})=>kind+'-'+model))
     .filter(n=>!process.argv[2]||n===process.argv[2]);
   assert(variants.length);
   const page=await browser.newPage(),downloads:string[]=[];
@@ -36,7 +38,7 @@ try{
     try{
       for(const name of list){
         const [kind,variant]=name.split('-');
-        destruction.treeSolidAssets.set(name,await(await fetch(`/models/${name}-solid.json`)).json());
+        if(['birch','oak','palm'].includes(kind))destruction.treeSolidAssets.set(name,await(await fetch(`/models/${name}-solid.json`)).json());
         let record=destruction.recordFor(name,{kind,x:0,y:0,z:0,scale:1,variant:+variant,rotation:0},[]);
         const first=record.source.primitives[0],x=(first.a[0]+first.b[0])*.5,y=(first.a[1]+first.b[1])*.5;
         for(let i=0;i<2;i++){
@@ -62,6 +64,9 @@ try{
   },variants);
   assert.deepEqual(downloads,[]);
   console.table(report);
+  const elapsed=report.map(r=>r.previewMs).sort((a,b)=>a-b);
+  console.log({models:variants.length,cuts:report.length,downloads:downloads.length,
+    medianMs:elapsed[Math.floor(elapsed.length*.5)],p95ms:elapsed[Math.ceil(elapsed.length*.95)-1]});
   mkdirSync('artifacts',{recursive:true});
   writeFileSync('artifacts/solid-worker-validation.json',JSON.stringify({report,downloads},null,2));
 }finally{await browser.close();await vite.close();}
