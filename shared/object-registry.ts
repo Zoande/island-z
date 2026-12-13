@@ -1,3 +1,4 @@
+import {validChest,type ChestState} from './storage';
 import {construction,type BuildModule,type FrameFit} from './framing';
 import type {Box as ObjectBox} from './inclined-box';
 import {forestVariants} from './species';
@@ -104,6 +105,7 @@ export type BuildSupport={kind:'terrain'}|{kind:'rock';id:string}|{kind:'wall'|'
 export interface BuildObject {
   id:string;definitionId:string;variant:number;position:Point3;rotation:number;normal:Point3;support:BuildSupport;
   state?:{open:boolean};
+  storage?:ChestState;
 }
 export interface BuildRequest {
   worldKey?:string;
@@ -130,6 +132,7 @@ export function validBuildObject(value:unknown):value is BuildObject {
   return !!definition&&Number.isInteger(o.variant)&&!!definition.variants[o.variant]&&vector(o.position)&&vector(o.normal)
     &&Math.abs(Math.hypot(...o.normal)-1)<.001&&Number.isFinite(o.rotation)&&!!o.support
     &&(definition.family!=='floor'||o.normal[1]>=(definition.frame?.99999:.5))
+    &&(o.storage===undefined||o.definitionId==='sea-chest'&&validChest(o.storage))
     &&(o.state===undefined||!!o.state&&typeof o.state.open==='boolean'&&canToggle(definition))
     &&(o.support.kind==='terrain'||o.support.kind==='rock'&&typeof o.support.id==='string'||['wall','floor','roof','furniture'].includes(o.support.kind)&&'id'in o.support&&typeof o.support.id==='string'&&'socket'in o.support&&['left','right','top','front','back','opening','mount'].includes(o.support.socket));
 }

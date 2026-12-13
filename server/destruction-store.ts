@@ -1,3 +1,6 @@
+import {prepareTransfer,landChest} from './storage';
+import {hasCargo,type TransferRequest} from '../shared/storage';
+import type {InventoryState} from '../shared/inventory';
 import {terrainId} from '../shared/terrain-volume';
 import {supportNeighborhood,hasFooting} from './support-neighborhood';
 import {swingInterval} from '../shared/tools';
@@ -41,6 +44,22 @@ export class DestructionStore {
   private measure(stage:string,start:number){this.timings.push({stage,milliseconds:performance.now()-start});if(this.timings.length>300)this.timings.shift();}
   snapshot(keys:string[]){const wanted=new Set(keys),scene=this.builds.scene;const result={revision:this.revision,solids:[...scene.edits.values()].filter(r=>solidCells(r).some(k=>wanted.has(k))),leveling:[...scene.leveling.values()].filter(o=>wanted.has(buildCell(o.position[0],o.position[2]))),openings:[...scene.openings].filter(([id])=>{const r=scene.placed.get(id);return r&&wanted.has(buildCell(r.prop.x,r.prop.z));}).map(([id,kind])=>({id,kind})),removedBuilds:[]};this.pruneResident();return result;}
   action(value:unknown,inventoryFor?: (record:SolidRecord,point:Point3)=>import('./journal').WorldCommit['inventory']):Promise<ActionResult>{const key=(value as any)?.targetId??'invalid',previous=this.lanes.get(key)??Promise.resolve();const task=previous.catch(()=>{}).then(async()=>{const start=performance.now();try{return await this.perform(value,inventoryFor);}finally{this.measure('acknowledgement',start);}});this.lanes.set(key,task);void task.finally(()=>{if(this.lanes.get(key)===task)this.lanes.delete(key);}).catch(()=>{});return task;}
+  /** Share the edit queue with building and damage. Never acknowledge a
+   * withdrawal before one durable record contains both resulting inventories. */
+  transfer(request:TransferRequest,playerId:string,eye:Point3,pack:InventoryState,fingerprint:string){
+    const task=this.queue.then(async()=>{
+      await this.hydrateNear(eye[0],eye[2]);
+      const {object,inventory}=prepareTransfer(this.builds.scene,eye,pack,request);
+      const patch:WorldPatch={revision:this.revision+1,objects:[object],solids:[],leveling:[],removedBuilds:[],openings:[]};
+      const saved={ok:true,storage:object.storage};
+      await this.persistence.append({kind:'inventory',patch,inventory:{id:playerId,state:inventory},
+        requestId:request.requestId,fingerprint,result:saved});
+      await this.activate(()=>this.apply(patch));
+      return {...saved,inventory};
+    });
+    this.queue=task.then(()=>{},()=>{});
+    return task;
+  }
   place(value:unknown,inventory?:import('./journal').WorldCommit['inventory']):Promise<import('../shared/object-registry').BuildResult>{const task=this.queue.then(async()=>{
     const input=value as any;if(Array.isArray(input?.eye))await this.hydrateNear(input.eye[0],input.eye[2]);
     await this.prepareCollisions([...this.builds.scene.edits.values()].filter(r=>{const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];return !r.removed&&Math.hypot(p[0]-(input.eye?.[0]??0),p[2]-(input.eye?.[2]??0))<40;}));
@@ -65,6 +84,7 @@ export class DestructionStore {
     const now=a.actionTime??Date.now();if(this.antiCheatEnabled&&now-(this.cadence.get(a.sessionId)??-Infinity)<interval-25)return fail('cadence','Wait for the next stroke');
     await this.hydrateNear(a.eye[0],a.eye[2]);const scene=this.builds.scene,hit=scene.raycast(a.eye,a.direction,DESTRUCTION.reach,a.action==='repair',true);if(!hit?.solid||(hit.solid.id!==a.targetId&&!(hit.solid.prop.kind==='terrain'&&(a.action==='cut'||a.action==='fill')&&a.targetId.startsWith('terrain:'))))return fail('target','Target moved or is out of reach');
     const solid=hit.solid,old=scene.edits.get(solid.id);
+    if(hasCargo(solid.object))return fail('occupied','Empty this chest first');
     // A second player may have carved this stationary object since the aim
     // sample. This lane already raycast the latest material at the same ID.
     const reaim=a.action==='cut'&&a.tool&&!old?.fall&&(old?.revision??0)>a.targetRevision;
@@ -120,6 +140,9 @@ export class DestructionStore {
         const feet=[a.feet,...[...this.actors.values()].map(v=>v.feet)];
         if(fillsPlayer(patch.solids,p=>scene.terrainRecord(p),feet))return fail('occupied','Move clear of the hole before filling it');
       }
+      // A deposit or a collapse can finish while the cut mesh is cooking.
+      if(solid.prop.kind==='sea-chest'&&scene.placed.get(solid.id)?.object!==solid.object)
+        return fail('revision','Chest contents or position changed');
       const current=scene.edits.get(solid.id);if(!prepareTerrain&&(current?.revision??0)!==(old?.revision??0)||this.antiCheatEnabled&&a.action==='repair'&&placementAtStart!==this.placementEpoch)return fail('revision','Target or its support changed; aim again');
       const commitNow=a.actionTime??Date.now();if(this.antiCheatEnabled&&commitNow-(this.cadence.get(a.sessionId)??-Infinity)<interval-25)return fail('cadence','Wait for the next stroke');
       patch.revision=this.revision+1;
@@ -146,14 +169,14 @@ export class DestructionStore {
     const [id,action]=this.supportRequests.entries().next().value!,record=this.builds.scene.edits.get(id);if(!record){this.supportRequests.delete(id);continue;}
     const patch:WorldPatch={revision:0,solids:[record],removedBuilds:[],leveling:[],openings:[]},reads=new Map<string,number>(),parents=new Map<string,string>(),placement=this.placementEpoch,start=performance.now();
     await this.support(patch,action,reads,parents);this.measure('support',start);if(this.stopped)return;
-    patch.solids=patch.solids.filter(r=>{const old=this.builds.scene.edits.get(r.id);return !old||r.volume!==old.volume||r.removed!==old.removed;}).map(r=>{const old=this.builds.scene.edits.get(r.id);return old?{...r,pose:old.pose,fall:old.fall,revision:Math.max(r.revision,old.revision+1)}:r;});
+    patch.solids=patch.solids.filter(r=>{const old=this.builds.scene.edits.get(r.id);return !old||r.volume!==old.volume||r.removed!==old.removed||r.prop.y!==old.prop.y;}).map(r=>{const old=this.builds.scene.edits.get(r.id);return old?{...r,pose:old.pose,fall:old.fall,revision:Math.max(r.revision,old.revision+1)}:r;});
     await this.cookCollisions(patch.solids);
     const commit=this.queue.then(async()=>{
       if(this.stopped)return;
       if(placement!==this.placementEpoch||[...reads].some(([key,version])=>(this.geometryVersions.get(key)??0)!==version))return;
       patch.solids=patch.solids.map(r=>{const old=this.builds.scene.edits.get(r.id),parent=this.builds.scene.edits.get(parents?.get(r.id)??'');return parent?.pose&&!old?{...r,pose:parent.pose,fall:r.fall&&{...r.fall,velocity:parent.fall?.velocity??r.fall.velocity,angular:parent.fall?.angular??r.fall.angular}}:r;});
-      if(patch.solids.length){patch.revision=this.revision+1;const saved:SavedEdit={schema:1,worldKey:this.builds.worldKey,requestId:'support-'+action.requestId,fingerprint:'support',patch};await this.cookCollisions(patch.solids);if(placement!==this.placementEpoch||[...reads].some(([key,version])=>(this.geometryVersions.get(key)??0)!==version))return;await this.persistence.append({kind:'support',patch,completeSupport:id});await this.activate(()=>this.apply(patch));this.records++;}
-      if(this.supportRequests.get(id)?.requestId===action.requestId){if(!patch.solids.length)await this.persistence.append({kind:'support',completeSupport:id});this.supportRequests.delete(id);}
+      if(patch.solids.length||patch.objects?.length){patch.revision=this.revision+1;const saved:SavedEdit={schema:1,worldKey:this.builds.worldKey,requestId:'support-'+action.requestId,fingerprint:'support',patch};await this.cookCollisions(patch.solids);if(placement!==this.placementEpoch||[...reads].some(([key,version])=>(this.geometryVersions.get(key)??0)!==version))return;await this.persistence.append({kind:'support',patch,completeSupport:id});await this.activate(()=>this.apply(patch));this.records++;}
+      if(this.supportRequests.get(id)?.requestId===action.requestId){if(!patch.solids.length&&!patch.objects?.length)await this.persistence.append({kind:'support',completeSupport:id});this.supportRequests.delete(id);}
     });this.queue=commit.then(()=>{},()=>{});await commit;
   }}
   private async support(patch:WorldPatch,a:WorldAction,reads?:Map<string,number>,parents?:Map<string,string>){
@@ -194,7 +217,20 @@ export class DestructionStore {
       if(performance.now()-slice>5){await new Promise<void>(resolve=>setImmediate(resolve));slice=performance.now();}
     }
     const grouped=new Map<string,typeof nodes>();for(const n of nodes){const list=grouped.get(n.record.id)??[];list.push(n);grouped.set(n.record.id,list);}
+    const unsupported=new Set(nodes.filter(n=>!n.ground).map(n=>n.record.id));
     for(const [id,group]of grouped){const falling=group.filter(n=>!n.ground);if(!falling.length)continue;if(group.length===1&&group[0].record.fall)continue;const r=group[0].record,kept=group.filter(n=>n.ground);
+      if(r.prop.kind==='sea-chest'){
+        const chest=scene.placed.get(id)?.object;
+        if(chest&&hasCargo(chest)){
+          const landed=landChest(scene,chest,unsupported);
+          (patch.objects??=[]).push(landed);
+          if(scene.edits.has(id)){
+            const moved={...r,object:landed,prop:{...r.prop,y:landed.position[1]},revision:r.revision+1};
+            patch.solids.push(moved);
+          }
+          continue;
+        }
+      }
       if(a.action==='repair'&&id===changed.id)throw new Error('unsupported-repair');
       const index=patch.solids.findIndex(s=>s.id===id),root={...r,removed:!kept.length,revision:r.revision+(id===changed.id?0:1),volume:{...r.volume,mask:kept.length?mergeMasks(kept.map(n=>n.component?.mask).filter(Boolean)as Record<string,number[]>[]):r.volume.mask}};
       if(index>=0)patch.solids[index]=root;else patch.solids.push(root);if(root.removed){patch.removedBuilds.push(id);if(r.object&&objectDefinition(r.object.definitionId).family==='floor'){patch.removedLeveling??=[];patch.removedLeveling.push(id);}}
@@ -202,6 +238,9 @@ export class DestructionStore {
     }
   }
   apply(patch:WorldPatch,broadcast=true){this.revision=Math.max(this.revision,patch.revision);for(const r of patch.solids){const old=this.builds.scene.edits.get(r.id);if(!old||r.volume!==old.volume||r.removed!==old.removed||JSON.stringify(r.pose)!==JSON.stringify(old.pose)){this.geometryVersions.set(r.id,(this.geometryVersions.get(r.id)??0)+1);this.componentCache.delete(r.id);}}
+    for(const o of patch.objects??[])if(o.definitionId==='sea-chest'){
+      this.geometryVersions.set(o.id,(this.geometryVersions.get(o.id)??0)+1);
+    }
     this.builds.applyWorldPatch(patch);for(const r of patch.solids){const boxes=this.collisionData.get(r.volume);if(boxes)this.builds.scene.setDamageCollision(r,boxes);}if(broadcast)for(const fn of this.listeners)fn(patch);}
   updateMotion(record:SolidRecord){const old=this.builds.scene.edits.get(record.id);if(!old||old.removed||old.revision!==record.revision)return;this.builds.scene.edits.set(record.id,record);if(JSON.stringify(old.pose)!==JSON.stringify(record.pose))this.geometryVersions.set(record.id,(this.geometryVersions.get(record.id)??0)+1);}
   saveMotion(solids:SolidRecord[]):Promise<void>{const task=this.queue.then(async()=>{solids=solids.filter(r=>{const old=this.builds.scene.edits.get(r.id);return !old||!old.removed&&old.revision===r.revision;});if(!solids.length)return;

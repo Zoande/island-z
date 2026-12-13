@@ -1,3 +1,4 @@
+import {validChest,type ChestState,type TransferRequest} from './storage';
 import {construction} from './framing';
 import {isTreeKind} from './species';
 import {toolIds,toolSpecs} from './tools';
@@ -123,4 +124,19 @@ export function resourceYield(prop:{kind:string;x?:number;y?:number;z?:number},s
 export function backfillMaterial(bag:InventoryState,selected?:string):'dirt'|'sand'|undefined {
   if((selected==='sand'||selected==='dirt')&&countItem(bag,selected))return selected;
   return countItem(bag,'dirt')?'dirt':countItem(bag,'sand')?'sand':undefined;
+}
+
+/** One revision on each side per transaction, even if an item spans stacks.
+ * Slot number, item and revision are all checked. A stale click can never
+ * transfer the next user's replacement stack. */
+export function transferStack(pack:InventoryState,chest:ChestState,r:TransferRequest){
+  if(!validChest(chest)||!chest.slots.every(validStack)||r.packRevision!==pack.revision||
+    r.chestRevision!==chest.revision||!['store','take'].includes(r.operation)||
+    !Number.isSafeInteger(r.count)||r.count<=0||!Number.isInteger(r.slot)||r.slot<0)return null;
+  const store=r.operation==='store',source=store?pack:chest,target=store?chest:pack;
+  if(r.slot>=source.slots.length||source.slots[r.slot]?.item!==r.item)return null;
+  const left=consumeInventorySlot(source,r.slot,r.item,r.count),right=addItems(target,r.item,r.count);
+  if(!left||!right)return null;
+  const {revision,slots}=store?right:left;
+  return {pack:store?left:right,chest:{revision,slots}};
 }

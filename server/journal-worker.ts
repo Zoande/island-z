@@ -12,6 +12,7 @@ let islandEpoch:number|undefined;
 function project(commit:any){
  if(Number.isFinite(commit.islandEpoch))islandEpoch=commit.islandEpoch;
  if(commit.object)objects.set(commit.object.id,commit.object);
+ for(const object of commit.patch?.objects??[])objects.set(object.id,object);
  if(commit.inventory)inventories.set(commit.inventory.id,commit.inventory.state);
  for(const p of commit.players??[])players.set(p.id,p);
  if(commit.analysis)support.set(commit.analysis.targetId,commit.analysis);if(commit.completeSupport)support.delete(commit.completeSupport);
