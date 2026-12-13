@@ -51,7 +51,13 @@ export class IslandRelief {
     const bend=-29*Math.exp(-sq((v-58)/55))+27*Math.exp(-sq((v-228)/70));
     const ruffle=(noise(u*.029,v*.029,seed+2231)-.5)*7.5;
     const inlet=(Math.hypot((u+135-bend)/135,(v-112)/245)-1)*135;
-    const foreland=Math.min(v*.88+u*.16-5,inlet)+ruffle;
+    let foreland=Math.min(v*.88+u*.16-5,inlet)+ruffle;
+    // Keep room for a first shelter on small coasts. Preserve the full-size
+    // shoreline and the channel behind the landing.
+    if(c.scale>=.16&&c.scale<.64){
+      const landing=(8+11*c.scale)-Math.hypot(dx,(v-64)*c.scale);
+      foreland=Math.max(foreland,landing/c.scale);
+    }
     const coast=lerp(Math.max(foreland,this.stack(u,v)),foreland,smooth(38,70,Math.hypot(u+54,v-196)));
     return lerp(coast*c.scale,d,smooth(342,540,local/c.scale));
   }
@@ -104,8 +110,18 @@ export class IslandRelief {
         coveland=(stacks*peak+shoulder)*(seam<0?1:.74);
       }
       h=lerp(coveland*c.scale,h,smooth(320,500,local));
+      if(c.scale>=.16){
+        const radius=4.9+2.35*c.scale;
+        const distance=Math.hypot(.93*u,v-64)*c.scale;
+        if(distance<radius*3.1){
+          const shoulder=1-smooth(radius,3.1*radius,distance);
+          const roll=.082*Math.sin(u*c.scale*.40)+.038*Math.sin(v*c.scale*.65);
+          const bench=(5.9+.011*(v-64)+.013*u)*c.scale+roll;
+          h=lerp(h,bench,shoulder*smooth(0,2.4+5.1*c.scale,inland));
+        }
+      }
     }
-    if(v>330&&v<2590&&Math.abs(u)<1670)h+=this.massif(u,v)*.68*c.scale*smooth(0,70,inland/c.scale);
+    if(v>330&&v<2590&&Math.abs(u)<1670)h+=this.massif(u,v)*(.23+.45*smooth(.28,.92,c.scale))*c.scale*smooth(0,70,inland/c.scale);
     // Fold ridges and branching scree into the higher mountain faces.
     if(h>110*s){
       const ridge=1-Math.abs(2*fbm(x/(229*s),z/(229*s),seed+2331,3)-1);

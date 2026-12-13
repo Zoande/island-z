@@ -26,12 +26,13 @@ export function writeStrata(field:TerrainField,x:number,y:number,z:number,out:Ou
   // Dunes give way to a thin gravel bed. Deep loam collects on sheltered
   // slopes, while exposed stone ridges have very little overburden.
   const roll=Math.sin(wx*.083+wz*.147)+.42*Math.sin(wx*.37-wz*.2);
-  const thickness=(1-rock)*((1-sand)*(.89+roll*.21+wet*.39)+sand*(.57+roll*.11))+.045;
+  const upland=ramp(105,288,surface+(field.origin?.[1]??0));
+  const thickness=(1-rock)*(1-.83*upland)*((1-sand)*(.89+roll*.21+wet*.39)+sand*(.57+roll*.11))+.045;
   const soil=ramp(.028,.155,depth);
   const bed=ramp(thickness,thickness+.16,depth);
   const gravel=ramp(thickness-.21,thickness-.01,depth)*(1-bed);
   const fine=soil*(1-gravel-bed),mud=wet*.55;
-  const seam=ramp(.82,.99,Math.sin(wy*5.2+wx*.21+wz*.31+roll))*.16*bed;
+  const seam=ramp(.82,.99,Math.sin(wy*5.2+wx*.21+wz*.31+roll))*.16*bed*(1-upland);
   for(let k=0;k<8;k++)out[offset+k]*=1-soil;
   out[offset]+=fine*sand;
   out[offset+2]+=fine*(1-sand)*(1-mud);

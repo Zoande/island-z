@@ -91,10 +91,17 @@ export function cataloguePlacement(scene:BuildScene,r:BuildRequest):Placement|nu
     object.rotation=parent.rotation+(alongX?0:Math.PI/2)+r.rotation;object.position=[parent.position[0]+(alongX?s:c)*1.5*side,parent.position[1]+slab.height,parent.position[2]+(alongX?c:-s)*1.5*side];object.support={kind:'floor',id:parent.id,socket:alongX?(side>0?'front':'back'):(side>0?'right':'left')};
   }else{
     if(hit.solid){anchor=hit.solid;const pd=anchor.object&&objectDefinition(anchor.object.definitionId);if(!pd||!pd.slab)return fail('support','Furniture needs ground or a floor');object.position[1]=anchor.collider.top;object.support={kind:pd.family as 'floor'|'roof',id:anchor.id,socket:'top'};}
-    const boxes=d.boxes,extent=boxes?Math.max(...boxes.map(b=>Math.hypot(b.center[0],b.center[2])+Math.hypot(b.size[0],b.size[2])/2)):d.fixture?.radius??.5;
-    const heights=footprint(extent*2,extent*2,object).map(q=>scene.groundSurface(q[0],q[2],object.position[1]).height);
-    if(!anchor){if(Math.max(...heights)-Math.min(...heights)>.24)return fail('ground','Furniture needs reasonably level ground');object.position[1]=Math.max(...heights)-.02;}
-    else if(footprint(extent*2,extent*2,object).some(q=>!containsSlab(anchor!,q[0],q[2])))return fail('support','Keep the whole object on the floor');
+    // Use the rotated base of the legs. A blanket radius enclosing a back
+    // rest or a tabletop makes a narrow bed need a square clearing.
+    const boxes=d.boxes?.filter(b=>b.center[1]-b.size[1]*.5<.06);
+    const span=(axis:0|2)=>boxes?.length?2*Math.max(...boxes.map(b=>Math.abs(b.center[axis])+b.size[axis]*.5)):
+      (d.fixture?.radius??.5)*2;
+    const contacts=footprint(span(0),span(2),object);
+    if(!anchor){
+      const heights=contacts.map(q=>scene.groundSurface(q[0],q[2],object.position[1]).height);
+      if(Math.max(...heights)-Math.min(...heights)>.24)return fail('ground','Furniture needs reasonably level ground');
+      object.position[1]=Math.max(...heights)-.02;
+    }else if(contacts.some(q=>!containsSlab(anchor!,q[0],q[2])))return fail('support','Keep the base of the object on the floor');
   }
   for(const q of footprint(d.slab?.width??d.wall?.width??.3,d.slab?.depth??d.wall?.depth??.3,object)){
     const water=scene.world.surfaceWater(q[0],q[2]);if(water&&object.position[1]<water.level+.05)return fail('water','Build above the water');
