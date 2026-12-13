@@ -1,3 +1,4 @@
+import {groundView} from './ground-batches';
 import {isForestSpecies,treeSpecies} from '../shared/species';
 import {windfalls} from '../shared/windfall';
 import {isSeat,usableSurface} from '../shared/rest';
@@ -31,6 +32,8 @@ export class DestructionController {
   readonly metrics:{stage:string;milliseconds:number}[]=[];
   private groundWorker?:Worker;
   private groundSignature='';
+  private readonly groundResident=new Set<string>();
+  private groundAnchor?:[number,number];
   private groundSources=new Map<string,SolidRecord>();
   private groundPreview=new Map<string,PreviewCell>();
   private predictor?:Worker;private predictions=new Map<string,string>();
@@ -93,7 +96,7 @@ export class DestructionController {
     }
     this.worldRevision=Math.max(this.worldRevision,patch.revision);const scene=this.building.scene;
     for(const floor of patch.leveling??[])scene.keepLeveling(floor);for(const id of patch.removedLeveling??[])scene.forgetLeveling(id);for(const o of patch.openings??[])scene.setOpening(o.id,o.kind);for(const id of patch.removedBuilds??[])scene.remove(id,true);
-    const terrainIds=(patch.solids??[]).filter(record=>record.prop.kind==='terrain').map(record=>record.id);
+    const changed=new Set<string>(),terrainIds:string[]=[];
     for(const record of patch.solids??[]){
       const old=this.authoritative.get(record.id);
       const sameVolume=!!old&&sameSolidVolume(record,old);
@@ -113,10 +116,12 @@ export class DestructionController {
         this.renderer.reconcileDamagedPrediction(record);
       }
       this.authoritative.set(record.id,next);
+      changed.add(record.id);
+      if(record.prop.kind==='terrain'&&this.resident(next))terrainIds.push(record.id);
       if(old?.pose&&record.pose)this.poses.set(record.id,{from:old,to:record,time:performance.now()});
     }
     if(terrainIds.length&&(!!patch.actionId||terrainIds.some(id=>[...this.terrainBatches.values()].some(batch=>batch.has(id)))))this.queueTerrainBatch(terrainIds);
-    this.rebase();
+    this.rebase(changed);
   }
   private queueTerrainBatch(ids:string[]){
     const touched=new Set(ids),merged=new Map<string,SolidRecord>();
@@ -228,9 +233,52 @@ export class DestructionController {
       if(at!==undefined){this.metric('input-to-visible-preview',performance.now()-at);this.predictionStartedAt.delete(id);}
     }
   }
-  private rebase(){const scene=this.building.scene;
+  /** Prefetch meshes ahead of the renderer's 144 m band. Far cells retain
+   * their compact authoritative samples for rebasing and ray queries. */
+  private resident(record:SolidRecord){
+    if(!record.volume.soil)return true;
+    const p=this.camera.position,{x,z}=record.prop;
+    const distance=(x+.5-p[0])**2+(z+.5-p[2])**2;
+    const had=this.groundResident.has(record.id);
+    if(!record.removed&&distance<=(groundView+(had?64:36))**2){
+      this.groundResident.add(record.id);
+      return true;
+    }
+    if(had){
+      this.groundResident.delete(record.id);
+      this.releaseGeometry(record.id);
+      this.pruneTerrainBatchesForEvicted(record.id);
+    }
+    return false;
+  }
+  private releaseGeometry(id:string){
+    this.tasks.delete(id);this.terrainBatchReady.delete(id);this.deferredGeometry.delete(id);
+    this.generated.delete(id);this.generatedVolumes.delete(id);
+    this.meshes.delete(id);this.meshLods.delete(id);
+    this.renderer.removeDamagedMesh(id);
+  }
+  private refreshGroundWindow(){
+    const [x,,z]=this.camera.position,anchor=this.groundAnchor;
+    if(anchor&&(x-anchor[0])**2+(z-anchor[1])**2<12**2)return;
+    this.groundAnchor=[x,z];
+    const arriving=new Set<string>();
+    for(const [id,r]of this.authoritative)if(r.volume.soil){
+      const visible=this.groundResident.has(id);
+      if(this.resident(r)&&!visible)arriving.add(id);
+    }
+    if(arriving.size)this.rebase(arriving);
+  }
+  private rebase(changed=new Set<string>()){
+    const scene=this.building.scene;
+    // A response for one player must not revisit every historical cut in the
+    // region or overwrite interpolation on unrelated moving objects.
+    for(const id of this.predictions.keys())changed.add(id);
+    for(const p of this.pending.values())changed.add(p.request.targetId);
     this.rebaseGround();
-    for(const record of this.authoritative.values())if(!this.groundPreview.has(record.id)&&scene.edits.get(record.id)!==record)scene.applyRecord(record);
+    for(const id of changed){
+      const record=this.authoritative.get(id);
+      if(record&&!this.groundPreview.has(id)&&scene.edits.get(id)!==record)scene.applyRecord(record);
+    }
     const grouped=new Map<string,typeof this.pending extends Map<any,infer V>?V[]:never>();for(const p of this.pending.values()){if(p.ground)continue;const a=grouped.get(p.request.targetId)??[];a.push(p);grouped.set(p.request.targetId,a);}
     for(const [id,strokes]of grouped){const r=this.authoritative.get(id);if(!r||r.volume.soil)continue;
       const signature=r.revision+'/'+(this.predictionEpoch.get(id)??0)+'/'+strokes.map(p=>p.request.requestId).join(',');if(this.predictions.get(id)===signature)continue;this.predictions.set(id,signature);const regions=mergeVolumeRegions([...volumeBrickRegions(r.volume),...strokes.filter(p=>p.brush).map(p=>brushRegion(p.brush!))]);
@@ -238,9 +286,18 @@ export class DestructionController {
       this.predictor?.postMessage({queuedAt:performance.timeOrigin+performance.now(),record:r,strokes:strokes.map(p=>({action:p.request.action,brush:p.brush})),regions,signature});
     }
     for(const id of this.predictions.keys())if(!grouped.has(id)){this.predictions.delete(id);this.predictionStartedAt.delete(id);}
-    for(const [id,r]of this.authoritative)if(!grouped.has(id))this.renderer.reconcileDamagedPrediction(r);
     this.flushDeferredGeometry();this.tryCommitTerrainBatches();
-    for(const r of this.authoritative.values()){if(r.removed){this.renderer.removeDamagedMesh(r.id);this.generated.delete(r.id);this.generatedVolumes.delete(r.id);this.deferredGeometry.delete(r.id);this.tasks.delete(r.id);continue;}const staged=this.terrainBatchReady.get(r.id);if(r.prop.kind==='terrain'&&staged?.record.revision===r.revision&&staged.record.volume===r.volume)continue;if(needsSolidGeometry(r,this.generated.get(r.id),this.generatedVolumes.get(r.id)))this.tasks.set(r.id,r);}
+    for(const id of changed){
+      const r=this.authoritative.get(id);
+      if(!r)continue;
+      if(!grouped.has(id))this.renderer.reconcileDamagedPrediction(r);
+      if(r.removed){this.releaseGeometry(id);continue;}
+      if(r.volume.soil&&!this.groundResident.has(id))continue;
+      const staged=this.terrainBatchReady.get(id);
+      if(staged?.record.revision===r.revision&&staged.record.volume===r.volume)continue;
+      if(this.current?.record.id===id&&this.current.record.volume===r.volume&&this.current.record.revision===r.revision)continue;
+      if(needsSolidGeometry(r,this.generated.get(id),this.generatedVolumes.get(id)))this.tasks.set(id,r);
+    }
     this.dispatch();
   }
   private dispatch(){
@@ -262,7 +319,7 @@ export class DestructionController {
     this.worker.postMessage({id:++this.jobId,task,source:record.source,state:record.volume,localized,
       lods:!localized&&Math.hypot(record.prop.x-p[0],record.prop.z-p[2])>64});
   }
-  private complete(value:any){if(value.cache)this.workerCache=value.cache;const job=this.current;if(!job||this.stopped)return;this.log('geometry-complete',{target:job.record.id,revision:job.record.revision,task:job.task,milliseconds:value.milliseconds,error:value.error});this.metric(job.task,value.milliseconds??0);if(value.error){console.error(value.stack??value.error);this.notify('Solid geometry: '+value.error);this.workerBusy=false;this.current=undefined;this.dispatch();return;}const current=this.authoritative.get(job.record.id)??this.building.scene.edits.get(job.record.id);if(!current||current.removed||current.revision<job.record.revision){this.workerBusy=false;this.current=undefined;this.dispatch();return;}
+  private complete(value:any){if(value.cache)this.workerCache=value.cache;const job=this.current;if(!job||this.stopped)return;this.log('geometry-complete',{target:job.record.id,revision:job.record.revision,task:job.task,milliseconds:value.milliseconds,error:value.error});this.metric(job.task,value.milliseconds??0);if(value.error){console.error(value.stack??value.error);this.notify('Solid geometry: '+value.error);this.workerBusy=false;this.current=undefined;this.dispatch();return;}const current=this.authoritative.get(job.record.id)??this.building.scene.edits.get(job.record.id);if(!current||current.removed||current.revision<job.record.revision||current.volume.soil&&!this.groundResident.has(current.id)){this.workerBusy=false;this.current=undefined;this.dispatch();return;}
     if(current.revision!==job.record.revision||current.volume!==job.record.volume){this.tasks.set(current.id,current);this.workerBusy=false;this.current=undefined;this.dispatch();return;}
     if(job.task==='mesh'){const meshes=value.result as VolumeMesh[];const batch=[...this.terrainBatches.values()].find(group=>group.has(current.id));if(current.prop.kind==='terrain'&&batch){this.terrainBatchReady.set(current.id,{record:current,meshes,lods:value.lods??[]});this.tryCommitTerrainBatches();}else{this.installGeometry(current,meshes,value.lods??[]);}this.workerBusy=false;this.current=undefined;this.dispatch();return;}
     this.boxes.set(current.id,value.result);this.building.scene.setDamageCollision(current,value.result);this.generated.set(current.id,current.revision);this.generatedVolumes.set(current.id,current.volume);this.workerBusy=false;this.current=undefined;this.dispatch();
@@ -310,6 +367,7 @@ export class DestructionController {
     if(!this.repair&&solid.object&&solid.record?.revision&&rule?.repairable)this.targetContext+=' · Hold R repair';
   }
   update(){
+    this.refreshGroundWindow();
     if(this.camera.rest){this.right=false;this.repair=false;}
     if(this.renderer.work)this.renderer.work.tool=this.camera.rest||this.building.menuOpen||!this.camera.character.effects.rightArmUsable?'hands':this.tool;
     const now=performance.now();this.active=this.right||this.repair;this.updateTargetContext(now);
@@ -341,11 +399,11 @@ export class DestructionController {
     for(const id of this.building.scene.openings.keys())if(!this.building.scene.placed.get(id)&&!this.authoritative.has(id))this.building.scene.openings.delete(id);
     for(const [id,floor]of this.building.scene.leveling)if(!wanted.has(`${Math.floor(floor.position[0]/512)}:${Math.floor(floor.position[2]/512)}`))this.building.scene.forgetLeveling(id);
     for(const [id,r]of this.authoritative){if(solidCells(r).some(k=>wanted.has(k))||[...this.pending.values()].some(p=>p.request.targetId===id))continue;
-      this.authoritative.delete(id);this.building.scene.edits.delete(id);this.building.scene.damageCollision.delete(id);this.generated.delete(id);this.generatedVolumes.delete(id);this.meshes.delete(id);this.meshLods.delete(id);this.boxes.delete(id);this.tasks.delete(id);this.terrainBatchReady.delete(id);this.deferredGeometry.delete(id);this.predictions.delete(id);this.predictionEpoch.delete(id);this.predictionStartedAt.delete(id);this.poses.delete(id);this.renderer.removeDamagedMesh(id);this.building.scene.editedCollisionReady.delete(id);
+      this.groundResident.delete(id);this.authoritative.delete(id);this.building.scene.edits.delete(id);this.building.scene.damageCollision.delete(id);this.generated.delete(id);this.generatedVolumes.delete(id);this.meshes.delete(id);this.meshLods.delete(id);this.boxes.delete(id);this.tasks.delete(id);this.terrainBatchReady.delete(id);this.deferredGeometry.delete(id);this.predictions.delete(id);this.predictionEpoch.delete(id);this.predictionStartedAt.delete(id);this.poses.delete(id);this.renderer.removeDamagedMesh(id);this.building.scene.editedCollisionReady.delete(id);
       this.pruneTerrainBatchesForEvicted(id);
     }
     this.tryCommitTerrainBatches();
   }
   performanceReport(){return {stages:Object.fromEntries([...this.stages].map(([stage,values])=>{const v=[...values].sort((a,b)=>a-b);return [stage,{samples:v.length,meanMs:v.reduce((n,t)=>n+t,0)/v.length,p95Ms:v[Math.max(0,Math.ceil(v.length*.95)-1)]}];})),network:this.building.network?.metrics,workerCache:this.workerCache,residentGeometryBytes:[...[...this.meshes.values()].flat(),...[...this.meshLods.values()].flat(2)].reduce((n,m)=>n+m.vertices.byteLength+m.indices.byteLength,0),residentSolids:this.authoritative.size,pending:this.pending.size};}
-  dispose(){this.stopped=true;this.abort.abort();this.worker?.terminate();this.predictor?.terminate();this.groundWorker?.terminate();this.groundPreview.clear();this.groundSources.clear();this.pending.clear();this.tasks.clear();this.meshes.clear();this.meshLods.clear();this.boxes.clear();this.generatedVolumes.clear();this.terrainBatchReady.clear();this.terrainBatches.clear();this.deferredGeometry.clear();this.predictionStartedAt.clear();}
+  dispose(){this.stopped=true;this.abort.abort();this.worker?.terminate();this.predictor?.terminate();this.groundWorker?.terminate();this.groundPreview.clear();this.groundResident.clear();this.groundSources.clear();this.pending.clear();this.tasks.clear();this.meshes.clear();this.meshLods.clear();this.boxes.clear();this.generatedVolumes.clear();this.terrainBatchReady.clear();this.terrainBatches.clear();this.deferredGeometry.clear();this.predictionStartedAt.clear();}
 }

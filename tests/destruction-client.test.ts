@@ -101,3 +101,57 @@ it('predicts a multi-cell excavation, ignores stale work, rolls back and promote
   for(const r of solids)expect(edits.get(r.id)).toBe(r);
   controller.dispose();
 });
+
+function groundStreaming(){
+  vi.stubGlobal('window',{addEventListener:vi.fn()});vi.stubGlobal('document',{pointerLockElement:null,addEventListener:vi.fn()});
+  const edits=new Map(),scene={edits,applyRecord:vi.fn(r=>edits.set(r.id,r))};
+  const renderer={setDamagedMesh:vi.fn(),reconcileDamagedPrediction:vi.fn(),removeDamagedMesh:vi.fn()};
+  const camera={canvas:{addEventListener:vi.fn()},position:[0,0,0]};
+  const controller=new DestructionController({scene} as any,camera as any,renderer as any,vi.fn());
+  const cell=(x:number)=>{
+    const record=terrainRecord([x,0,0],()=>({height:.5,normal:[0,1,0]}),()=>[1,0,0,0,0,0,0,0]);
+    return {...record,revision:1,volume:{...record.volume,soil:new Int16Array([0,1,17])}};
+  };
+  const receive=(...solids:WorldPatch['solids'])=>controller.accept({revision:1,solids,removedBuilds:[],leveling:[],openings:[]});
+  const move=(x:number)=>{camera.position[0]=x;controller['refreshGroundWindow']();};
+  return {controller,renderer,scene,cell,receive,move};
+}
+
+it('prefetches terrain on approach, retains boundary cuts and rejects jobs after departure',()=>{
+  const {controller,renderer,scene,cell,receive,move}=groundStreaming();
+  const a=cell(30),b=cell(230);
+  receive(a,b);
+  expect([...controller['tasks'].keys()]).toEqual([a.id]);
+  expect(scene.edits.get(b.id)).toBe(b);
+  move(64);
+  expect(controller['tasks'].has(b.id)).toBe(true);
+  move(32); // 198 m away, in the retention band
+  expect(controller['tasks'].has(b.id)).toBe(true);
+  controller['current']={record:b,task:'mesh'};
+  controller['workerBusy']=true;
+  move(0);
+  expect(controller['tasks'].has(b.id)).toBe(false);
+  expect(renderer.removeDamagedMesh).toHaveBeenCalledWith(b.id);
+  controller['complete']({result:[],lods:[],milliseconds:1});
+  expect(renderer.setDamagedMesh).not.toHaveBeenCalled();
+  expect(controller.authoritative.get(b.id)).toBe(b);
+  move(256);
+  expect([...controller['tasks'].keys()]).toEqual([b.id]);
+  controller.dispose();
+});
+
+it('limits a patch rebase to changed solids and pending strokes',()=>{
+  const {controller,renderer,scene,cell,receive}=groundStreaming();
+  const a=cell(2),b=cell(3);
+  receive(a,b);
+  const local={...a};
+  scene.edits.set(a.id,local);
+  renderer.reconcileDamagedPrediction.mockClear();
+  scene.applyRecord.mockClear();
+  const updated={...b,revision:2};
+  receive(a,updated);
+  expect(scene.edits.get(a.id)).toBe(local);
+  expect(renderer.reconcileDamagedPrediction.mock.calls).toEqual([[updated]]);
+  expect(scene.applyRecord.mock.calls).toEqual([[updated]]);
+  controller.dispose();
+});
