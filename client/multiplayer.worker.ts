@@ -1,3 +1,4 @@
+import {readCrew,type Roster} from '../shared/crew-pack';
 import {packSteps,packMotion,unpackOwner} from '../shared/movement-pack';
 import {unpackFragment} from '../shared/fragment-pack';
 import {replaySolid} from '../shared/solid-stroke';
@@ -16,6 +17,7 @@ import {mayPredictDuringReconnect,trimAcknowledgedInputs,MAX_RECONNECT_INPUTS} f
 import {emptyInventory,validateInventory,normalizeInventory} from '../shared/inventory';
 import type {CharacterState} from '../shared/character';
 let socket:WebSocket|undefined,scene:BuildScene,environment:SimulationEnvironment,character:Character;
+let roster:Roster|undefined;
 let movement=false;
 let identity='',nickname='',endpoint='',api='',connection='',worldKey='',input:CharacterInput=idleInput,seq=0,ack=0,simTime=0,serverTime=0,serverTick=0,connected=false,stopped=false,antiCheatEnabled=true,sessionEpoch=0;
 let look:number|undefined,sentLook:number|undefined;
@@ -94,13 +96,18 @@ function applyWorld(m:any){
  post('world',{message:m});
 }
 function onMessage(m:any,bytes=0){
- if(m.type==='hello'){connection=m.connection;const steps=resumeToken?history.slice(0,MAX_RECONNECT_INPUTS):[];send({type:'join',compact:true,movement:1,version:PROTOCOL_VERSION,identity,nickname,...(resumeToken?{resumeToken,resumeSteps:steps}:{})});return;}
- if(m.type==='welcome'){if(worldKey&&worldKey!==m.worldKey){stopped=true;socket?.close();post('fatal',{error:'The server world changed; reload to join it'});return;}sessionEpoch++;movement=m.movement===1;sentLook=undefined;loading=0;buffered=[];bufferedBytes=0;worldKey=m.worldKey;antiCheatEnabled=m.antiCheatEnabled!==false;selectedSlot=m.selectedSlot??selectedSlot;rememberInventory(m.inventory);character.resting=undefined;character.restore(m.state);applyHands();history=[];outgoing=[];remote.clear();latestPlayers=undefined;resumeToken=typeof m.resumeToken==='string'?m.resumeToken:'';seq=ack=Number.isSafeInteger(m.ack)?m.ack:0;simTime=serverTime=m.time;serverTick=m.tick;connected=true;disconnectedAt=undefined;backoff=500;last=performance.now();accumulator=0;post('welcome',{message:m});if(wanted.length)subscribe(wanted,true);for(const [id,c]of commands){if(performance.now()-c.sent>30000){commands.delete(id);self.postMessage({rpc:c.rpc,error:'Confirmation expired; refresh world state before retrying'});}else send({type:'command',kind:c.kind,request:c.request,inputSeq:0});}return;}
+ if(m.type==='hello'){connection=m.connection;const steps=resumeToken?history.slice(0,MAX_RECONNECT_INPUTS):[];send({type:'join',compact:true,movement:1,crew:1,version:PROTOCOL_VERSION,identity,nickname,...(resumeToken?{resumeToken,resumeSteps:steps}:{})});return;}
+ if(m.type==='welcome'){if(worldKey&&worldKey!==m.worldKey){stopped=true;socket?.close();post('fatal',{error:'The server world changed; reload to join it'});return;}sessionEpoch++;roster=undefined;movement=m.movement===1;sentLook=undefined;loading=0;buffered=[];bufferedBytes=0;worldKey=m.worldKey;antiCheatEnabled=m.antiCheatEnabled!==false;selectedSlot=m.selectedSlot??selectedSlot;rememberInventory(m.inventory);character.resting=undefined;character.restore(m.state);applyHands();history=[];outgoing=[];remote.clear();latestPlayers=undefined;resumeToken=typeof m.resumeToken==='string'?m.resumeToken:'';seq=ack=Number.isSafeInteger(m.ack)?m.ack:0;simTime=serverTime=m.time;serverTick=m.tick;connected=true;disconnectedAt=undefined;backoff=500;last=performance.now();accumulator=0;post('welcome',{message:m});if(wanted.length)subscribe(wanted,true);for(const [id,c]of commands){if(performance.now()-c.sent>30000){commands.delete(id);self.postMessage({rpc:c.rpc,error:'Confirmation expired; refresh world state before retrying'});}else send({type:'command',kind:c.kind,request:c.request,inputSeq:0});}return;}
  if(m.type==='subscribed'){if(m.generation===generation)subscribeResolve();return;}
  if(m.type==='rest'){character.resting=m.pose?.kind;post('rest',{pose:m.pose});return;}
  if(m.type==='inventory'){rememberInventory(m.inventory);post('inventory',{inventory:m.inventory,requestId:m.requestId});return;}
  if(m.type==='health'){ack=Number.isSafeInteger(m.ack)?m.ack:ack;history=trimAcknowledgedInputs(history,ack);if(m.state)reconcileOwn(m.state,m.time??simTime);post('state',{state:character.capture(),time:simTime,connected});return;}
- if(m.type==='players'){serverTick=m.tick;serverTime=m.time;const own=m.owner?{id:identity,nickname,ack:m.ack,state:unpackOwner(m.owner),rest:m.rest}:m.players.find((p:PlayerState)=>p.id===identity);if(own){ack=own.ack;history=trimAcknowledgedInputs(history,ack);}if(loading){latestPlayers=m;return;}const players:PosePlayer[]=m.poses?m.poses.map(unpackPose):m.players.filter((p:PlayerState)=>p!==own);
+ if(m.type==='roster'){roster=m;return;}
+ if(m.type==='players'){
+   // Resolve immediately. A region baseline can defer the latest snapshot
+   // while another roster arrives, so keep its complete poses on the frame.
+   if(m.rows&&!m.poses)m.poses=readCrew(roster,m);
+   serverTick=m.tick;serverTime=m.time;const own=m.owner?{id:identity,nickname,ack:m.ack,state:unpackOwner(m.owner),rest:m.rest}:m.players.find((p:PlayerState)=>p.id===identity);if(own){ack=own.ack;history=trimAcknowledgedInputs(history,ack);}if(loading){latestPlayers=m;return;}const players:PosePlayer[]=m.poses?m.poses.map(unpackPose):m.players.filter((p:PlayerState)=>p!==own);
  remote=new Map(players.map(p=>[p.id,p]));if(own){const correction=antiCheatEnabled?Math.hypot(...own.state.feet.map((v:number,i:number)=>v-character.feet[i])):0;reconcileOwn(own.state,m.time);post('players',{message:{time:m.time,tick:m.tick,players:[own,...players]},correction,pending:history.length,receivedAt:performance.timeOrigin+performance.now()});}return;}
  if(loading&&(m.type==='world'||m.type==='motion')){if(buffered.length>=128||(bufferedBytes+=bytes)>8*1024*1024){closeForReconnect(socket,'Region replay queue exceeded');return;}buffered.push(m);return;}
  if(m.type==='world'){applyWorld(m);return;}

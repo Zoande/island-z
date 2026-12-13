@@ -1,3 +1,4 @@
+import {readCrew,type Roster} from '../shared/crew-pack';
 import {replayGround,restoreGround} from '../shared/terrain-stroke';
 /** Real loopback WebSockets and isolated durable saves. No GPU or running server needed. */
 import assert from 'node:assert/strict';
@@ -25,11 +26,13 @@ const option=(name:string)=>process.argv.find(v=>v.startsWith('--'+name+'='))?.s
 const tool=option('tool')??'hands',rounds=Number(option('rounds')??1);
 assert(tool==='hands'||tool==='shovel'||tool==='pickaxe','Use --tool=hands, shovel or pickaxe');
 assert(Number.isInteger(rounds)&&rounds>=1&&rounds<=12,'Use --rounds=1 through --rounds=12');
+const crew=process.argv.includes('--full-poses')||process.argv.includes('--legacy')?undefined:1;
 const movement=process.argv.includes('--legacy')?undefined:1;
 const identity=(n:number)=>'digger-shore-'+String(n).padStart(4,'0');
 
 type Frame = {at:number; bytes:number; message:any};
 class Peer {
+  roster?:Roster;
   snapshotBytes=0; snapshots=0; previous=0; maxGap=0;
   frames: Frame[] = [];
   welcome!: {id:string; state:{feet:Point3}; antiCheatEnabled:boolean};
@@ -39,7 +42,9 @@ class Peer {
     this.socket.on('message', data => {
       const bytes = new Uint8Array(data as Buffer);
       const at = performance.now(), message = decodeMessage(bytes,32*1024*1024);
+      if(message.type==='roster'){this.roster=message;this.snapshotBytes+=bytes.length;return;}
       if(message.type==='players'){
+        if(message.rows)readCrew(this.roster,message);
         if(this.previous)this.maxGap=Math.max(this.maxGap,at-this.previous);
         this.previous=at;this.snapshotBytes+=bytes.length;this.snapshots++;
       }
@@ -59,9 +64,10 @@ class Peer {
   }
   async enter(identity:string, trust:boolean) {
     await this.wait('hello');
-    this.send({type:'join',compact:true,movement,version:PROTOCOL_VERSION,identity,nickname:identity});
+    this.send({type:'join',compact:true,movement,crew,version:PROTOCOL_VERSION,identity,nickname:identity});
     this.welcome = (await this.wait('welcome')).message;
     assert.equal(this.welcome.antiCheatEnabled,!trust);
+    assert.equal((this.welcome as {crew?:number}).crew,crew);
     const [x,,z] = this.welcome.state.feet;
     this.send({type:'subscribe',cells:[buildCell(x,z)],generation:1});
     await this.wait('subscribed');
