@@ -1,3 +1,4 @@
+import {windfalls} from '../shared/windfall';
 import {hash,seedHash} from '../shared/noise';
 import {treeForm} from '../shared/tree-form';
 import {treeSpecies,type ForestSpecies} from '../shared/species';
@@ -80,4 +81,43 @@ export function forestGeometry(kind:ForestSpecies,variant:number,lod:number):Geo
     sprays.add(p,q,conifer?1.38:2.1,j*1.11,p);
   }
   return [...mergeVolumeMeshes(pieces),sprays.mesh()];
+}
+
+// Weathered, snapped ends with exposed growth rings. Use the same tapered
+// stems as the sparse volume, including branch stubs and the root flare.
+export function windfallGeometry(variant:number,far:boolean){
+  const {stems}=windfalls[variant],pieces:GeometryData[]=[];
+  stems.forEach((s,i)=>{
+    if(far&&i>0&&s.r0<.12)return;
+    const frame=stemFrame(s),n=far?(i?4:7):(i?7:17);
+    const start=-s.r0*.58,end=frame.length+s.r1*.65;
+    const rings:Ring[]=far?[[start,s.r0],[end,s.r1]]:
+      [[start,s.r0*.88],[start+.04,s.r0],[end-.04,s.r1],[end,s.r1*.875]];
+    const bark=turned(s.material,rings,n);
+    for(let k=0;k<bark.vertices.length;k+=16){
+      bark.vertices[k+6]*=Math.max(s.r0*3,.37);
+      bark.vertices[k+7]*=.23;
+    }
+    pieces.push(poseGeometry(bark,s.a,frame.rotation));
+    if(far)return;
+    for(const side of (i?[1]:[-1,1])){
+      const r=side===1?s.r1:s.r0,tip=side===1?end:start;
+      const exposed=turned('end-grain',[[tip-.007,r*.76],[tip+.007,r*.76]],n);
+      // A broken end has longitudinal splits and splinters.
+      for(let k=0;k<exposed.vertices.length;k+=16){
+        exposed.vertices[k+6]=exposed.vertices[k];
+        exposed.vertices[k+7]=exposed.vertices[k+2];
+      }
+      pieces.push(poseGeometry(exposed,s.a,frame.rotation));
+      if(!i)for(let j=0;j<7;j++){
+        const angle=j*2.39,dist=r*(.52+.33*hash(j,side,782));
+        const l=r*(.13+.54*hash(j,side,432));
+        const x=Math.cos(angle)*dist,z=Math.sin(angle)*dist;
+        const split=turned('end-grain',[[tip,r*.091,r*.099,x,z],
+          [tip+side*l,r*.021,r*.022,x*1.07,z*1.07]].sort((a,b)=>a[0]-b[0]) as Ring[],4);
+        pieces.push(poseGeometry(split,s.a,frame.rotation));
+      }
+    }
+  });
+  return mergeVolumeMeshes(pieces);
 }

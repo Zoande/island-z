@@ -1,3 +1,5 @@
+import {windfalls} from '../shared/windfall';
+import {boxColliders} from '../shared/build-parts';
 import {rainShader} from './rain';
 import {skyColumn,COVER_SIZE,COVER_RADIUS} from './shelter';
 import {rockSkin} from './rock-skin';
@@ -6,7 +8,7 @@ import {poseKit} from '../shared/access';
 import {terrainId} from '../shared/terrain-volume';
 import {groundCover,understorey} from '../shared/flora';
 import {coverGeometry,shrubGeometry} from './understorey';
-import {forestGeometry} from './tree-geometry';
+import {forestGeometry,windfallGeometry} from './tree-geometry';
 import {isTreeKind,forestSpecies,forestVariants,treeSpecies} from '../shared/species';
 import {kitGeometry} from './joinery-geometry';
 import {WorkEffects,chipLimit} from './work-effects';
@@ -433,6 +435,11 @@ export class IslandRenderer {
     this.meshes.set('torch-0-lod0',torchGeometry().map(data=>this.mesh(data)));
     this.meshes.set('torch-wall-0-lod0',wallTorchGeometry().map(data=>this.mesh(data)));
     progress('Preparing distant forest views');
+    for(const variant of windfalls.keys())for(let lod=0;lod<2;lod++){
+      const name='windfall-'+variant+'-lod'+lod,data=windfallGeometry(variant,lod===1);
+      this.meshes.set(name,data.map(g=>this.mesh(g)));
+      this.modelBounds.set(name,modelBounds(data));
+    }
     const treeNames=[...this.treeGeometry.keys()].filter(name=>name.endsWith('lod2'));
     for(const {kind,model} of forestVariants){
       for(let lod=0;lod<3;lod++){
@@ -526,6 +533,10 @@ export class IslandRenderer {
     add('crew',wardrobe,flat,[0,0,1,1],[8,1,0,0]);
     add('terrain', terrain, terrainNormal, [0, 0, 1, 1], [0, 1, 0, 0]);
     add('rock', terrain, terrainNormal, [3, 7, 1, 1], [3, 1, 0, 0]);
+    add('end-grain',wood,woodNormal,[0,9,1,1],[1,.93,0,0],[1.35,1.02,.58,1]);
+    add('dead-cedar-bark',bark,barkNormal,[0,8,1,1],[1,.97,0,0],[.83,.64,.47,1]);
+    add('peeling-birch-bark',bark,barkNormal,[1,8,1,1],[1,.96,0,0],[.96,.89,.73,1]);
+    add('drift-bark',bark,barkNormal,[0,10,1,1],[1,.98,0,0],[1.24,1.18,1.13,1]);
     add('oak-bark', bark, barkNormal, [0, 0, 1, 1], [1, 1, 0, 0]);
     add('birch-bark', bark, barkNormal, [1, 0, 1, 1], [1, 1, 0, 0]);
     add('pine-bark',bark,barkNormal,[0,0,1,1],[1,.98,0,0],[.73,.54,.39,1]);
@@ -636,10 +647,10 @@ export class IslandRenderer {
     const bounds=this.modelBounds.get(`${prop.kind}-${prop.variant}-lod0`);
     const radius=wall?Math.hypot(wall.width/2,wall.height/2,wall.depth/2):fixture?1.15:bounds?Math.hypot(bounds.radius,(bounds.top-bounds.bottom)/2)*prop.scale+.8:prop.kind==='rock'?12*prop.scale:prop.kind==='bush'?4*prop.scale:2*prop.scale;
     const rockDistance=prop.scale>3.5?900:prop.scale>1.6?520:280;
-    const boundaries=structure?[]:tree?built?settings.treeLod.slice(0,2):settings.treeLod:prop.kind==='bush'?settings.shrubLod:prop.kind==='rock'||prop.kind==='pebble'?[{distance:radius*this.size[1]/28*settings.rockDetail,width:radius*this.size[1]/70*settings.rockDetail},{distance:radius*this.size[1]/9*settings.rockDetail,width:radius*this.size[1]/30*settings.rockDetail}]:settings.grassLod;
-    const stem=structure?`${prop.kind}${prop.aperture?'-'+prop.aperture:''}-${prop.variant}`:tree?`${prop.kind}-${prop.variant}`:prop.kind==='bush'?`bush-${prop.variant}`:prop.kind==='rock'||prop.kind==='pebble'?`rock-${prop.variant}`:prop.kind==='algae'?'algae-0':`grass-${prop.variant}`;
+    const boundaries=structure?[]:tree?built?settings.treeLod.slice(0,2):settings.treeLod:prop.kind==='bush'||prop.kind==='windfall'?settings.shrubLod:prop.kind==='rock'||prop.kind==='pebble'?[{distance:radius*this.size[1]/28*settings.rockDetail,width:radius*this.size[1]/70*settings.rockDetail},{distance:radius*this.size[1]/9*settings.rockDetail,width:radius*this.size[1]/30*settings.rockDetail}]:settings.grassLod;
+    const stem=structure?`${prop.kind}${prop.aperture?'-'+prop.aperture:''}-${prop.variant}`:tree||prop.kind==='windfall'?`${prop.kind}-${prop.variant}`:prop.kind==='bush'?`bush-${prop.variant}`:prop.kind==='rock'||prop.kind==='pebble'?`rock-${prop.variant}`:prop.kind==='algae'?'algae-0':`grass-${prop.variant}`;
     const info:PropRenderInfo={tree,radius,centerY:prop.y+(wall?wall.height/2:fixture?1:bounds?(bounds.top+bounds.bottom)/2:prop.kind==='bush'?1.5:.6)*prop.scale,
-      range:structure||tree&&built?settings.trees:tree?settings.treeLod[2].distance+settings.treeLod[2].width/2:prop.kind==='bush'?520:prop.kind==='rock'?rockDistance:prop.kind==='algae'?60:settings.grass,
+      range:structure||tree&&built?settings.trees:tree?settings.treeLod[2].distance+settings.treeLod[2].width/2:prop.kind==='windfall'?246:prop.kind==='bush'?520:prop.kind==='rock'?rockDistance:prop.kind==='algae'?60:settings.grass,
       boundaries,shadowBoundaries:tree?settings.treeLod.slice(settings.shadowLodOffset,2):boundaries,meshes:Array.from({length:tree?3:boundaries.length+1},(_,i)=>this.meshes.get(`${stem}-lod${i}`)!)};
     this.propRenderInfo.set(prop,info);return info;
   }
@@ -763,7 +774,7 @@ export class IslandRenderer {
       // Candidate data is shared across material parts and LODs.
       const groups=new Map<string,{meshes:Mesh[][];tree:boolean;view:GpuSceneryCandidate[];shadow:GpuSceneryCandidate[]}>();
       const add=(prop:Prop,id:string,chunk?:Resident)=>{
-        if((!natural||prop.kind==='rock'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(id)?.removed||this.damaged.has(id)))return;
+        if((!natural||prop.kind==='rock'||prop.kind==='windfall'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(id)?.removed||this.damaged.has(id)))return;
         if(natural&&['grass','pebble','algae','bush'].includes(prop.kind)&&this.uprooted(prop))return;
         const info=this.renderInfo(prop,settings,!natural),key=`${prop.kind}/${prop.variant}/${prop.aperture??''}`;
         let group=groups.get(key);if(!group){group={meshes:info.meshes,tree:info.tree,view:[],shadow:[]};groups.set(key,group);}
@@ -963,6 +974,7 @@ export class IslandRenderer {
       chunk.placedProps = d.props.filter(prop=>!['grass','pebble','algae'].includes(prop.kind)||!this.buildScene?.floorAt(prop.x,prop.z)).map(prop => {
         if(prop.kind==='rock'&&prop.variant>=FIRST_STRATUM)return prop;
         const surface = surfaceOnMesh(d, chunk.surfaceVertices!, prop.x, prop.z);
+        if(prop.kind==='windfall')return {...prop,y:surface.height};
         if (prop.kind === 'pebble') return { ...prop, y: surface.height - .08 * prop.scale, normal: surface.normal };
         if(prop.kind==='grass'&&prop.variant>=4)return {...prop,y:surface.height-.028,normal:surface.normal};
         if (prop.kind !== 'rock') return { ...prop, y: surface.height - (prop.kind === 'grass'||prop.kind==='algae' ? .04 : .20) };
@@ -971,7 +983,7 @@ export class IslandRenderer {
           (x, z) => surfaceFromTiles(tiles, x, z)?.height ?? this.world.height(x, z));
         return { ...prop, y, normal: surface.normal };
       });
-      chunk.colliders=d.level===0?chunk.placedProps.flatMap(prop=>{const collider=playerCollider(prop,this.rockShapes[prop.variant]);return collider?[Object.assign(collider,{solidId:naturalId(prop)})]:[];}):[];
+      chunk.colliders=d.level===0?chunk.placedProps.flatMap(prop=>{if(prop.kind==='windfall')return boxColliders(prop)!.map(c=>({...c,solidId:naturalId(prop)}));const collider=playerCollider(prop,this.rockShapes[prop.variant]);return collider?[Object.assign(collider,{solidId:naturalId(prop)})]:[];}):[];
     }
     if(topologyChanged) {
       this.collisionTiles.clear();
@@ -1072,7 +1084,7 @@ export class IslandRenderer {
       if(Math.hypot(Math.max(d.x-camera.position[0],0,camera.position[0]-d.x-e),Math.max(d.z-camera.position[2],0,camera.position[2]-d.z-e))>1000)continue;
       for (const prop of chunk.placedProps ?? []) {
       if(['grass','pebble','algae','bush'].includes(prop.kind)&&this.uprooted(prop))continue;
-      if((prop.kind==='rock'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(naturalId(prop))?.removed||this.damaged.has(naturalId(prop))))continue;
+      if((prop.kind==='rock'||prop.kind==='windfall'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(naturalId(prop))?.removed||this.damaged.has(naturalId(prop))))continue;
       const distance = Math.hypot(prop.x - camera.position[0], prop.z - camera.position[2]);
       if(distance>1000)continue;
       const info=this.renderInfo(prop,settings),{tree,radius,range,boundaries}=info;

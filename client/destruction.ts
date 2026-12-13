@@ -1,3 +1,4 @@
+import {windfalls} from '../shared/windfall';
 import {isSeat,usableSurface} from '../shared/rest';
 import {hasCargo} from '../shared/storage';
 import {workTool,toolSpecs,swingInterval,terracePlane} from '../shared/tools';
@@ -275,7 +276,7 @@ export class DestructionController {
     this.targetSignature=signature;this.lastTargetSample=now;
     const hit=this.building.scene.raycast([...eye]as Point3,this.camera.forward,DESTRUCTION.reach,this.repair,true),solid=hit?.solid;
     if(!solid){this.targetContext=this.building.connectionState!=='Connected'?this.building.connectionState==='Connecting'?'Waiting for the world':'Reconnecting':this.repair?'No repair target within 4 m':'No target within 4 m · Right-click gather';return;}
-    const rule=destructionRule(solid.prop),name=solid.object?objectDefinition(solid.object.definitionId).label:objectRegistry.get(solid.prop.kind)?.label??(solid.prop.kind==='terrain'?'Ground':solid.prop.kind==='rock'?'Rock':isTree(solid.prop)?'Tree':'Solid');
+    const rule=destructionRule(solid.prop),name=solid.object?objectDefinition(solid.object.definitionId).label:objectRegistry.get(solid.prop.kind)?.label??(solid.prop.kind==='terrain'?'Ground':solid.prop.kind==='rock'?'Rock':solid.prop.kind==='windfall'?windfalls[solid.prop.variant].label:isTree(solid.prop)?'Tree':'Solid');
     const toggle=solid.object&&canToggle(objectDefinition(solid.object.definitionId));
     if(solid.object&&!this.repair&&isSeat(solid.object.definitionId)){
       const mode=solid.object.definitionId==='bed'?'F rest':solid.object.definitionId==='bench'?'F sit on this side':'F sit';

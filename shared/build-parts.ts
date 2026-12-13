@@ -1,3 +1,4 @@
+import {windfalls} from './windfall';
 import {inclinePoint} from './inclined-box';
 import type {Point3} from './rocks';
 import type {Prop} from './world';
@@ -7,6 +8,7 @@ import {orientation,rotate} from './placement';
 /** Actual opening dimensions are shared by geometry, ray casts and collision. */
 export const OPENINGS={door:{width:1.16,bottom:0,height:2.32},window:{width:1.3,bottom:1.05,height:1.05}};
 export function objectBoxes(prop:Prop):readonly ObjectBox[]|undefined {
+  if(prop.kind==='windfall')return windfalls[prop.variant].body;
   const definition=objectRegistry.get(prop.kind);if(!definition)return;
   const w=definition.wall;
   if(w) {
@@ -29,7 +31,7 @@ export function boxColliders(prop:Prop):CharacterCollider[]|undefined {
   const colliders=boxes.map<CharacterCollider>(({center,size,incline})=>{
     const [x,y,z]=rotate(center.map(v=>v*prop.scale)as Point3,q);
     const [w,h,d]=size.map(v=>v*prop.scale*.5);
-    if(!incline&&!(definition?.family==='floor'&&!definition.boxes)){
+    if(prop.kind!=='windfall'&&!incline&&!(definition?.family==='floor'&&!definition.boxes)){
       return {kind:'wall',x:prop.x+x,z:prop.z+z,bottom:prop.y+y-h,top:prop.y+y+h,
         radius:Math.hypot(w,d),wall:{halfWidth:w,halfDepth:d,yaw:prop.rotation}};
     }

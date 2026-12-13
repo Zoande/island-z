@@ -1,3 +1,4 @@
+import {windfalls} from './windfall';
 import {poseKit} from './access';
 import {treeForm} from './tree-form';
 import {isTreeKind,isForestSpecies} from './species';
@@ -47,8 +48,9 @@ export interface TreeSolidAsset {version:1;primitives:SolidPrimitive[];visualPri
 export const treeSolidAssets=new Map<string,TreeSolidAsset>();
 const naturalIds=new WeakMap<Prop,{kind:Prop['kind'];x:number;z:number;id:string}>();
 export function naturalId(p:Prop){const cached=naturalIds.get(p);if(cached&&cached.kind===p.kind&&cached.x===p.x&&cached.z===p.z)return cached.id;const id=`natural:${p.kind}:${p.x.toFixed(8)}:${p.z.toFixed(8)}`;naturalIds.set(p,{kind:p.kind,x:p.x,z:p.z,id});return id;}
-export const isTree=(p:Prop)=>isTreeKind(p.kind);
+export const isTree=(p:Prop)=>p.kind==='windfall'||isTreeKind(p.kind);
 export function timberAsset(p:Pick<Prop,'kind'|'variant'>):TreeSolidAsset|undefined{
+  if(p.kind==='windfall')return windfalls[p.variant];
   if(isForestSpecies(p.kind))return treeForm(p.kind,p.variant);
   return treeSolidAssets.get(p.kind+'-'+p.variant);
 }

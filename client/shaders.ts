@@ -317,6 +317,21 @@ fn pbr(albedo: vec3f, dryRoughness: f32, n: vec3f, position: vec3f, visibility: 
       let line=mix((grain-.5)*.36,rings*.14,smoothstep(.22,.85,abs(normal.y)));
       base=vec4f(base.rgb*(1.0+line*resolved),base.a);
       details.y+=line*.55*resolved;
+    }else if(finish==8.0||finish==10.0){
+      let weathering=worldNoise(v.world.xz*1.74+v.world.y,491u);
+      let grain=worldNoise(v.uv*vec2f(32.0,12.0),528u);
+      if(finish==8.0){
+        let moss=smoothstep(.43,.64,weathering*.79+grain*.21)*smoothstep(-.4,.74,normal.y);
+        base=vec4f(mix(base.rgb*.84,vec3f(.15,.199,.043)*(.49+grain),moss),base.a);
+      }else{
+        let bleached=vec3f(.34,.264,.17)*(.56+.93*grain);
+        base=vec4f(mix(base.rgb,bleached,.41+.29*weathering),base.a);
+      }
+    }else if(finish==9.0){
+      let line=length(v.uv)+worldNoise(v.uv*11.4,109u)*.011;
+      let rings=sin(line*382.0);
+      let resolved=1.0-smoothstep(.002,.016,max(length(uvDx),length(uvDy)));
+      base=vec4f(base.rgb*(.85+.22*rings*resolved),base.a);
     }else if(finish>=4.0 && finish<6.0){
       // Threads disappear under minification. Indigo cloth has a narrow gold
       // stripe, offset by a matching pair of lighter yarns.

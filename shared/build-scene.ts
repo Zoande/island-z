@@ -106,7 +106,7 @@ export class BuildScene {
       if(!solids) {
         solids=this.world.props(tx,tz,64,false).map(prop=>{
           if(prop.kind==='rock'&&prop.variant>=FIRST_STRATUM)return this.solid(prop,naturalId(prop));
-          const surface=this.terrain(prop.x,prop.z),placed={...prop,y:surface.height-.20};
+          const surface=this.terrain(prop.x,prop.z),placed={...prop,y:surface.height-(prop.kind==='windfall'?0:.20)};
           if(prop.kind==='rock'){placed.normal=surface.normal;placed.y=embeddedRockHeight(this.rocks[prop.variant],prop.x,prop.z,prop.scale,orientation(surface.normal,prop.rotation),(x,z)=>this.terrain(x,z).height);}
           return this.solid(placed,naturalId(prop));
         });
