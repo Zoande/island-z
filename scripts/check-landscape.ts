@@ -1,0 +1,91 @@
+import {chromium,type Browser} from 'playwright';
+import {createServer} from 'vite';
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import type {AddressInfo} from 'node:net';
+import {createWorldServer} from '../server/app';
+
+// Visual regression fixture. Each run owns a new server and save directory.
+// Never point a camera test at an existing island or write to a player's save.
+const option=(flag:string,fallback:string)=>process.argv.find(a=>a.startsWith('--'+flag+'='))?.split('=')[1]??fallback;
+const view=option('view','shore');
+const quality=option('quality','low');
+const hour=Number(option('hour','9')),age=Number(option('age','60'));
+const size=Number(option('size','4096')),width=Number(option('width','1200')),height=Number(option('height','690'));
+const seed=option('seed','island-z');
+if(!['shore','summit','beach','meadow','overlook'].includes(view)||!['low','medium','high'].includes(quality)
+  ||![hour,age,size,width,height].every(Number.isFinite))throw Error('Invalid landscape fixture');
+const name='artifacts/'+view+'-'+quality+'-'+hour+'-'+age;
+const saves=mkdtempSync(join(tmpdir(),'island-landscape-'));
+const server=createWorldServer({seed,islandSizeMeters:size},{saveDirectory:saves});
+let browser:Browser|undefined;
+let frontend:Awaited<ReturnType<typeof createServer>>|undefined;
+const errors:string[]=[];
+try{
+  await new Promise<void>((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
+  const target='http://127.0.0.1:'+(server.address()as AddressInfo).port;
+  frontend=await createServer({configFile:false,server:{port:0,host:'127.0.0.1',proxy:{'/api':{target,ws:true}}},logLevel:'error'});
+  await frontend.listen();
+  const url=frontend.resolvedUrls!.local[0]+'?profile=1';
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium',
+    args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist','--disable-gpu-watchdog','--disable-dev-shm-usage']});
+  const page=await browser.newPage({viewport:{width,height}});
+  page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('dialog',d=>d.accept('Observer'));
+  await page.addInitScript('window.__name = fn => fn');
+  await page.addInitScript(()=>localStorage.setItem('island-z-player-v1',JSON.stringify({id:'local-landscape-observer-01',nickname:'Observer'})));
+  await page.goto(url);
+  await page.waitForFunction(()=>!!(window as any).__island||document.querySelector('#overlay-title')?.textContent?.includes('attention'),null,{timeout:180000});
+  const report=await page.evaluate(async({age,hour,view,quality})=>{
+    const game=(window as any).__island;
+    if(!game)throw Error(document.querySelector('#message')?.textContent??'Initialization failed');
+    const {camera,world,renderer,stream}=game;
+    // Keep an identical pose and light through streaming. Submission is
+    // delayed on readback-only adapters to avoid queuing obsolete frames.
+    game.multiplayer.update=()=>{};
+    game.building.update=()=>{};
+    document.getElementById('app')!.style.display='none';
+    const [x,z]=world.landing(),s=world.relief.cove.scale;
+    const poses:Record<string,number[]>={shore:[0,0,1.968,0,-.04],
+      overlook:[60,-39,14,-.59,-.22],beach:[-10,-24,1.65,-.35,.03],
+      summit:[182,-980,65,-.52,-.04],meadow:[93,-314,1.67,-.10,.12]};
+    const [u,v,h,yaw,pitch]=poses[view];
+    const px=x+u*s,pz=z+v*s;
+    camera.position.set([px,game.building.scene.terrain(px,pz).height+h,pz]);
+    camera.yaw=yaw;camera.pitch=pitch;
+    renderer.quality=quality;
+    stream.update(px,pz,renderer.distance);
+    const render=renderer.render.bind(renderer);
+    return await new Promise<Record<string,unknown>>((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Timed out waiting for final landscape frame')),300000);
+      const finish=()=>{
+        if(renderer.software?.busy){setTimeout(finish,50);return;}
+        clearTimeout(timer);
+        resolve({camera:Array.from(camera.position),yaw,pitch,weather:renderer.conditions,
+          adapter:renderer.software?'software readback':'canvas',...renderer.resources});
+      };
+      renderer.render=(c:unknown,stream:any)=>{
+        if(game.failed){reject(Error('Renderer failed'));return;}
+        if(stream.loading||stream.pending.length||renderer.software?.busy){renderer.ingest(stream);return;}
+        renderer.islandAge=age;renderer.daylightHour=hour;
+        render(c,stream,60);
+        renderer.render=()=>{};
+        requestAnimationFrame(finish);
+      };
+    });
+  },{age,hour,view,quality});
+  if(errors.length)throw Error(errors.join('\n'));
+  mkdirSync('artifacts',{recursive:true});
+  await page.screenshot({path:name+'.png',timeout:60000});
+  const result={view,quality,hour,age,seed,size,width,height,...report};
+  writeFileSync(name+'.json',JSON.stringify(result,null,2));
+  console.log(name+'.png',result);
+}finally{
+  await browser?.close();
+  await frontend?.close();
+  server.closeAllConnections();
+  await new Promise<void>(resolve=>server.close(()=>resolve()));
+  rmSync(saves,{recursive:true,force:true});
+}

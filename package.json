@@ -29,6 +29,7 @@
     "check:network-worker": "tsx scripts/check-network-worker.ts",
     "check:inventory": "tsx scripts/check-inventory.ts",
     "check:gpu-culling": "tsx scripts/check-gpu-culling.ts",
+    "check:landscape": "tsx scripts/check-landscape.ts",
     "benchmark:excavation": "tsx scripts/benchmark-excavation.ts",
     "check:ground-preview": "tsx scripts/check-ground-preview.ts"
   },
