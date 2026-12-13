@@ -109,6 +109,10 @@ export function timberRegions(source:SolidSource,state:VolumeState):VolumeRegion
   }
   if(!regions.length)return [];
   const edge=VOXEL_SIZE*48;
+  if(regions.length<100){
+    const connected=mergeVolumeRegions(regions);
+    if(connected.every(([a,b])=>b.every((v,k)=>v-a[k]<=edge+1e-6)))return connected;
+  }
   const tiles=new Map<string,VolumeRegion[]>();
   for(const [a,b] of regions){
     const lo=a.map(v=>Math.floor(v/edge+.5)),hi=b.map(v=>Math.ceil(v/edge+.5)-1);

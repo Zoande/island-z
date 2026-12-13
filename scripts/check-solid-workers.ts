@@ -25,6 +25,14 @@ try{
       worker.postMessage(job);
     });
     const results=[];
+    const boot=performance.now();
+    const init=await new Promise<boolean>((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Preview warmup timed out')),15000);
+      preview.onmessage=e=>{clearTimeout(timer);resolve(e.data.ready);};
+      preview.onerror=e=>{clearTimeout(timer);reject(Error(e.message));};
+    });
+    if(!init)throw Error('Missing warmup reply');
+    const startupMs=Math.round(performance.now()-boot);
     try{
       for(const name of list){
         const [kind,variant]=name.split('-');
@@ -39,13 +47,14 @@ try{
           const start=performance.now();
           const prediction=await send(preview,{signature:name+i,record,strokes:[{action:'cut',brush}]});
           const previewMs=Math.round(performance.now()-start);
+          if(!prediction.meshes.some((m:any)=>m.indices.length))throw Error('Empty cut preview on '+name);
           record=prediction.record;
           const ready=await send(full,{id:i+1,source:record.source,state:record.volume,task:'mesh',lods:true,templateUrl:`/models/solids/${name}.contour.gz`});
           const meshes=ready.result;
           if(!meshes.some((m:any)=>m.material==='wood-interior'&&m.indices.length))throw Error('No exposed wood on '+name);
           if(!meshes.every((m:any)=>m.vertices.every(Number.isFinite)&&m.indices.every((j:number)=>j<m.vertices.length/16)))throw Error('Bad mesh on '+name);
           results.push({name,hit:i+1,previewMs,meshMs:Math.round(ready.milliseconds),triangles:meshes.reduce((n:number,m:any)=>n+m.indices.length/3,0),
-            bytes:meshes.reduce((n:number,m:any)=>n+m.indices.byteLength+m.vertices.byteLength,0)});
+            edit:Math.round(prediction.editMs),mesh:Math.round(prediction.meshMs),startupMs:!results.length?startupMs:0,bytes:meshes.reduce((n:number,m:any)=>n+m.indices.byteLength+m.vertices.byteLength,0)});
         }
       }
     }finally{preview.terminate();full.terminate();}
