@@ -20,6 +20,7 @@ const errors:string[]=[];
 async function ready(){for(let i=0;i<150;i++){if(vite.exitCode!==null)throw new Error(`Vite exited early:\n${viteOutput}`);try{const response=await fetch(origin);if(response.ok)return;}catch{}await new Promise(r=>setTimeout(r,100));}throw new Error(`Vite did not start:\n${viteOutput}`);}
 
 const html=`<!doctype html><html><head><meta charset="utf-8"><title>GPU scenery culling check</title></head><body><script type="module">
+import {probeMining} from '/scripts/probe-mining.ts';
 import {GpuSceneryCuller,createGpuSceneryFrameBuffer,gpuSceneryReference,writeGpuSceneryFrame,GPU_SCENERY_INSTANCE_BYTES,GPU_SCENERY_SHADER} from '/client/gpu-scenery.ts';
 const fail=(message)=>{throw new Error(message)};
 const assert=(condition,message)=>{if(!condition)fail(message)};
@@ -55,6 +56,7 @@ async function run(){
   const culler=await GpuSceneryCuller.create(device);const pipelineError=await device.popErrorScope();assert(!pipelineError,'Scenery compute pipeline validation failed: '+pipelineError?.message);
   const frameBuffer=createGpuSceneryFrameBuffer(device);
   const observed=[];
+  observed.push(await probeMining(device));
   async function check(label,candidates,cfg,f){
     const batch=culler.createBatch(candidates,cfg);device.pushErrorScope('validation');const result=await dispatch(device,batch,frameBuffer,f);const validationError=await device.popErrorScope();assert(!validationError,label+' WebGPU validation error: '+validationError?.message);const expected=gpuSceneryReference(candidates,cfg,f).map(item=>item.record);compare(result.records,expected,label);assert(result.count===expected.length,label+': indirect count mismatch');observed.push({label,count:result.count,capacity:batch.capacity});return {batch,result,expected};
   }
