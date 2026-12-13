@@ -16,6 +16,7 @@ import {emptyInventory,validateInventory,normalizeInventory} from '../shared/inv
 import type {CharacterState} from '../shared/character';
 let socket:WebSocket|undefined,scene:BuildScene,environment:SimulationEnvironment,character:Character;
 let identity='',nickname='',endpoint='',api='',connection='',worldKey='',input:CharacterInput=idleInput,seq=0,ack=0,simTime=0,serverTime=0,serverTick=0,connected=false,stopped=false,antiCheatEnabled=true,sessionEpoch=0;
+let look:number|undefined,sentLook:number|undefined;
 let last=performance.now(),accumulator=0,lastSend=0,lastState=0,lastPing=0,backoff=500,retry=0,resumeToken='';
 let disconnectedAt:number|undefined;
 let inventory=emptyInventory(),selectedSlot=8;
@@ -35,7 +36,7 @@ function reconcileOwn(state:CharacterState,time:number){
  if(respawn)input={...idleInput,slot:selectedSlot};
 }
 function send(m:any){if(socket?.readyState!==WebSocket.OPEN)return false;if(socket.bufferedAmount>128*1024){closeForReconnect(socket,'Send queue full');return false;}const bytes=encodeMessage(m);metrics.sentBytes+=bytes.length;socket.send(bytes);return true;}
-function flushInputs(drain=false){if(!connected)return false;do{if(!outgoing.length)return true;const steps=outgoing.slice(0,24),drainsQueue=steps.length===outgoing.length;const sent=send({type:'inputs',steps,...(!antiCheatEnabled&&drainsQueue?{state:character.capture(),stateSeq:steps[steps.length-1].seq}:{})});if(!sent)return false;outgoing.splice(0,steps.length);}while(drain&&outgoing.length);return outgoing.length===0;}
+function flushInputs(drain=false){if(!connected)return false;do{if(!outgoing.length)return true;const steps=outgoing.slice(0,24),drainsQueue=steps.length===outgoing.length;const sent=send({type:'inputs',steps,...(look!==sentLook?{look}:{}),...(!antiCheatEnabled&&drainsQueue?{state:character.capture(),stateSeq:steps[steps.length-1].seq}:{})});if(!sent)return false;sentLook=look;outgoing.splice(0,steps.length);}while(drain&&outgoing.length);return outgoing.length===0;}
 function repairRegion(x:number,z:number){
   const near=wanted.filter(k=>{
     const [cx,cz]=k.split(':').map(Number);
@@ -81,7 +82,7 @@ function applyWorld(m:any){
 }
 function onMessage(m:any,bytes=0){
  if(m.type==='hello'){connection=m.connection;const steps=resumeToken?history.slice(0,MAX_RECONNECT_INPUTS):[];send({type:'join',compact:true,version:PROTOCOL_VERSION,identity,nickname,...(resumeToken?{resumeToken,resumeSteps:steps}:{})});return;}
- if(m.type==='welcome'){if(worldKey&&worldKey!==m.worldKey){stopped=true;socket?.close();post('fatal',{error:'The server world changed; reload to join it'});return;}sessionEpoch++;loading=0;buffered=[];bufferedBytes=0;worldKey=m.worldKey;antiCheatEnabled=m.antiCheatEnabled!==false;selectedSlot=m.selectedSlot??selectedSlot;rememberInventory(m.inventory);character.restore(m.state);applyHands();history=[];outgoing=[];remote.clear();latestPlayers=undefined;resumeToken=typeof m.resumeToken==='string'?m.resumeToken:'';seq=ack=Number.isSafeInteger(m.ack)?m.ack:0;simTime=serverTime=m.time;serverTick=m.tick;connected=true;disconnectedAt=undefined;backoff=500;last=performance.now();accumulator=0;post('welcome',{message:m});if(wanted.length)subscribe(wanted,true);for(const [id,c]of commands){if(performance.now()-c.sent>30000){commands.delete(id);self.postMessage({rpc:c.rpc,error:'Confirmation expired; refresh world state before retrying'});}else send({type:'command',kind:c.kind,request:c.request,inputSeq:0});}return;}
+ if(m.type==='welcome'){if(worldKey&&worldKey!==m.worldKey){stopped=true;socket?.close();post('fatal',{error:'The server world changed; reload to join it'});return;}sessionEpoch++;sentLook=undefined;loading=0;buffered=[];bufferedBytes=0;worldKey=m.worldKey;antiCheatEnabled=m.antiCheatEnabled!==false;selectedSlot=m.selectedSlot??selectedSlot;rememberInventory(m.inventory);character.restore(m.state);applyHands();history=[];outgoing=[];remote.clear();latestPlayers=undefined;resumeToken=typeof m.resumeToken==='string'?m.resumeToken:'';seq=ack=Number.isSafeInteger(m.ack)?m.ack:0;simTime=serverTime=m.time;serverTick=m.tick;connected=true;disconnectedAt=undefined;backoff=500;last=performance.now();accumulator=0;post('welcome',{message:m});if(wanted.length)subscribe(wanted,true);for(const [id,c]of commands){if(performance.now()-c.sent>30000){commands.delete(id);self.postMessage({rpc:c.rpc,error:'Confirmation expired; refresh world state before retrying'});}else send({type:'command',kind:c.kind,request:c.request,inputSeq:0});}return;}
  if(m.type==='subscribed'){if(m.generation===generation)subscribeResolve();return;}
  if(m.type==='inventory'){rememberInventory(m.inventory);post('inventory',{inventory:m.inventory,requestId:m.requestId});return;}
  if(m.type==='health'){ack=Number.isSafeInteger(m.ack)?m.ack:ack;history=trimAcknowledgedInputs(history,ack);if(m.state)reconcileOwn(m.state,m.time??simTime);post('state',{state:character.capture(),time:simTime,connected});return;}
@@ -105,7 +106,7 @@ async function baseline(cells:string[]){const g=generation;await subscription;if
 self.onmessage=async(e:MessageEvent)=>{const m=e.data;try{
  if(m.type==='start'){await initializePhysics();identity=m.identity;nickname=m.nickname;endpoint=m.endpoint;api=m.api;scene=new BuildScene(new WorldGenerator(m.config));environment=new SimulationEnvironment(scene,identity,()=>[...remote.values()].map(p=>({id:p.id,feet:p.state.feet})),()=>simTime);character=new Character(environment);connect();}
  else if(m.type==='timber'){for(const [id,asset]of m.models)treeSolidAssets.set(id,asset);}
- else if(m.type==='input')input={...m.input,slot:selectedSlot};
+ else if(m.type==='input'){input={...m.input,slot:selectedSlot};if(m.look!==undefined)look=m.look;}
  else if(m.type==='slot'&&Number.isInteger(m.slot)&&m.slot>=0&&m.slot<9){selectedSlot=m.slot;input={...input,slot:selectedSlot};applyHands();}
  else if(m.type==='interest')subscribe(m.cells);
  else if(m.type==='baseline')self.postMessage({rpc:m.rpc,value:await baseline(m.cells)});

@@ -47,6 +47,15 @@ describe('remote multiplayer client',()=>{
     expect(sample.feet[0]).toBe(0);
     expect(sample.posture).toBe('crawl');
   });
+  it('turns the short way around north and retains motion during interpolation',()=>{
+    const timeline=new RemotePlayerTimeline();
+    const peer={id:'s',nickname:'S',feet:[0,0,0] as [number,number,number],grounded:true,velocity:[2,0,-1] as [number,number,number]};
+    timeline.push(50,1050,[{...peer,yaw:3,pitch:-.5}]);
+    timeline.push(100,1100,[{...peer,yaw:-3,pitch:1,tool:'pickaxe',swing:3}]);
+    const pose=timeline.sample(1175)[0];
+    expect(pose.yaw).toBeCloseTo(Math.PI);
+    expect(pose).toMatchObject({...peer,pitch:.25,tool:'pickaxe',swing:3});
+  });
   it('maps remote snapshot stance intent and forced crawling into render posture',async()=>{
     vi.stubGlobal('location',{origin:'http://localhost'});
     const {MultiplayerClient}=await import('../client/multiplayer');

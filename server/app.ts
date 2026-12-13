@@ -42,7 +42,7 @@ export function createWorldServer(configuration:unknown,options:{saveDirectory?:
      if(m.type==='ping'){send(id,{type:'pong',sent:m.sent});return;}
      if(!joined&&!busy&&m.type!=='join'){peer.close(1008,'Join first');return;}
      if(m.type==='join'){if(joined||busy){peer.close(1008,'Already joining');return;}busy=true;ordered=ordered.then(async()=>{await authority().request('join',id,m);joined=true;});}
-     else ordered=ordered.then(async()=>{if(m.type==='inputs')await authority().request('inputs',id,{steps:m.steps,state:m.state,stateSeq:m.stateSeq});else if(m.type==='subscribe'){const v=await authority().request('subscribe',id,m);send(id,{type:'subscribed',...v});}else if(m.type==='command')await authority().request('command',id,m);else throw new Error('Unknown message');});
+     else ordered=ordered.then(async()=>{if(m.type==='inputs')await authority().request('inputs',id,{steps:m.steps,state:m.state,stateSeq:m.stateSeq,look:m.look});else if(m.type==='subscribe'){const v=await authority().request('subscribe',id,m);send(id,{type:'subscribed',...v});}else if(m.type==='command')await authority().request('command',id,m);else throw new Error('Unknown message');});
      ordered=ordered.catch(e=>{send(id,{type:'error',error:e.message});peer.close(1008,'Invalid session message');});
    });
    peer.on('close',()=>{peers.delete(id);connections.delete(peer);alive.delete(peer);if(!closing)void ordered.then(()=>service?.request('leave',id)).catch(e=>console.error('Disconnect save:',e));});

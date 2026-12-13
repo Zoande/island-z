@@ -13,7 +13,7 @@ import {SimulationEnvironment} from '../shared/simulation';
 import {initializePhysics} from '../shared/solid-physics';
 import {worldSpawn,safeSpawn} from '../shared/spawn';
 import {separatePlayers} from '../shared/player-contact';
-import {PROTOCOL_VERSION,WORLD_HZ,SNAPSHOT_HZ,packPose,INTEREST_CELL,validInput,validCharacterState,validCell,type InputStep} from '../shared/network';
+import {PROTOCOL_VERSION,WORLD_HZ,SNAPSHOT_HZ,packPose,validLook,INTEREST_CELL,validInput,validCharacterState,validCell,type InputStep} from '../shared/network';
 import {buildCell,validBuildObject,type BuildObject} from '../shared/object-registry';
 import {INVENTORY_SLOTS,emptyInventory,validateInventory,normalizeInventory,collectResource,consumeItem,consumeFromSlot,craftRecipe,moveInventory,recipesList,resourceYield,backfillMaterial,type InventoryState} from '../shared/inventory';
 import type {WorldConfig} from '../shared/config';
@@ -22,7 +22,7 @@ import type {WorldPatch} from '../shared/destruction';
 import {solidCells} from '../shared/destruction';
 import {applyBandage,deriveHealthEffects,BODY_PARTS,type BodyPart} from '../shared/health';
 type PlayerRecord={id:string;nickname:string;state:ReturnType<Character['capture']>;selectedSlot?:number};
-type Session={compact:boolean;id:string;nickname:string;character:Character;environment:SimulationEnvironment;inventory:InventoryState;selectedSlot:number;lastMovementInput:InputStep['input'];inputs:InputStep[];ack:number;received:number;cells:Set<string>;generation:number;pending:number;lastInput:number;lastInputReceivedAt:number;commands:Promise<void>;leaving:boolean;resumeToken?:string};
+type Session={compact:boolean;look?:number;swing?:number;id:string;nickname:string;character:Character;environment:SimulationEnvironment;inventory:InventoryState;selectedSlot:number;lastMovementInput:InputStep['input'];inputs:InputStep[];ack:number;received:number;cells:Set<string>;generation:number;pending:number;lastInput:number;lastInputReceivedAt:number;commands:Promise<void>;leaving:boolean;resumeToken?:string};
 type Recovery={token:string;id:string;worldKey:string;epoch:string;created:number;receivedAt:number;state:ReturnType<Character['capture']>;selectedSlot:number;ack:number;received:number;pending:InputStep[]};
 function sameInputStep(a:InputStep,b:InputStep){const x=a.input,y=b.input;return a.seq===b.seq&&x.x===y.x&&x.z===y.z&&x.sprint===y.sprint&&x.jump===y.jump&&x.slot===y.slot&&x.stance===y.stance&&(x.swimVector===undefined?y.swimVector===undefined:Array.isArray(y.swimVector)&&x.swimVector.every((v,i)=>v===y.swimVector![i]));}
 export class WorldRuntime {
@@ -88,14 +88,15 @@ export class WorldRuntime {
   this.emit(connection,{type:'welcome',islandAgeAtStart:this.islandAgeAtStart,epoch:this.epoch,version:PROTOCOL_VERSION,worldKey:this.builds.worldKey,tick:this.tick,time:this.time(),id:s.id,state:character.capture(),inventory:s.inventory,selectedSlot:s.selectedSlot,ack:s.ack,resumeToken,resumeAccepted:acceptedResume,resumeInputCount:replaySteps.length,resumeReason,antiCheatEnabled:this.antiCheatEnabled});
  }
  inputs(connection:string,payload:unknown){
-  const s=this.sessions.get(connection),message=Array.isArray(payload)?{steps:payload}:payload as {steps?:unknown;state?:unknown;stateSeq?:number};
-  if(!s||!message||!Array.isArray(message.steps)||message.steps.length>24||message.steps.some(i=>!validInput(i)))throw new Error('Invalid player inputs');
+  const s=this.sessions.get(connection),message=Array.isArray(payload)?{steps:payload}:payload as {steps?:unknown;state?:unknown;stateSeq?:number;look?:number};
+  if(!s||!message||message.look!==undefined&&!validLook(message.look)||!Array.isArray(message.steps)||message.steps.length>24||message.steps.some(i=>!validInput(i)))throw new Error('Invalid player inputs');
   const steps=message.steps as InputStep[],fresh:InputStep[]=[];let received=s.received;
   for(const input of steps){if(input.seq<=received)continue;if(input.seq!==received+1)throw new Error('Input queue exceeded');received=input.seq;fresh.push(input);}
   if(this.antiCheatEnabled&&(message.state!==undefined||message.stateSeq!==undefined))throw new Error('Player state is server-authoritative');
   if(!this.antiCheatEnabled&&message.state!==undefined){const stateSeq=message.stateSeq;if(!validCharacterState(message.state)||typeof stateSeq!=='number'||!Number.isSafeInteger(stateSeq)||stateSeq<s.ack||stateSeq!==received)throw new Error('Invalid player state');}
   if(!this.antiCheatEnabled&&message.state===undefined&&message.stateSeq!==undefined)throw new Error('Invalid player state');
   if(this.antiCheatEnabled){if(s.inputs.length+fresh.length>120)throw new Error('Input queue exceeded');s.inputs.push(...fresh);}
+  if(message.look!==undefined)s.look=message.look;
   s.received=received;
   if(!this.antiCheatEnabled){for(const step of fresh){if(step.input.slot!==undefined)s.selectedSlot=step.input.slot;if(step.input.stance!==undefined)s.character.setStanceIntent(step.input.stance);s.lastMovementInput=step.input;}this.equipHands(s);}
   if(!this.antiCheatEnabled&&message.state!==undefined){const stateSeq=message.stateSeq!,incoming=message.state as ReturnType<Character['capture']>,previous=[...s.character.feet],owned=s.character.capture();
@@ -149,6 +150,7 @@ export class WorldRuntime {
       nextInventory=collectResource(s.inventory,yieldItem.item,yieldItem.count+(bonus?1:0))??undefined;
       return nextInventory?{id:s.id,state:nextInventory}:undefined;
     });
+    if(result.ok)s.swing=((s.swing??0)+1)&3;
    }else if(m.kind==='build'){
     if(!deriveHealthEffects(s.character.health,{right:s.inventory.slots[s.selectedSlot]?.item,left:s.inventory.offhand?.item}).canBuild)throw new Error('Your injuries prevent building');
     const isDoor=request.action==='door',definitionId=request.definitionId as string|undefined;
@@ -199,7 +201,9 @@ export class WorldRuntime {
     const frame={type:'players',epoch:this.epoch,tick:this.tick,time:this.time()};
     const captured=new Map([...this.sessions.values()].map(s=>{
       const player={id:s.id,nickname:s.nickname,state:s.character.capture(),ack:s.ack};
-      return [s,{player,pose:packPose(player)}];
+      const tool=workTool(s.inventory.slots[s.selectedSlot]?.item);
+      return [s,{player,pose:packPose({...player,look:s.look,swimming:s.character.swimming,
+        tool:tool==='hands'?undefined:tool,swing:s.swing})}];
     }));
     for(const [connection,s]of this.sessions){
       const [x,,z]=s.character.feet;

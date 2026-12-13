@@ -1,3 +1,4 @@
+import type {ToolId} from './tools';
 import type {CharacterInput,CharacterState} from './character';
 import {validBodyHealth} from './health';
 // The session protocol changes with replication semantics. The value codec
@@ -68,13 +69,34 @@ export function decodeMessage(bytes:Uint8Array,maxBytes=8*1024*1024):any {
 /** Only the local predictor needs health, inputs and water/ground integration.
  * Keep world-space doubles intact for very large islands and player contact. */
 export type PoseState=Pick<CharacterState,'feet'|'velocity'|'grounded'|'posture'|'respawns'>;
-export type PosePlayer={id:string;nickname:string;state:PoseState};
+// Cosmetic data fits the existing flags word. Looking around never adds a
+// field to an input replay step or changes collision / simulation state.
+const heldTools:ToolId[]=['shovel','pickaxe','hatchet','axe','hammer','hoe'];
+export function packLook(yaw:number,pitch:number){
+  const turn=Math.round(yaw*2048/Math.PI)&4095;
+  const tilt=Math.min(511,Math.max(1,Math.round(pitch*510/Math.PI)+256));
+  return tilt<<12|turn;
+}
+export function unpackLook(look:number){
+  const yaw=look&4095;
+  return {yaw:(yaw>=2048?yaw-4096:yaw)*Math.PI/2048,pitch:((look>>>12)-256)*Math.PI/510};
+}
+export function validLook(value:unknown):value is number {
+  return typeof value==='number'&&Number.isInteger(value)&&value>=4096&&value<2**21;
+}
+export type PosePlayer={id:string;nickname:string;state:PoseState;look?:number;tool?:ToolId;swimming?:boolean;swing?:number};
 export type PlayerPose=[string,string,PoseState['feet'],PoseState['velocity'],number,number];
-export function packPose({id,nickname,state:s}:PosePlayer):PlayerPose {
-  const flags=(s.grounded?1:0)|(s.posture==='crawl'?4:s.posture==='crouch'?2:0);
+export function packPose({id,nickname,state:s,look,tool,swimming,swing}:PosePlayer):PlayerPose {
+  const flags=(s.grounded?1:0)|(s.posture==='crawl'?4:s.posture==='crouch'?2:0)|
+    (swimming?8:0)|(tool?(heldTools.indexOf(tool)+1)<<4:0)|(((swing??0)&3)<<7)|((look??0)<<9);
   return [id,nickname,s.feet,s.velocity,flags,s.respawns];
 }
 export function unpackPose([id,nickname,feet,velocity,flags,respawns]:PlayerPose):PosePlayer {
-  return {id,nickname,state:{feet,velocity,grounded:!!(flags&1),
+  const player:PosePlayer={id,nickname,state:{feet,velocity,grounded:!!(flags&1),
     posture:flags&4?'crawl':flags&2?'crouch':'stand',respawns}};
+  if(flags&8)player.swimming=true;
+  if(flags&112)player.tool=heldTools[(flags>>4&7)-1];
+  if(flags&384)player.swing=flags>>7&3;
+  if(flags>>>9)player.look=flags>>>9;
+  return player;
 }

@@ -1,5 +1,6 @@
+import type {ToolId} from '../shared/tools';
 export type RemotePosture='stand'|'crouch'|'crawl';
-export interface RemotePlayer {id:string;nickname:string;feet:[number,number,number];posture?:RemotePosture;respawns?:number;velocity?:[number,number,number];grounded?:boolean}
+export interface RemotePlayer {id:string;nickname:string;feet:[number,number,number];posture?:RemotePosture;respawns?:number;velocity?:[number,number,number];grounded?:boolean;yaw?:number;pitch?:number;swimming?:boolean;swing?:number;tool?:ToolId}
 interface Frame {time:number;arrived:number;players:RemotePlayer[]}
 const MAX_EXTRAPOLATION_MS=100;
 
@@ -36,15 +37,22 @@ export class RemotePlayerTimeline {
     if(target>latest.time)from=this.frames[Math.max(0,this.frames.length-2)];
     for(let i=1;i<this.frames.length;i++)if(this.frames[i].time>=target){from=this.frames[i-1];to=this.frames[i];break;}
     const amount=Math.max(0,Math.min(1,(target-from.time)/Math.max(1,to.time-from.time)));
+    const byId=new Map(from.players.map(p=>[p.id,p]));
     return to.players.map(player=>{
-      const found=from.players.find(candidate=>candidate.id===player.id),prior=found??player;
+      const found=byId.get(player.id),prior=found??player;
       const displacement=Math.hypot(...player.feet.map((value,i)=>value-prior.feet[i]));
       if(!found||player.respawns!==undefined&&prior.respawns!==undefined&&player.respawns!==prior.respawns||displacement>16)return player;
       if(target>latest.time&&player.velocity){
         const ahead=Math.min(MAX_EXTRAPOLATION_MS,target-latest.time)/1000;
         return {...player,feet:player.feet.map((value,i)=>value+(i===1&&player.grounded?0:player.velocity![i])*ahead) as [number,number,number]};
       }
-      return {id:player.id,nickname:player.nickname,feet:player.feet.map((value,i)=>prior.feet[i]+(value-prior.feet[i])*amount) as [number,number,number],posture:player.posture};
+      const result={...player,feet:player.feet.map((value,i)=>prior.feet[i]+(value-prior.feet[i])*amount) as [number,number,number]};
+      if(prior.yaw!==undefined&&player.yaw!==undefined){
+        const angle=player.yaw-prior.yaw;
+        result.yaw=prior.yaw+Math.atan2(Math.sin(angle),Math.cos(angle))*amount;
+        result.pitch=(prior.pitch??0)*(1-amount)+(player.pitch??0)*amount;
+      }
+      return result;
     });
   }
 }
