@@ -1,5 +1,4 @@
-import {terrainRecord} from '../shared/terrain-volume';
-import {groundInputs,type TerrainStroke} from '../shared/terrain-stroke';
+import {practiceCuts} from '../shared/terrain-warmup';
 import {predictGround,type PreviewInput} from './ground-preview';
 
 // First-person terrain gets its own worker, independent of full tree meshes,
@@ -22,9 +21,8 @@ function run(){
   }catch(e){self.postMessage({signature:job.signature,error:String(e)});}
 }
 
-// Compile and exercise the hot path during world loading. Nothing from this
-// synthetic stroke is installed, persisted, or sent to the game.
-const stroke:TerrainStroke={brush:{center:[0,.7,0],axis:[0,-1,0],radius:.38,depth:.3,seed:1,profile:'scoop'}};
-const cells=groundInputs(stroke,p=>terrainRecord(p,()=>({height:.7,normal:[0,1,0]}),()=>[0,1,0,0,0,0,0,0]));
-predictGround({signature:'warm',cells,strokes:[stroke]});
+// Exercise the structured-clone input layout used by postMessage.
+for(const {cells,stroke} of structuredClone(practiceCuts())){
+  predictGround({signature:'warm',cells,strokes:[stroke]});
+}
 self.postMessage({ready:true});
