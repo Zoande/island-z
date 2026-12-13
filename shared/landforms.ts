@@ -3,6 +3,15 @@ import {clamp,fbm,hash,lerp,noise,smooth} from './noise';
 export interface Cove {x:number;z:number;scale:number}
 const sq=(x:number)=>x*x;
 
+export const coveOutcrops:ReadonlyArray<readonly [number,number,number,number,number]>=[
+  [-4.7,-5.7,1,.97,.26],[-6.58,-6.8,2,1.08,-.32],[-3.65,-6.76,4,.58,1.08],
+  [-8.27,-11.93,7,1.21,.85],[-11.26,-11.28,5,.54,.79],
+  [5.82,-5.08,7,.99,1.35],[6.76,-4.12,2,.55,.44],[6.83,-7.42,3,.78,-.77],
+  [16.95,-34.2,9,2.38,.13],[14.84,-33.5,4,.93,.80],[13.31,-34.62,1,.94,-.65],
+  [-1.13,-26.44,2,.95,.94],[1.22,-28.33,1,.62,.18],[.94,-26.29,11,.69,2.74],
+  [2.26,-74.7,9,2.48,1.99],[6.17,-74.91,7,1.62,2.34],[3.75,-77.12,4,.95,1.04],
+];
+
 /** Relief for new saves. East is +x, inland at the cove is -z. The starter
  * valley is placed on the seed's own coastline, with real navigable water
  * between the peninsula and the fractured pillars. Every height is continuous

@@ -2,7 +2,7 @@ import {CLASSIC_GENERATOR_VERSION,type WorldConfig} from './config';
 import {treeSpecies,isForestSpecies,type TreeKind} from './species';
 import {habitat,forestTree,landingGrove} from './ecology';
 import {acceptsCover,coverVariant,shrubVariant} from './flora';
-import {IslandRelief} from './landforms';
+import {coveOutcrops,IslandRelief} from './landforms';
 import { fbm, hash, noise, seedHash, smooth } from './noise';
 import { rockPoints, rockFootprintRadius } from './rocks';
 import { WaterNetwork } from './water';
@@ -322,6 +322,10 @@ export class WorldGenerator {
           : surface.weights[7] > .20 ? 2 : surface.forest > .5 ? 3 : sizeRoll > .66 ? 1 : 0;
         const scale = kind === 'grass' ? this.relief?.61+sizeRoll*.74:.75+sizeRoll*.70 : kind === 'bush' ? .70 + sizeRoll * .65 : (large ? 3.6 + (sizeRoll - .978) / .022 * 2.4
           : sizeRoll > .78 ? 1.65 + (sizeRoll - .78) / .22 * 1.85 : .55 + sizeRoll / .78 * .95) * (.60 + surface.normal[1] * .40);
+        if(this.relief&&kind==='rock'&&this.relief.cove.scale>.70){
+          const [lx,lz]=this.relief.landing;
+          if(Math.hypot(x-lx,z-lz)<14+scale*this.rockRadii[variant])continue;
+        }
         const clearance = kind === 'rock' ? this.rockRadii[variant] * scale + 1.5 : kind === 'bush' ? 2.3 * scale : this.relief?.61:1.1;
         let blocked = false;
         const treeX = Math.floor(x / 11), treeZ = Math.floor(z / 11);
@@ -338,6 +342,16 @@ export class WorldGenerator {
           normal: kind === 'rock'||this.relief&&kind==='grass' ? surface.normal : undefined });
       }
     };
+    if(this.relief&&this.relief.cove.scale>.70){
+      const [lx,lz]=this.relief.landing;
+      for(const [u,v,variant,scale,rotation] of coveOutcrops){
+        const x=lx+u,z=lz+v;
+        if(x<x0||x>=endX||z<z0||z>=endZ)continue;
+        const s=this.sample(x,z);
+        if(s.height>.42&&s.normal[1]>.6&&!this.surfaceWater(x,z))
+          props.push({kind:'rock',x,y:s.height-.28,z,normal:s.normal,variant,scale,rotation});
+      }
+    }
     addCandidates('rock', 16, 201);
     addCandidates('bush', 9, 451);
     if (includeGrass) {
