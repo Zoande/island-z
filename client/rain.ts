@@ -25,6 +25,32 @@ struct Drop {
   let uv=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(-1,1),vec2f(-1,1),vec2f(1,-1),vec2f(1,1))[vertex%6u];
   var out:Drop;
   out.clip=vec4f(0,0,2,1);out.alpha=0.0;out.coord=uv;out.ring=0.0;
+  // The second draw in the precipitation pass starts at vertex 12.
+  // Reconstruct independent ballistic droplets and slowly rising veils
+  // from the two pool impacts. No networked particles or CPU updates.
+  if(vertex>=12u){
+    let pool=lighting.spray[index%max(1u,u32(lighting.climate.z))];
+    let id=vec2i(i32(index),i32(pool.w*10.0));
+    let a=worldHash(id,374u);let b=worldHash(id,195u);let c=worldHash(id,589u);
+    let veil=(index/2u)%5u==0u;
+    let lifetime=select(.39+.82*c,1.3+1.4*c,veil);
+    let t=fract(worldHash(id,302u)+phase/lifetime);
+    let spread=pool.w*(a*2.0-1.0);
+    let travel=t*(.35+3.26*b);
+    let rise=select(4.905*lifetime*lifetime*t*(1.0-t),t*(1.22+2.6*b),veil);
+    let offset=vec3f(.62*b-.47-travel,rise-.08,spread*(.64+.24*t)+.18*sin(travel*3.0));
+    let pos=pool.xyz+offset;
+    let range=length(pos);
+    let fade=(1.0-smoothstep(55.0,84.0,range))*smoothstep(.64,2.1,range);
+    let radius=select(.019+.048*b,(.48+t*1.52)*(.69+.72*c),veil);
+    out.clip=frame.vp*vec4f(pos,1);
+    if(out.clip.w<.14){out.clip=vec4f(0,0,2,1);return out;}
+    out.clip.x+=uv.x*radius*1.732*frame.time.w/frame.time.z;
+    out.clip.y+=uv.y*radius*1.732;
+    out.alpha=fade*select(.63,.061,veil)*sin(3.14159265*t);
+    out.ring=2.0;
+    return out;
+  }
   if(roll>shower){return out;}
   let shift=vec2f(worldHash(cell,seed+13u),worldHash(cell,seed+17u));
   let column=vec2f(base)+shift-fract(frame.camera.xz);
@@ -69,6 +95,10 @@ struct Drop {
   let body=(1.0-v.coord.x*v.coord.x)*(1.0-smoothstep(.35,1.0,abs(v.coord.y)));
   let splash=1.0-smoothstep(.05,.29,abs(length(v.coord)-.7));
   let brightness=.21+.7*lighting.ambientSky.w;
+  if(v.ring>1.5){
+    let soft=max(0.0,1.0-dot(v.coord,v.coord));
+    return vec4f(vec3f(.85,.96,1.0)*brightness,v.alpha*soft*soft);
+  }
   return vec4f(vec3f(.7,.82,.96)*brightness,v.alpha*select(body,splash,v.ring>.5));
 }
 `;

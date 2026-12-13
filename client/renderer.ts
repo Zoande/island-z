@@ -898,6 +898,14 @@ export class IslandRenderer {
     this.uniformValues.set([camera.position[0], camera.position[1], camera.position[2], waterDepth], 48);
     this.postValues.set([waterDepth,time,daylight.exposure,quality.contactSamples]);this.write(this.postUniform,this.postValues);
     this.activePointLights=packLighting(this.lightingValues,daylight,camera.position,this.buildScene?[...this.buildScene.placed.query(camera.position[0],camera.position[2],128),...[...this.buildScene.edits.values()].filter(r=>r.fall&&!r.removed&&objectRegistry.get(r.prop.kind)?.light).map(r=>this.buildScene!.solid(r.prop,r.id))]:[],quality.pointLights,time);
+    let sprayZones=0;
+    if(this.world.water.spring){
+      for(const {lip,run,pool} of this.world.water.spring.falls){
+        const x=lip.x-run-camera.position[0],y=pool.level-camera.position[1],z=lip.z-camera.position[2];
+        if(x*x+y*y+z*z>=85*85)continue;
+        this.lightingValues.set([x,y,z,lip.width],LIGHTING_FLOATS-24+4*sprayZones++);
+      }
+    }
     this.lightingValues.set(cover.relative,LIGHTING_FLOATS-16);
     if(this.world.relief){
       const {x,z,scale}=this.world.relief.cove;
@@ -905,7 +913,7 @@ export class IslandRenderer {
     }
     const climate=this.conditions;
     this.lightingValues.set([climate.cloud,climate.rain,climate.wind,climate.mist,
-      this.islandAge%86400,quality.contactSamples,0,0],LIGHTING_FLOATS-8);
+      this.islandAge%86400,quality.contactSamples,sprayZones,0],LIGHTING_FLOATS-8);
     this.write(this.lightingUniform,this.lightingValues);
     this.uniformValues.set([...sun, distant.texel], 52); this.uniformValues.set([time, this.distance, ...this.size], 56);
     this.uniformValues.set([quality.shadowFilter, this.config.islandSizeMeters, 0, 0], 60);
@@ -1265,6 +1273,12 @@ export class IslandRenderer {
     water.setVertexBuffer(0, this.waterMesh.vertex); water.setVertexBuffer(1,this.oceanInstance); water.setIndexBuffer(this.waterMesh.index, this.waterMesh.indexFormat); water.drawIndexed(this.waterMesh.count);
     for(const chunk of visible) if(chunk.water) {
       water.setVertexBuffer(0,chunk.water.vertex);water.setVertexBuffer(1,chunk.instance);water.setIndexBuffer(chunk.water.index,chunk.water.indexFormat);water.drawIndexed(chunk.water.count);
+    }
+    if(sprayZones>0&&waterDepth<.035){
+      const droplets=this.quality==='low'?256:512;
+      water.setPipeline(this.rainPipeline);water.setBindGroup(0,this.frameGroup);water.setBindGroup(1,this.waterGroup);
+      water.draw(6,droplets*sprayZones,12);
+      this.drawCalls++;this.triangles+=droplets*2*sprayZones;
     }
     if(climate.rain>.012&&waterDepth<.035){
       const layers=this.quality==='low'?2:this.quality==='medium'?3:4;

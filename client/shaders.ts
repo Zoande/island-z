@@ -14,7 +14,7 @@ struct WallAxes {x:vec4f,y:vec4f};
 struct Lighting {
   sunDirection:vec4f,sunColor:vec4f,moonDirection:vec4f,moonColor:vec4f,
   ambientSky:vec4f,ambientGround:vec4f,zenith:vec4f,horizon:vec4f,counts:vec4f,
-  lights:array<PointLight,24>,walls:array<LightWall,16>,wallAxes:array<WallAxes,16>,shelter:vec4f,coast:vec4f,weather:vec4f,climate:vec4f,
+  lights:array<PointLight,24>,walls:array<LightWall,16>,wallAxes:array<WallAxes,16>,spray:array<vec4f,2>,shelter:vec4f,coast:vec4f,weather:vec4f,climate:vec4f,
 };
 @group(0) @binding(3) var<uniform> lighting:Lighting;
 fn worldHash(p: vec2i, seed: u32) -> f32 {
@@ -347,6 +347,22 @@ fn pbr(albedo: vec3f, dryRoughness: f32, n: vec3f, position: vec3f, visibility: 
       normal = normalize(normal + tangent * (details.x * 2.0 - 1.0) * 0.22 + bitangent * (details.y * 2.0 - 1.0) * 0.22);
     }
   }
+  if(lighting.climate.z>0.0 && (material.flags.x<.5||material.flags.x==3.0)){
+    var mist=0.0;
+    for(var i=0u;i<u32(lighting.climate.z);i++){
+      let impact=lighting.spray[i];
+      let rel=(v.position-impact.xyz)/impact.w;
+      mist=max(mist,(1.0-smoothstep(1.34,3.54,length(rel*vec3f(.92,.61,1.0))))*
+        (1.0-smoothstep(54.0,84.0,length(impact.xyz))));
+    }
+    if(mist>.001){
+      let wet=mix(.19,1.0,mist)*smoothstep(.0,.28,mist);
+      let breakUp=worldNoise(v.world.xz*.87+v.world.y*.59,837u);
+      let moss=smoothstep(.48,.75,breakUp*normal.y*.76+.41*breakUp+.22*worldNoise(v.world.xz*4.8,53u));
+      base=vec4f(mix(base.rgb*(1.0-.44*wet),base.rgb*vec3f(.36,.65,.165),moss*wet),base.a);
+      details.a=mix(details.a,.38+.38*moss,wet);
+    }
+  }
   let leaf = select(0.0, 1.0, material.flags.x == 2.0 || material.flags.x == 4.0);
   var visibility=1.0;
   // A backlit surface has zero direct sunlight; its shadow lookup cannot affect the result.
@@ -548,12 +564,14 @@ fn waveAt(xz: vec2f) -> vec3f {
     let current=vec2f(crossStream*3.1+strand*.36,(t-travel)*7.4);
     let streak=worldNoise(current,382u);
     let lace=worldNoise(current*vec2f(3.9,1.7),946u);
-    let froth=.45*streak+.33*strand+.22*lace;
-    if(abs(side)>.64+froth*.61||froth<.18*t){discard;}
+    let split=worldNoise(vec2f(crossStream*.61,t*.83),837u);
+    let froth=.35*streak+.28*strand+.14*lace+.23*split;
+    let threads=sin(crossStream*39.0+strand*2.7+t*.85+lace*.46);
+    if(abs(side)>.51+froth*.92||froth<.17*t+.075||(split<.095&&t>.08)){discard;}
     let sun=shadow(v.position,v.waveNormal);
-    let ice=mix(vec3f(.048,.258,.28),vec3f(.46,.79,.78),smoothstep(.15,.65,froth+t*.19));
-    let white=smoothstep(.43,.84,froth+sqrt(t)*.18+t*t*.19);
-    let color=mix(ice,vec3f(.91,.995,1.0),white)*environmentBrightness()*(.62+.38*sun);
+    let ice=mix(vec3f(.018,.086,.102),vec3f(.28,.58,.61),smoothstep(.25,.68,froth+t*.09));
+    let white=smoothstep(.37,.84,froth+threads*.062+sqrt(t)*.038+t*t*t*.20);
+    let color=mix(ice,vec3f(.88,.965,1.0),white)*environmentBrightness()*(.48+.38*sun)*(.76+.26*split);
     return vec4f(fog(color,v.position),0.0);
   }
   let ocean = v.water.z < .5; let river = v.water.z > .5 && v.water.z < 1.5;
