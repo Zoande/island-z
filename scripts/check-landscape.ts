@@ -11,7 +11,7 @@ import {createWorldServer} from '../server/app';
 // Visual regression fixture. Each run owns a new server and save directory.
 // Never point a camera test at an existing island or write to a player's save.
 const option=(flag:string,fallback:string)=>process.argv.find(a=>a.startsWith('--'+flag+'='))?.split('=')[1]??fallback;
-const hud=process.argv.includes('--hud');
+const hud=process.argv.includes('--hud'),noPrepass=process.argv.includes('--no-prepass');
 const view=option('view','shore');
 const quality=option('quality','low');
 const hour=Number(option('hour','9')),age=Number(option('age','60'));
@@ -19,7 +19,7 @@ const size=Number(option('size','4096')),width=Number(option('width','1200')),he
 const seed=option('seed','island-z');
 if(!['title','trench','windfall','falls','brook','arch','grotto','gallery','crew','lodge','workshop','shore','summit','beach','meadow','overlook'].includes(view)||!['low','medium','high'].includes(quality)
   ||![hour,age,size,width,height].every(Number.isFinite))throw Error('Invalid landscape fixture');
-const name='artifacts/'+(hud?'hud-':'')+view+'-'+quality+'-'+hour+'-'+age;
+const name='artifacts/'+(hud?'hud-':'')+(noPrepass?'single-':'')+view+'-'+quality+'-'+hour+'-'+age;
 const saves=mkdtempSync(join(tmpdir(),'island-landscape-'));
 const server=createWorldServer({seed,islandSizeMeters:size},{saveDirectory:saves});
 let browser:Browser|undefined;
@@ -40,7 +40,7 @@ try{
   await page.addInitScript(()=>localStorage.setItem('island-z-player-v1',JSON.stringify({id:'local-landscape-observer-01',nickname:'Observer'})));
   await page.goto(url);
   await page.waitForFunction(()=>!!(window as any).__island||document.querySelector('#overlay-title')?.textContent?.includes('attention'),null,{timeout:180000});
-  const report=await page.evaluate(async({age,hour,view,quality,objects,rest,hud})=>{
+  const report=await page.evaluate(async({age,hour,view,quality,objects,rest,hud,noPrepass})=>{
     const game=(window as any).__island;
     if(!game)throw Error(document.querySelector('#message')?.textContent??'Initialization failed');
     const {camera,world,renderer,stream}=game;
@@ -80,6 +80,7 @@ try{
     camera.position.set([px,(built?ground:scene.terrain(px,pz).height)+h,pz]);
     camera.yaw=yaw;camera.pitch=pitch;
     renderer.quality=quality;
+    if(noPrepass)renderer.depthPrepass=false;
     stream.update(px,pz,renderer.distance);
     const render=renderer.render.bind(renderer);
     return await new Promise<Record<string,unknown>>((resolve,reject)=>{
@@ -99,7 +100,7 @@ try{
         requestAnimationFrame(finish);
       };
     });
-  },{age,hour,view,quality,hud,objects:lodge(),rest:seatPose(lodge().find(o=>o.definitionId==='chair')!)});
+  },{age,hour,view,quality,hud,noPrepass,objects:lodge(),rest:seatPose(lodge().find(o=>o.definitionId==='chair')!)});
   if(errors.length)throw Error(errors.join('\n'));
   mkdirSync('artifacts',{recursive:true});
   if(hud){
@@ -108,7 +109,7 @@ try{
   }
   await page.screenshot({path:name+'.png',timeout:60000});
   if(view==='title')await page.screenshot({path:name+'.jpg',type:'jpeg',quality:90,timeout:60000});
-  const result={view,quality,hour,age,seed,size,width,height,...report};
+  const result={view,quality,hour,age,noPrepass,seed,size,width,height,...report};
   writeFileSync(name+'.json',JSON.stringify(result,null,2));
   console.log(name+'.png',result);
 }finally{

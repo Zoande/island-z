@@ -482,25 +482,40 @@ export class IslandRenderer {
     const width = bitmap.width / columns, height = bitmap.height / rows, layers = columns * rows;
     const levels = Math.floor(Math.log2(Math.max(width, height))) + 1;
     const format = srgb ? 'rgba8unorm-srgb' : 'rgba8unorm';
-    const source = this.device.createTexture({ label: url + ' source atlas', size: [bitmap.width, bitmap.height], format, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT });
-    // Premultiplied cutouts keep invisible RGB from bleeding into filtered leaf edges.
-    this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: source, premultipliedAlpha: cutout }, [bitmap.width, bitmap.height]); bitmap.close();
+    const source = this.device.createTexture({ label: url + ' source atlas', size: [bitmap.width, bitmap.height], format,
+      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    // Browser-side premultiplication happens on encoded sRGB bytes. Do it
+    // after conversion to linear RGB so a half-covered leaf doesn't darken.
+    this.device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: source, premultipliedAlpha: false }, [bitmap.width, bitmap.height]); bitmap.close();
     const texture = this.device.createTexture({ label: url + ' independent material layers', size: [width, height, layers], mipLevelCount: levels, format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
     const module = this.device.createShaderModule({ code: `
       @group(0) @binding(0) var img: texture_2d<f32>; @group(0) @binding(1) var s: sampler;
-      struct O { @builtin(position) p: vec4f, @location(0) uv: vec2f };
-      @vertex fn vs(@builtin(vertex_index) i: u32)->O { let a = array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3)); var o:O; o.p=vec4f(a[i],0,1); o.uv=vec2f(a[i].x*.5+.5,.5-a[i].y*.5); return o; }
-      @fragment fn fs(o:O)->@location(0) vec4f { return textureSample(img,s,o.uv); }
+      struct O { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) tile: u32 };
+      @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) index:u32)->O {
+        let a = array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3));
+        var o:O; o.p=vec4f(a[i],0,1); o.uv=vec2f(a[i].x*.5+.5,.5-a[i].y*.5);
+        o.tile=index;
+        return o;
+      }
+      @fragment fn fs(o:O)->@location(0) vec4f {
+        if(o.tile>0u){
+          let index=o.tile-1u;
+          let origin=vec2u(index%${columns}u,index/${columns}u)*vec2u(${width}u,${height}u);
+          let straight=textureLoad(img,vec2i(origin+vec2u(o.p.xy)),0);
+          return vec4f(straight.rgb*straight.a,straight.a);
+        }
+        return textureSampleLevel(img,s,o.uv,0.0);
+      }
     ` });
     const pipeline = this.device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format }] } });
     const sampler = this.device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
     const encoder = this.device.createCommandEncoder();
     for (let layer = 0; layer < layers; layer++) {
-      encoder.copyTextureToTexture({ texture: source, origin: [(layer % columns) * width, Math.floor(layer / columns) * height] }, { texture, origin: [0, 0, layer] }, [width, height]);
-      for (let level = 1; level < levels; level++) {
-        const group = this.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level - 1, mipLevelCount: 1 }) }, { binding: 1, resource: sampler }] });
+      if(!cutout)encoder.copyTextureToTexture({ texture: source, origin: [(layer % columns) * width, Math.floor(layer / columns) * height] }, { texture, origin: [0, 0, layer] }, [width, height]);
+      for (let level = cutout?0:1; level < levels; level++) {
+        const group = this.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: level===0?source.createView():texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level - 1, mipLevelCount: 1 }) }, { binding: 1, resource: sampler }] });
         const pass = encoder.beginRenderPass({ colorAttachments: [{ view: texture.createView({ dimension: '2d', baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store' }] });
-        pass.setPipeline(pipeline); pass.setBindGroup(0, group); pass.draw(3); pass.end();
+        pass.setPipeline(pipeline); pass.setBindGroup(0, group); pass.draw(3,1,0,level===0?layer+1:0); pass.end();
       }
     }
     this.device.queue.submit([encoder.finish()]); source.destroy(); this.textures.push(texture); return texture;
@@ -521,10 +536,15 @@ export class IslandRenderer {
       this.world.relief?this.loadTexture('/textures/understorey.png',true,8,4,true):undefined,
     ]);
     const sampler = this.device.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4 });
+    // Meadow and canopy cards run root-to-tip over the whole texture.
+    // Repeating V wraps the dark roots onto the tips as the mip footprint
+    // grows. U still repeats to address the companion undergrass layer.
+    const leafSampler=this.device.createSampler({addressModeU:'repeat',addressModeV:'clamp-to-edge',
+      minFilter:'linear',magFilter:'linear',mipmapFilter:'linear',maxAnisotropy:4});
     const add = (name: string, color: GPUTexture, normal: GPUTexture, tile: number[], flags: number[], tint = [1, 1, 1, 1]) => {
       const buffer = this.upload(new Float32Array([...tile, ...flags, ...tint]), GPUBufferUsage.UNIFORM, name + ' shared material'); this.materialUniforms.push(buffer);
       this.materials.set(name, this.device.createBindGroup({ layout: this.materialLayout, entries: [
-        { binding: 0, resource: color.createView({ dimension: '2d-array' }) }, { binding: 1, resource: sampler }, { binding: 2, resource: normal.createView({ dimension: '2d-array' }) }, { binding: 3, resource: { buffer } },
+        { binding: 0, resource: color.createView({ dimension: '2d-array' }) }, { binding: 1, resource: flags[3]>0?leafSampler:sampler }, { binding: 2, resource: normal.createView({ dimension: '2d-array' }) }, { binding: 3, resource: { buffer } },
         { binding: 4, resource: (name === 'terrain' ? ground : color).createView({ dimension: '2d-array' }) },
         { binding: 5, resource: (name === 'terrain' ? groundNormal : normal).createView({ dimension: '2d-array' }) },
       ] }));
