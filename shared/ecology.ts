@@ -47,7 +47,7 @@ export function forestTree(x:number,z:number,seed:number,size:number,s:SurfaceSa
 
   const stand=noise(x/132-16,z/132+2,seed+2653);
   const group=.69*stand+.31*roll;
-  if(inland<240 && s.height<17 && h.warmth>.59 && roll<.70)return 'palm';
+  if(inland>35 && inland<240 && s.height<15 && s.normal[1]>.97 && h.warmth>.59 && roll<.70)return 'palm';
   if(h.altitude>.51||h.warmth<.15){
     if(h.exposure>.77&&roll<.24)return 'juniper';
     return group<.37?'larch':group>.61?'fir':'spruce';

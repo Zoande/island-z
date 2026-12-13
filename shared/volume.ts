@@ -3,7 +3,10 @@ import {simplifyPlanar} from './planar-mesh';
 import type {Point3} from './rocks';
 
 function cutMaterial(material:string,distance:number){
-  if(distance<-.016&&(material.endsWith('-bark')||material==='wall-wood'||material==='wood-honey'||material==='wood-oiled'))return 'wood-interior';
+  // Keep the 20 mm bark layer used by existing contour caches. Finished
+  // planks have a thinner edge and reveal the core at a shallower cut.
+  if(material.endsWith('-bark'))return distance<-.02?'wood-interior':material;
+  if(distance<-.016&&(material==='wall-wood'||material==='wood-honey'||material==='wood-oiled'))return 'wood-interior';
   return material;
 }
 

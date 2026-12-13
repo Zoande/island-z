@@ -295,7 +295,10 @@ export class WorldGenerator {
         const surface = kind==='grass'&&this.relief?groundPatch(x,z):this.sample(x,z);
         const chance = hash(cx, cz, this.seed + salt + 2);
         const water = this.water.sample(x,z);
-        if (water && water.level > surface.height && water.bank > .25) continue;
+        if(water&&water.bank>.25){
+          const bed=this.relief&&kind==='grass'?this.height(x,z):surface.height;
+          if(bed<water.level)continue;
+        }
         if(this.relief&&kind==='grass'){
           if(!acceptsCover(x,z,this.seed,surface,chance))continue;
         }else if(this.relief&&kind==='bush'){
