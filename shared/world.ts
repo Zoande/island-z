@@ -1,5 +1,6 @@
 import {CLASSIC_GENERATOR_VERSION,type WorldConfig} from './config';
-import type {TreeKind} from './species';
+import {treeSpecies,isForestSpecies,type TreeKind} from './species';
+import {habitat,forestTree,landingGrove} from './ecology';
 import {IslandRelief} from './landforms';
 import { fbm, hash, noise, seedHash, smooth } from './noise';
 import { rockPoints, rockFootprintRadius } from './rocks';
@@ -18,6 +19,7 @@ export class WorldGenerator {
   private readonly featureScale: number;
   private readonly rockRadii: number[];
   readonly water: WaterNetwork;
+  private readonly welcome=new Map<string,Prop>();
   private treeCache=new Map<string,Prop|null>();
   constructor(readonly config: WorldConfig) {
     this.seed = seedHash(config.seed);
@@ -37,6 +39,15 @@ export class WorldGenerator {
       this.relief=new IslandRelief(this.seed,config.islandSizeMeters,(x,z)=>this.outerCoast(x,z));
     }
     this.water = new WaterNetwork(this.seed, config.islandSizeMeters, (x,z)=>this.terrainHeight(x,z), (x,z)=>this.coastDistance(x,z),this.relief?.cove);
+    if(this.relief&&this.relief.cove.scale>.70){
+      const [lx,lz]=this.relief.landing;
+      for(const [u,v,kind,variant,scale,rotation] of landingGrove){
+        const x=lx+u,z=lz+v,key=Math.floor(x/11)+':'+Math.floor(z/11);
+        const s=this.sample(x,z);
+        if(!this.welcome.has(key)&&s.height>.90&&s.normal[1]>.84&&!this.surfaceWater(x,z))
+          this.welcome.set(key,{kind,variant,scale,rotation,x,y:s.height-.18,z});
+      }
+    }
   }
   /** Signed inland distance used to keep lowlands and mountains away from beaches. */
   coastDistance(x:number,z:number){
@@ -170,6 +181,16 @@ export class WorldGenerator {
     }
     return { height, normal: [-dx / len, 1 / len, -dz / len], forest, weights };
   }
+  region(x:number,z:number,s=this.sample(x,z)):string{
+    const water=this.water.sample(x,z);
+    if(water&&water.bank>.6)return water.kind==='lake'?'Inland lake':'Flowing stream';
+    if(this.relief){
+      const c=this.relief.cove;
+      if(Math.hypot(x-c.x,z-c.z+127*c.scale)<235*c.scale)return 'Split Rock Cove';
+      return habitat(x,z,this.seed,this.config.islandSizeMeters,s,this.coastDistance(x,z)).region;
+    }
+    return s.height<0?'Ocean shore':s.height<7?'Sandy coast':s.weights[3]>.45?'Rocky highlands':s.forest>.5?'Temperate forest':'Open grassland';
+  }
   // Stable jittered candidates have global cell ownership, independent of chunks and load order.
   treeCandidate(cx: number, cz: number): Prop | null {
     const key=`${cx}:${cz}`;
@@ -183,6 +204,24 @@ export class WorldGenerator {
     const x = (cx + 0.15 + hash(cx, cz, s + 102) * 0.7) * spacing;
     const z = (cz + 0.15 + hash(cx, cz, s + 103) * 0.7) * spacing;
     const inland = this.coastDistance(x,z);
+    if(this.relief){
+      const landmark=this.welcome.get(cx+':'+cz);
+      if(landmark)return landmark;
+      const chance=hash(cx,cz,s+104);
+      if(inland<4||chance>.875)return null;
+      const [lx,lz]=this.relief.landing;
+      if(Math.abs(x-lx)<5&&z>lz-30&&z<lz+5)return null;
+      if(this.welcome.size&&Math.abs(x-lx)<40&&Math.abs(z-lz)<52){
+        for(const p of this.welcome.values())if((p.x-x)**2+(p.z-z)**2<32)return null;
+      }
+      const surface=this.sample(x,z),water=this.water.sample(x,z);
+      if(water&&water.level>surface.height&&water.bank>.25)return null;
+      const kind=forestTree(x,z,s,this.config.islandSizeMeters,surface,inland,chance,hash(cx,cz,s+105));
+      if(!kind)return null;
+      const variants=isForestSpecies(kind)?treeSpecies[kind].variants:kind==='palm'?3:6;
+      return {kind,x,y:surface.height-.18,z,scale:.72+hash(cx,cz,s+106)*.57,
+        rotation:hash(cx,cz,s+107)*Math.PI*2,variant:Math.floor(hash(cx,cz,s+108)*variants)};
+    }
     // Exact early rejection: no non-palm tree can exceed this acceptance rate.
     if((inland<=35||inland>=240)&&hash(cx,cz,s+104)>.62)return null;
     const surface = this.sample(x, z);

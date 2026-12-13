@@ -165,9 +165,7 @@ async function start() {
           daylightUI();get('weather').textContent=r.conditions.label;
           lastUI=now;const statusText=!multiplayer!.connected?'Reconnecting':c.character.ready?'Exploring':'Preparing';if(get('status').textContent!==statusText)get('status').textContent=statusText;get('fps').textContent=`${fps<1?fps.toFixed(1):Math.round(fps)} fps`;
           const net=multiplayer!.metrics;get('network-stats').textContent=`${Math.round(net.rtt)} ms / ${net.snapshotHz.toFixed(0)} Hz / ${net.correction.toFixed(2)} m`;
-          const sample=world.sample(c.position[0],c.position[2]),water=world.water.sample(c.position[0],c.position[2]);
-          get('biome').textContent=water&&water.bank>.6?water.kind==='lake'?'Inland lake':'Flowing stream'
-            :sample.height<0?'Ocean shore':sample.height<7?'Sandy coast':sample.weights[3]>.45?'Rocky highlands':sample.forest>.5?'Temperate forest':'Open grassland';
+          get('biome').textContent=world.region(c.position[0],c.position[2]);
         }
         if(drawing&&r.profiler.enabled)r.profiler.finish(r.resources);animation=requestAnimationFrame(frame);
       }catch(error){fail(error instanceof Error?error.message:String(error));}
