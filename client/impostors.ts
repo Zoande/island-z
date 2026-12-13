@@ -79,8 +79,12 @@ export class TreeImpostors {
   private disposed=false;
   readonly resolution=128;
   constructor(private device:GPUDevice,readonly models:BakeModel[],materialLayout:GPUBindGroupLayout) {
-    this.texture=device.createTexture({label:'Distant tree views',size:[128,128,models.length*8],format:'rgba16float',mipLevelCount:8,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
-    this.surfaceTexture=device.createTexture({label:'Distant tree normals and roughness',size:[128,128,models.length*8],format:'rgba16float',mipLevelCount:8,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+    // Both atlases contain normalized albedo, coverage, octahedral normals
+    // and roughness. Eight bits per channel keeps 30 variants in the same
+    // memory budget as the original fifteen half-float models.
+    if(models.length*8>device.limits.maxTextureArrayLayers)throw Error('Tree atlas exceeds available texture layers');
+    this.texture=device.createTexture({label:'Distant tree views',size:[128,128,models.length*8],format:'rgba8unorm',mipLevelCount:8,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
+    this.surfaceTexture=device.createTexture({label:'Distant tree normals and roughness',size:[128,128,models.length*8],format:'rgba8unorm',mipLevelCount:8,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
     this.sampler=device.createSampler({minFilter:'linear',magFilter:'linear',mipmapFilter:'linear'});
     models.forEach((model,i)=>{
       const buffer=device.createBuffer({size:48,usage:GPUBufferUsage.UNIFORM,mappedAtCreation:true});
@@ -93,7 +97,7 @@ export class TreeImpostors {
       struct O {@builtin(position) p:vec4f,@location(0) uv:vec2f};
       @vertex fn vs(@builtin(vertex_index) i:u32)->O{let a=array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3));var o:O;o.p=vec4f(a[i],0,1);o.uv=vec2f(a[i].x*.5+.5,.5-a[i].y*.5);return o;}
       @fragment fn fs(o:O)->@location(0) vec4f{return textureSample(img,s,o.uv);}`});
-    this.mipPipeline=device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'vs'},fragment:{module,entryPoint:'fs',targets:[{format:'rgba16float'}]}});
+    this.mipPipeline=device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'vs'},fragment:{module,entryPoint:'fs',targets:[{format:'rgba8unorm'}]}});
   }
   async bake(elevation:number,pipeline:GPURenderPipeline,frameLayout:GPUBindGroupLayout,shadow:GPUTexture,materials:Map<string,GPUBindGroup>,lighting:GPUBuffer) {
     if(this.disposed)return;

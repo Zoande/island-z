@@ -1,3 +1,4 @@
+import {sprayOwners} from './sprays';
 import type {GeometryData} from './geometry';
 import type {SolidPrimitive} from '../shared/volume';
 import {timberAsset,type SolidRecord} from '../shared/destruction';
@@ -32,7 +33,7 @@ export function survivingFoliage(record:SolidRecord,models:GeometryData[]):Geome
     const twig=mesh.material.endsWith('-bark');
     if(!twig&&!mesh.material.includes('foliage')&&mesh.material!=='coconut')continue;
     if(twig&&!asset.visualPrimitives)continue;
-    let anchors=owners.get(mesh);
+    let anchors=sprayOwners.get(mesh)??owners.get(mesh);
     if(!anchors){
       anchors=[];
       const v=mesh.vertices;

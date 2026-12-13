@@ -1,3 +1,5 @@
+import {forestGeometry} from './tree-geometry';
+import {isTreeKind,forestSpecies,forestVariants,treeSpecies} from '../shared/species';
 import {kitGeometry} from './joinery-geometry';
 import {WorkEffects,chipLimit} from './work-effects';
 import {toolGeometry,chipGeometry} from './tool-geometry';
@@ -353,7 +355,7 @@ export class IslandRenderer {
     progress('Loading shared surface materials');
     await this.loadMaterials();
     this.assertActive();
-    progress('Loading oak and birch models');
+    progress('Preparing the forest');
     const modelNames: string[] = [];
     for (const species of ['oak', 'birch']) for (let variant = 0; variant < 6; variant++) for (let lod = 0; lod < 3; lod++) modelNames.push(`${species}-${variant}-lod${lod}`);
     for (let variant = 0; variant < 4; variant++) for (let lod = 0; lod < 2; lod++) modelNames.push(`bush-${variant}-lod${lod}`);
@@ -381,7 +383,16 @@ export class IslandRenderer {
     this.meshes.set('torch-0-lod0',torchGeometry().map(data=>this.mesh(data)));
     this.meshes.set('torch-wall-0-lod0',wallTorchGeometry().map(data=>this.mesh(data)));
     progress('Preparing distant forest views');
-    const treeNames=modelNames.filter(n=>/^(oak|birch|palm)-/.test(n)&&n.endsWith('lod2'));
+    const treeNames=[...this.treeGeometry.keys()].filter(name=>name.endsWith('lod2'));
+    for(const {kind,model} of forestVariants){
+      for(let lod=0;lod<3;lod++){
+        const name=kind+'-'+model+'-lod'+lod,data=forestGeometry(kind,model,lod);
+        this.treeGeometry.set(name,data);
+        this.meshes.set(name,data.map(part=>this.mesh(part)));
+        this.modelBounds.set(name,modelBounds(data));
+        if(lod===2)treeNames.push(name);
+      }
+    }
     for(const name of treeNames) {
       const bounds=[0,1,2].map(lod=>this.modelBounds.get(name.replace('lod2',`lod${lod}`))!);
       this.modelBounds.set(name.replace('lod2','lod0'),{radius:Math.max(...bounds.map(b=>b.radius)),bottom:Math.min(...bounds.map(b=>b.bottom)),top:Math.max(...bounds.map(b=>b.top))});
@@ -392,7 +403,7 @@ export class IslandRenderer {
       this.materials.set(model.name,this.impostors.groups.get(model.name)!);
     }
     const bakeModule=await createModule(impostorBakeShader,'Distant tree surface bake WGSL');
-    const bakePipeline=await this.device.createRenderPipelineAsync({label:'Bake distant tree surfaces',layout:sceneLayout,vertex:{module:bakeModule,entryPoint:'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:bakeModule,entryPoint:'fragmentMain',targets:[{format:'rgba16float'},{format:'rgba16float'}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil});
+    const bakePipeline=await this.device.createRenderPipelineAsync({label:'Bake distant tree surfaces',layout:sceneLayout,vertex:{module:bakeModule,entryPoint:'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:bakeModule,entryPoint:'fragmentMain',targets:[{format:'rgba8unorm'},{format:'rgba8unorm'}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil});
     await this.impostors.bake(48,bakePipeline,this.frameLayout,this.shadowTexture,this.materials,this.lightingUniform);
     this.assertActive();
     this.meshes.set('player-capsule',[this.mesh(capsuleGeometry())]);
@@ -437,7 +448,7 @@ export class IslandRenderer {
     this.device.queue.submit([encoder.finish()]); source.destroy(); this.textures.push(texture); return texture;
   }
   private async loadMaterials() {
-    const [terrain, terrainNormal, bark, barkNormal, oak, birch, grass, flat, ground, groundNormal, bush, palm, palmNormal, frond,wood,woodNormal,linen,linenNormal] = await Promise.all([
+    const [terrain, terrainNormal, bark, barkNormal, oak, birch, grass, flat, ground, groundNormal, bush, palm, palmNormal, frond,wood,woodNormal,linen,linenNormal,sprays] = await Promise.all([
       this.loadTexture('/textures/terrain-albedo.png', true, 2, 2), this.loadTexture('/textures/terrain-normal-roughness.png', false, 2, 2),
       this.loadTexture('/textures/bark-albedo.png', true, 2, 1), this.loadTexture('/textures/bark-normal-roughness.png', false, 2, 1),
       this.loadTexture('/textures/oak-foliage.png', true, 1, 1, true), this.loadTexture('/textures/birch-foliage.png', true, 1, 1, true),
@@ -448,6 +459,7 @@ export class IslandRenderer {
       this.loadTexture('/textures/palm-foliage.png', true, 1, 1, true),
       this.loadTexture('/textures/wall-wood-albedo.png',true),this.loadTexture('/textures/wall-wood-normal-roughness.png',false),
       this.loadTexture('/textures/linen-albedo.png',true),this.loadTexture('/textures/linen-normal-roughness.png',false),
+      this.loadTexture('/textures/sprays.png',true,3,2,true),
     ]);
     const sampler = this.device.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 4 });
     const add = (name: string, color: GPUTexture, normal: GPUTexture, tile: number[], flags: number[], tint = [1, 1, 1, 1]) => {
@@ -462,6 +474,12 @@ export class IslandRenderer {
     add('rock', terrain, terrainNormal, [3, 0, 1, 1], [3, 1, 0, 0]);
     add('oak-bark', bark, barkNormal, [0, 0, 1, 1], [1, 1, 0, 0]);
     add('birch-bark', bark, barkNormal, [1, 0, 1, 1], [1, 1, 0, 0]);
+    add('pine-bark',bark,barkNormal,[0,0,1,1],[1,.98,0,0],[.73,.54,.39,1]);
+    add('cedar-bark',bark,barkNormal,[0,0,1,1],[1,.95,0,0],[1.02,.52,.33,1]);
+    for(const kind of forestSpecies){
+      const traits=treeSpecies[kind],needles=traits.spray<=2;
+      add(kind+'-foliage',sprays,flat,[traits.spray,0,1,1],[2,1,needles?.41:.62,needles?.22:.32],[...traits.tint,1]);
+    }
     add('oak-foliage', oak, flat, [0, 0, 1, 1], [2, 1, .8, .42]);
     add('birch-foliage', birch, flat, [0, 0, 1, 1], [2, 1, 1, .42]);
     add('bush-foliage', bush, flat, [0, 0, 1, 1], [2, 1, 1.2, .42]);
@@ -544,7 +562,7 @@ export class IslandRenderer {
   }
   private renderInfo(prop:Prop,settings:QualitySettings,built=false):PropRenderInfo {
     const cached=this.propRenderInfo.get(prop);if(cached)return cached;
-    const tree=prop.kind==='oak'||prop.kind==='birch'||prop.kind==='palm';
+    const tree=isTreeKind(prop.kind);
     const definition=objectRegistry.get(prop.kind),structure=definition&&definition.family!=='tree'&&definition.family!=='rock';
     const wall=definition?.wall;
     const fixture=definition?.fixture;
@@ -656,7 +674,7 @@ export class IslandRenderer {
       // Candidate data is shared across material parts, LODs and distance bins.
       const groups=new Map<string,{meshes:Mesh[][];tree:boolean;view:GpuSceneryCandidate[];shadow:GpuSceneryCandidate[]}>();
       const add=(prop:Prop,id:string,chunk?:Resident)=>{
-        if((!natural||['rock','oak','birch','palm'].includes(prop.kind))&&(this.buildScene?.edits.get(id)?.removed||this.damaged.has(id)))return;
+        if((!natural||prop.kind==='rock'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(id)?.removed||this.damaged.has(id)))return;
         if(natural&&['grass','pebble','algae','bush'].includes(prop.kind)&&this.buildScene&&this.buildScene.groundDistance([prop.x,this.buildScene.terrain(prop.x,prop.z).height-.025,prop.z])>0)return;
         const info=this.renderInfo(prop,settings,!natural),key=`${prop.kind}/${prop.variant}/${prop.aperture??''}`;
         let group=groups.get(key);if(!group){group={meshes:info.meshes,tree:info.tree,view:[],shadow:[]};groups.set(key,group);}
@@ -879,7 +897,7 @@ export class IslandRenderer {
         let packed=this.farChunks.get(props);
         if(!packed) {
           packed=new Map();
-          for(const prop of props)if(!this.buildScene?.edits.get(naturalId(prop))?.removed&&!this.damaged.has(naturalId(prop)))if(prop.kind==='oak'||prop.kind==='birch'||prop.kind==='palm')for(const mesh of this.meshes.get(`${prop.kind}-${prop.variant}-lod3`)!) {
+          for(const prop of props)if(!this.buildScene?.edits.get(naturalId(prop))?.removed&&!this.damaged.has(naturalId(prop)))if(isTreeKind(prop.kind))for(const mesh of this.meshes.get(`${prop.kind}-${prop.variant}-lod3`)!) {
             let group=packed.get(mesh);if(!group){group={props:[],values:new Float32Array()};packed.set(mesh,group);}group.props.push(prop);
           }
           for(const group of packed.values()) {
@@ -937,7 +955,7 @@ export class IslandRenderer {
       if(Math.hypot(Math.max(d.x-camera.position[0],0,camera.position[0]-d.x-e),Math.max(d.z-camera.position[2],0,camera.position[2]-d.z-e))>1000)continue;
       for (const prop of chunk.placedProps ?? []) {
       if(['grass','pebble','algae','bush'].includes(prop.kind)&&this.buildScene&&this.buildScene.groundDistance([prop.x,this.buildScene.terrain(prop.x,prop.z).height-.025,prop.z])>0)continue;
-      if((prop.kind==='rock'||prop.kind==='oak'||prop.kind==='birch'||prop.kind==='palm')&&(this.buildScene?.edits.get(naturalId(prop))?.removed||this.damaged.has(naturalId(prop))))continue;
+      if((prop.kind==='rock'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(naturalId(prop))?.removed||this.damaged.has(naturalId(prop))))continue;
       const distance = Math.hypot(prop.x - camera.position[0], prop.z - camera.position[2]);
       if(distance>1000)continue;
       const info=this.renderInfo(prop,settings),{tree,radius,range,boundaries}=info;
@@ -1033,7 +1051,7 @@ export class IslandRenderer {
     const staticKey=geometryKey+'/'+distant.key;
     const staticChanged=!this.cacheStaticShadows||staticKey!==this.staticShadowSignature;
     this.staticShadowSignature=staticKey;
-    const staticCaster=(batch:{mesh:Mesh})=>batch.mesh.material==='oak-bark'||batch.mesh.material==='birch-bark'||batch.mesh.material==='rock'||batch.mesh.material.startsWith('wall-')||batch.mesh.material.startsWith('wood-')||['deck-cedar','brass','canvas-blue','binding','torch-wood','torch-head','linen','iron','brick','ember'].includes(batch.mesh.material);
+    const staticCaster=(batch:{mesh:Mesh})=>batch.mesh.material.endsWith('-bark')&&batch.mesh.material!=='palm-bark'||batch.mesh.material==='rock'||batch.mesh.material.startsWith('wall-')||batch.mesh.material.startsWith('wood-')||['deck-cedar','brass','canvas-blue','binding','torch-wood','torch-head','linen','iron','brick','ember'].includes(batch.mesh.material);
     if(staticChanged||this.gpuProfiler?.sampling) {
       const pass=encoder.beginRenderPass({label:'Static sun casters',timestampWrites:this.gpuProfiler?.pass(0),colorAttachments:[],depthStencilAttachment:{view:this.staticShadowTexture.createView(),depthClearValue:1,depthLoadOp:staticChanged?'clear':'load',depthStoreOp:'store'}});
       if(staticChanged) {

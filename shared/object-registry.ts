@@ -1,3 +1,4 @@
+import {forestVariants} from './species';
 import {partsFor} from './joinery';
 import {toolIds,toolSpecs,type ToolId} from './tools';
 import type {Prop} from './world';
@@ -31,7 +32,7 @@ export interface ObjectDefinition {
 }
 const definitions:ObjectDefinition[]=[
   {id:'rock',label:'Rock',family:'rock',icon:'rock',variants:[1.25,2.7].flatMap(scale=>Array.from({length:12},(_,model)=>({kind:'rock',model,scale})))},
-  {id:'tree',label:'Tree',family:'tree',icon:'tree',variants:[...(['oak','birch']as const).flatMap(kind=>Array.from({length:6},(_,model)=>({kind,model,scale:1}))),...Array.from({length:3},(_,model)=>({kind:'palm' as const,model,scale:1}))]},
+  {id:'tree',label:'Tree',family:'tree',icon:'tree',variants:[...(['oak','birch']as const).flatMap(kind=>Array.from({length:6},(_,model)=>({kind,model,scale:1}))),...Array.from({length:3},(_,model)=>({kind:'palm' as const,model,scale:1})),...forestVariants]},
   {id:'wall-wood',label:'Wood wall',family:'wall',icon:'wood',variants:[{kind:'wall-wood',model:0,scale:1}],wall:{width:3,height:2.5,depth:.22}},
   {id:'wall-stone',label:'Stone wall',family:'wall',icon:'stone',variants:[{kind:'wall-stone',model:0,scale:1}],wall:{width:3,height:2.5,depth:.32}},
   {id:'torch',label:'Torch',family:'fixture',icon:'torch',variants:[{kind:'torch',model:0,scale:1}],fixture:{radius:.14,height:1.65},light:{height:1.83,radius:18,color:[1,.42,.10],power:70}},
