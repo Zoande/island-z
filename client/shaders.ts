@@ -1,3 +1,4 @@
+import {terrainSurface} from './terrain-surface';
 import {cloudLayer} from './clouds';
 import {lodShader} from './lod';
 export const common = /* wgsl */`
@@ -197,6 +198,7 @@ fn transform(v: Vertex) -> Interpolated {
   if(!lodVisible(v.clip.xy,v.fade)){discard;}
   if(material.flags.w>0.0){let texel=textureSampleGrad(albedo,materialSampler,v.uv,i32(material.tile.x),dx,dy);if(texel.a<material.flags.w){discard;}}
 }
+${terrainSurface}
 fn shadow(position: vec3f, normal: vec3f) -> f32 {
   if(frame.settings.x<.5){return 1.0;}
   // Work in metres per texel on both cascades. The slope bias is applied by
@@ -256,34 +258,10 @@ fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, 
   var normal = normalize(v.normal); if (!front) { normal = -normal; }
   var base = vec4f(0.0); var details = vec4f(0.5, 0.5, 1.0, 0.9);
   if (${compact?'false':'material.flags.x < 0.5'}) {
-    let blend = pow(abs(normal), vec3f(5.0)); let axes = blend / max(blend.x + blend.y + blend.z, 0.001);
-    let weights = max(v.weights, vec4f(0.0)); let extra = max(v.extraWeights, vec4f(0.0));
-    let total = max(dot(weights + extra, vec4f(1.0)), 0.001);
-    let dx = worldDx; let dy = worldDy;
-    details = vec4f(0.0);
-    for (var i = 0u; i < 8u; i++) {
-      var weight = 0.0;
-      if (i < 4u) { weight = weights[i] / total; } else { weight = extra[i - 4u] / total; }
-      if (weight < 0.003) { continue; }
-      var scale = select(0.125, 0.0625, i == 3u);
-      if (i == 5u) { scale = 0.65; }
-      var a=vec4f(0.0); var b=vec4f(0.0); var c=vec4f(0.0); var nr: vec4f;
-      if (i < 4u) {
-        if(axes.x>0.00001){a = textureSampleGrad(albedo, materialSampler, v.world.zy * scale, i32(i), dx.zy * scale, dy.zy * scale);}
-        if(axes.y>0.00001){b = textureSampleGrad(albedo, materialSampler, v.world.xz * scale, i32(i), dx.xz * scale, dy.xz * scale);}
-        if(axes.z>0.00001){c = textureSampleGrad(albedo, materialSampler, v.world.xy * scale, i32(i), dx.xy * scale, dy.xy * scale);}
-        nr = textureSampleGrad(normalRoughness, materialSampler, v.world.xz * scale, i32(i), dx.xz * scale, dy.xz * scale);
-      } else {
-        if(axes.x>0.00001){a = textureSampleGrad(groundAlbedo, materialSampler, v.world.zy * scale, i32(i - 4u), dx.zy * scale, dy.zy * scale);}
-        if(axes.y>0.00001){b = textureSampleGrad(groundAlbedo, materialSampler, v.world.xz * scale, i32(i - 4u), dx.xz * scale, dy.xz * scale);}
-        if(axes.z>0.00001){c = textureSampleGrad(groundAlbedo, materialSampler, v.world.xy * scale, i32(i - 4u), dx.xy * scale, dy.xy * scale);}
-        nr = textureSampleGrad(groundNormal, materialSampler, v.world.xz * scale, i32(i - 4u), dx.xz * scale, dy.xz * scale);
-      }
-      base += (a * axes.x + b * axes.y + c * axes.z) * weight;
-      details += nr * weight;
-    }
-    // Broad coherent variation suppresses the repeated texture impression at a distance.
-    base = vec4f(base.rgb * (0.93 + 0.07 * sin(v.world.x * 0.03 + sin(v.world.z * 0.02))), base.a);
+    let terrain=landSurface(v.world,normal,v.weights,v.extraWeights,worldDx,worldDy);
+    base=vec4f(terrain.color,1.0);
+    details=vec4f(.5,.5,1.0,terrain.roughness);
+    normal=normalize(normal+terrain.bump-normal*dot(normal,terrain.bump));
   } else {
     base = textureSampleGrad(albedo, materialSampler, v.uv, i32(material.tile.x),uvDx,uvDy);
     if (base.a < material.flags.w) { discard; }
@@ -322,14 +300,19 @@ fn pbr(base: vec3f, roughness: f32, n: vec3f, position: vec3f, visibility: f32, 
   }
   if (base.a < material.flags.w) { discard; }
   if (material.flags.w > 0.0) { base = vec4f(base.rgb / max(base.a, 0.001), base.a); }
-  if (${compact?'false':'material.flags.x < .5'}) {
-    let wetSand = v.weights.x * (1.0-smoothstep(.3,1.8,v.world.y));
-    base = vec4f(base.rgb * (1.0-wetSand*.30),base.a);
-    details.a = mix(details.a,.52,wetSand);
+  if (material.flags.x>0.5) {
+    if(material.flags.x==4.0){
+      // A tuft has a common soft normal on both sides. Shade its roots and
+      // let the tips catch warm light without flipping to black from behind.
+      normal=normalize(vec3f(normal.x,abs(normal.y)+.42,normal.z));
+      let glow=1.0-clamp(v.uv.y,0.0,1.0);
+      base=vec4f(base.rgb*mix(vec3f(.56,.61,.48),vec3f(1.17,1.08,.89),glow),base.a);
+    }else{
+      let tangent = normalize(select(cross(vec3f(0.0, 1.0, 0.0), normal), cross(vec3f(1.0, 0.0, 0.0), normal), abs(normal.y) > 0.95));
+      let bitangent = cross(normal, tangent);
+      normal = normalize(normal + tangent * (details.x * 2.0 - 1.0) * 0.22 + bitangent * (details.y * 2.0 - 1.0) * 0.22);
+    }
   }
-  let tangent = normalize(select(cross(vec3f(0.0, 1.0, 0.0), normal), cross(vec3f(1.0, 0.0, 0.0), normal), abs(normal.y) > 0.95));
-  let bitangent = cross(normal, tangent);
-  normal = normalize(normal + tangent * (details.x * 2.0 - 1.0) * 0.22 + bitangent * (details.y * 2.0 - 1.0) * 0.22);
   let leaf = select(0.0, 1.0, material.flags.x == 2.0 || material.flags.x == 4.0);
   var visibility=1.0;
   // A backlit surface has zero direct sunlight; its shadow lookup cannot affect the result.
