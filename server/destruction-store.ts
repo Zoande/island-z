@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {BuildStore} from './build-store';
 import {materialNear,pointInSolid} from '../shared/solid-contact';
 import {GeometryJobs} from './geometry-jobs';
-import {solidCells,treeSolidAssets,brushSeed,DESTRUCTION,recordFor,actionBrush,openingBrush,destructionRule,validAction,worldPoint,localPoint,volumeRay,isTree,type SolidRecord,type WorldAction,type WorldPatch,type ActionResult} from '../shared/destruction';
+import {toolMode,solidCells,treeSolidAssets,brushSeed,DESTRUCTION,recordFor,actionBrush,openingBrush,destructionRule,validAction,worldPoint,localPoint,volumeRay,isTree,type SolidRecord,type WorldAction,type WorldPatch,type ActionResult} from '../shared/destruction';
 import {SparseVolume,emptyVolume,sourceDistance,type VolumeState} from '../shared/volume';
 import {objectDefinition,buildCell,type BuildObject} from '../shared/object-registry';
 import type {Point3} from '../shared/rocks';
@@ -69,8 +69,8 @@ export class DestructionStore {
     const reaim=a.action==='cut'&&a.tool&&!old?.fall&&(old?.revision??0)>a.targetRevision;
     if(this.antiCheatEnabled&&!reaim&&solid.prop.kind!=='terrain'&&(old?.revision??0)!==a.targetRevision)return fail('revision','Target changed · aim again');const rule=destructionRule(solid.prop);if(!rule)return fail('target','This object cannot be destroyed');
     if(a.action==='fill'&&solid.prop.kind!=='terrain')return fail('target','Aim at an excavated surface to backfill');
-    if(a.action==='repair'&&(!solid.object||!rule.repairable||old?.fall))return fail('repair','Only surviving built walls, floors, and roofs can be repaired');
-    if(a.action==='dismantle'&&rule.mode!=='whole'||a.action==='cut'&&rule.mode==='whole')return fail('mode','Wrong action for this object');
+    if(a.action==='repair'&&(!solid.object||!rule.repairable||old?.fall))return fail('repair','Aim at a surviving structure or piece of furniture');
+    if(a.action==='dismantle'&&toolMode(solid.prop,a.tool)!=='whole'||a.action==='cut'&&toolMode(solid.prop,a.tool)==='whole')return fail('mode','Wrong action for this object');
     const patch:WorldPatch={revision:this.revision+1,actionId:a.requestId,solids:[],removedBuilds:[],leveling:[],openings:[]};let record=old??solid.record??recordFor(solid.id,solid.prop,scene.rocks,solid.object);let prepareTerrain:(()=>Promise<boolean>)|undefined;
     if(a.action==='dismantle'){
       record={...record,removed:true,revision:record.revision+1};patch.solids.push(record);patch.removedBuilds.push(record.id);

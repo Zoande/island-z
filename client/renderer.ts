@@ -1,9 +1,10 @@
+import {kitGeometry} from './joinery-geometry';
 import {WorkEffects,chipLimit} from './work-effects';
 import {toolGeometry,chipGeometry} from './tool-geometry';
 import type {Resource} from '../shared/inventory';
 import {SoftwarePresent} from './software-present';
 import {capsuleGeometry,crouchGeometry,crawlGeometry} from './player-geometry';
-import {naturalId,quaternion,worldPoint,destructionRule,sameSolidVolume,type SolidRecord} from '../shared/destruction';
+import {naturalId,quaternion,worldPoint,toolMode,carvedSurface,sameSolidVolume,type SolidRecord} from '../shared/destruction';
 import {isTimber,timberRegions} from '../shared/timber';
 import {stemSkin,survivingFoliage} from './damaged-foliage';
 import {headBlur,HeadInjuryPerception} from './head-injury';
@@ -27,7 +28,7 @@ import { loadGLB } from './glb';
 import { sceneShader,minedSceneShader,sceneryShader,predictedSceneryShader,impostorBakeShader, skyShader, waterShader, postShader,buildPreviewShader } from './shaders';
 import {wallGeometry} from './wall-geometry';
 import {torchGeometry} from './torch-geometry';
-import {mergeGeometry,slabGeometry,wallTorchGeometry,campfireFlames,craftingDeskGeometry} from './catalogue-geometry';
+import {mergeGeometry,slabGeometry,wallTorchGeometry,campfireFlames} from './catalogue-geometry';
 import {daylightLighting,shadowDirection} from '../shared/daylight';
 import {LIGHTING_FLOATS,packLighting} from './lighting';
 import {objectRegistry} from '../shared/object-registry';
@@ -352,7 +353,10 @@ export class IslandRenderer {
     for(const definition of objectRegistry.values()){
       if(definition.wall&&definition.asset!=='blender')for(const opening of [undefined,'door','window']as const){const stem=`${definition.id}${opening?'-'+opening:''}-0-lod0`,data=[wallGeometry(definition.id,opening)];this.meshes.set(stem,data.map(d=>this.mesh(d)));this.modelBounds.set(stem,modelBounds(data));}
       if(definition.slab){const data=slabGeometry(definition.id);this.meshes.set(`${definition.id}-0-lod0`,data.map(d=>this.mesh(d)));this.modelBounds.set(`${definition.id}-0-lod0`,modelBounds(data));}
-      if(definition.id==='crafting-desk'){const data=craftingDeskGeometry();this.meshes.set('crafting-desk-0-lod0',data.map(d=>this.mesh(d)));this.modelBounds.set('crafting-desk-0-lod0',modelBounds(data));}
+      if(definition.family==='furniture'){
+        const data=mergeGeometry(kitGeometry(definition.id)),id=definition.id+'-0-lod0';
+        this.meshes.set(id,data.map(d=>this.mesh(d)));this.modelBounds.set(id,modelBounds(data));
+      }
     }
     this.meshes.set('torch-0-lod0',torchGeometry().map(data=>this.mesh(data)));
     this.meshes.set('torch-wall-0-lod0',wallTorchGeometry().map(data=>this.mesh(data)));
@@ -449,6 +453,10 @@ export class IslandRenderer {
     add('algae',grass,flat,[0,0,1,1],[4,1,1.1,.36],[.42,.70,.34,1]);
     add('wood-interior',wood,woodNormal,[0,0,1,1],[1,1,0,0],[1.05,.78,.51,1]);
     add('wall-wood',wood,woodNormal,[0,0,1,1],[1,1,0,0],[.90,.87,.80,1]);
+    add('wood-honey',wood,woodNormal,[0,0,1,1],[1,.84,0,0],[1.22,.91,.61,1]);
+    add('wood-oiled',wood,woodNormal,[0,0,1,1],[1,.76,0,0],[.54,.34,.23,1]);
+    add('canvas-blue',linen,linenNormal,[0,0,1,1],[1,.94,0,0],[.15,.39,.45,1]);
+    add('brass',terrain,terrainNormal,[3,0,1,1],[3,.41,0,0],[.97,.49,.136,1]);
     add('wall-stone',terrain,terrainNormal,[3,0,1,1],[3,1,0,0],[.86,.89,.90,1]);
     add('torch-wood',wood,woodNormal,[0,0,1,1],[1,1,0,0],[.52,.40,.28,1]);
     add('torch-head',terrain,terrainNormal,[3,0,1,1],[3,.7,0,0],[.20,.14,.10,1]);
@@ -550,7 +558,7 @@ export class IslandRenderer {
     if(deferred)return;
     const previous=this.damaged.get(record.id);
     if(!additional.length&&!previous?.prediction&&!record.removed)return;
-    const wood=isTimber(record.source),regions=wood?additional:mergeVolumeRegions(additional);
+    const wood=isTimber(record.source),regions=wood||carvedSurface(record)?additional:mergeVolumeRegions(additional);
     const signature=JSON.stringify([record.revision,regions,geometry?.length]);
     if(previous?.prediction?.signature===signature&&sameSolidVolume(previous.record,record)){previous.record=record;return;}
     const start=performance.now(),base=previous?.prediction?previous.prediction.base:previous;
@@ -581,14 +589,17 @@ export class IslandRenderer {
    * predictions stay visible while the accepted full mesh is rebuilt. */
   reconcileDamagedPrediction(record:SolidRecord){const d=this.damaged.get(record.id);if(!d?.prediction||sameSolidVolume(d.record,record)&&d.record.opening===record.opening&&!!d.record.removed===!!record.removed)return;const base=d.prediction.base;this.disposeDamage(d,false);if(base)this.damaged.set(record.id,base);else this.damaged.delete(record.id);this.damageGeometryRevision++;this.scenerySignature='';}
   setDamagedMesh(record:SolidRecord,geometry:VolumeMesh[],geometryLods:VolumeMesh[][]=[]){
-    this.removeDamagedMesh(record.id);const owns=destructionRule(record.prop)?.mode!=='whole';
-    const clip=isTimber(record.source)?this.cutGroup(timberRegions(record.source,record.volume)):undefined;
-    const meshes=owns?[...(clip?this.timberSkin(record,0,clip.group):[]),...geometry.map(g=>this.mesh(g))]:
+    this.removeDamagedMesh(record.id);const owns=toolMode(record.prop,'hatchet')!=='whole';
+    const timber=isTimber(record.source);
+    const clip=timber||carvedSurface(record)?this.cutGroup(timberRegions(record.source,record.volume)):undefined;
+    const kit=clip&&!timber?(this.meshes.get(`${record.prop.kind}${record.prop.aperture?'-'+record.prop.aperture:''}-${record.prop.variant}-lod0`)??[])
+      .map(m=>({...m,borrowed:true,clipGroup:clip.group})):[];
+    const meshes=owns?[...(clip&&timber?this.timberSkin(record,0,clip.group):kit),...geometry.map(g=>this.mesh(g))]:
       this.meshes.get(`${record.prop.kind}-${record.prop.variant}-lod0`)??[];
-    const lods=owns?geometryLods.map((level,i)=>[...(clip?this.timberSkin(record,Math.min(i+1,2),clip.group):[]),...level.map(g=>this.mesh(g))]):[];
+    const lods=owns&&(!clip||timber)?geometryLods.map((level,i)=>[...(clip?this.timberSkin(record,Math.min(i+1,2),clip.group):[]),...level.map(g=>this.mesh(g))]):[];
     // Near trees can leave the close range without another geometry job.
     // Reuse the same small cut patch with coarser borrowed canopy meshes.
-    if(clip&&!lods.length)for(const level of [1,2]){
+    if(clip&&timber&&!lods.length)for(const level of [1,2]){
       lods.push([...this.timberSkin(record,level,clip.group),...meshes.slice(meshes.length-geometry.length).map(m=>({...m,borrowed:true}))]);
     }
     this.damaged.set(record.id,{record,owns,meshes,lods,skinBuffer:clip?.buffer,
@@ -926,7 +937,7 @@ export class IslandRenderer {
     const drawMines=(pass:GPURenderPassEncoder,shadow:boolean)=>{pass.setPipeline(shadow?this.shadowPipeline:this.scenePipeline);for(const d of mines){const p=d.record.prop;if(Math.hypot(p.x-camera.position[0],p.z-camera.position[2])>this.distance+2)continue;for(const mesh of d.meshes)draw(pass,mesh,d.terrainInstance!);}};
     const staticChanged=!this.cacheStaticShadows||scenerySignature!==this.staticShadowSignature;
     this.staticShadowSignature=scenerySignature;
-    const staticCaster=(batch:{mesh:Mesh})=>batch.mesh.material==='oak-bark'||batch.mesh.material==='birch-bark'||batch.mesh.material==='rock'||batch.mesh.material.startsWith('wall-')||['torch-wood','torch-head','linen','iron','brick','ember'].includes(batch.mesh.material);
+    const staticCaster=(batch:{mesh:Mesh})=>batch.mesh.material==='oak-bark'||batch.mesh.material==='birch-bark'||batch.mesh.material==='rock'||batch.mesh.material.startsWith('wall-')||batch.mesh.material.startsWith('wood-')||['brass','canvas-blue','binding','torch-wood','torch-head','linen','iron','brick','ember'].includes(batch.mesh.material);
     if(staticChanged||this.gpuProfiler?.sampling) {
       const pass=encoder.beginRenderPass({label:'Static sun casters',timestampWrites:this.gpuProfiler?.pass(0),colorAttachments:[],depthStencilAttachment:{view:this.staticShadowTexture.createView(),depthClearValue:1,depthLoadOp:staticChanged?'clear':'load',depthStoreOp:'store'}});
       if(staticChanged) {

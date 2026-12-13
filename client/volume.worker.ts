@@ -15,7 +15,7 @@ self.onmessage=(event:MessageEvent<VolumeJob>)=>{
       const start=performance.now(),wood=job.task==='mesh'&&isTimber(job.source);
       // The tree skin stays resident on the GPU. Only contour the blocks
       // actually touched. This path never fetches a whole-tree template.
-      const result=wood?{
+      const result=wood||job.localized?{
         id:job.id,task:job.task,milliseconds:0,result:job.warm?[]:
           timberRegions(job.source,job.state).flatMap(bounds=>meshVolumeRegion(job.source,job.state,bounds))
       }:runVolumeJob(job);

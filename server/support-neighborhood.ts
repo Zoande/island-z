@@ -53,7 +53,15 @@ export async function supportNeighborhood(scene:BuildScene,changed:SolidRecord[]
     if(r.prop.kind==='terrain'){
       // Recovered work may reference any corner of a multi-cell stamp.
       frontier.push(extent([r.prop.x+.5,r.prop.y+.5,r.prop.z+.5],1.8));
-    }else add(r,true);
+    }else{
+      add(r,true);
+      // A full removal can leave orphaned floor grades behind. Include
+      // nearby placed floors, without scanning distant scenery for each hit.
+      if(r.removed)for(const s of scene.placed.query(r.prop.x,r.prop.z,10)){
+        if(!s.prop.kind.startsWith('floor-')||Math.hypot(s.prop.x-r.prop.x,s.prop.z-r.prop.z)>10)continue;
+        add(scene.edits.get(s.id)??recordFor(s.id,s.prop,scene.rocks,s.object),true);
+      }
+    }
   }
   const sources=new Map<string,SolidRecord>();
   const visit=(s:BuildSolid,area:Bounds,follow:boolean)=>{

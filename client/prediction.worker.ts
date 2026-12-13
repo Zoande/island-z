@@ -2,7 +2,7 @@ import {isTimber,timberRegions} from '../shared/timber';
 import {SparseVolume,meshVolumeRegion,mergeVolumeRegions,brushRegion,solidSource} from '../shared/volume';
 import type {VolumeRegion,EditBrush} from '../shared/volume';
 import {shadeTerrainMeshes} from '../shared/terrain-volume';
-import type {SolidRecord,WorldAction} from '../shared/destruction';
+import {carvedSurface,type SolidRecord,type WorldAction} from '../shared/destruction';
 
 interface Job {
   record:SolidRecord;
@@ -34,7 +34,7 @@ function run(){
       }
     }
     const edited=performance.now(),wood=isTimber(next.source);
-    const regions=wood?timberRegions(next.source,next.volume):
+    const regions=wood||carvedSurface(next)?timberRegions(next.source,next.volume):
       requestedRegions??mergeVolumeRegions(strokes.flatMap(s=>s.brush?[brushRegion(s.brush)]:[]));
     // A broad axe strike can display a 50 mm draft until the fine contour
     // arrives. Sampling is on the same integer lattice. Never downsample the

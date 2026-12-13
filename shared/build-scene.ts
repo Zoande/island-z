@@ -11,7 +11,7 @@ import {SpatialIndex} from './spatial-index';
 import {boxColliders} from './build-parts';
 import type {CollisionBox} from './volume-collision';
 import {worldPoint,quaternion} from './destruction';
-import {naturalId,volumeRay,recordFor,treeSolidAssets,isTree,type SolidRecord,destructionRule} from './destruction';
+import {naturalId,toolMode,volumeRay,recordFor,treeSolidAssets,isTree,type SolidRecord,destructionRule} from './destruction';
 import {SparseVolume} from './volume';
 import {terrainId,terrainRecord} from './terrain-volume';
 import {FLOOR_MAX_GRADE_DEPTH,floorFootprintContains,floorPlaneHeight} from './build-terrain';
@@ -152,7 +152,7 @@ export class BuildScene {
   raycast(eye:Point3,direction:Point3,limit=BUILD_REACH,repair=false,volumetric=false):BuildHit|null {
     let distance=limit+1,closest:BuildSolid|undefined;
     for(const solid of this.nearby(eye[0]+direction[0]*limit/2,eye[2]+direction[2]*limit/2,limit/2+1)) {
-      let record=this.edits.get(solid.id);if(record?.removed)continue;if(!record&&volumetric&&destructionRule(solid.prop)?.mode==='voxel'){record=this.solidSources.get(solid);if(!record){record=recordFor(solid.id,solid.prop,this.rocks,solid.object);this.solidSources.set(solid,record);}}const hit=record?volumeRay(record,eye,direction,limit,repair&&!!solid.object&&!!destructionRule(record.prop)?.repairable)?.distance??null:solidRay(solid,eye,direction,limit);if(hit!==null&&hit<distance){distance=hit;closest={...solid,record};}
+      let record=this.edits.get(solid.id);if(record?.removed)continue;if(!record&&volumetric&&toolMode(solid.prop,'hatchet')==='voxel'){record=this.solidSources.get(solid);if(!record){record=recordFor(solid.id,solid.prop,this.rocks,solid.object);this.solidSources.set(solid,record);}}const hit=record?volumeRay(record,eye,direction,limit,repair&&!!solid.object&&!!destructionRule(record.prop)?.repairable)?.distance??null:solidRay(solid,eye,direction,limit);if(hit!==null&&hit<distance){distance=hit;closest={...solid,record};}
     }
     for(const record of this.edits.values())if(record.fragmentOf&&!record.removed){const hit=volumeRay(record,eye,direction,limit);if(hit&&hit.distance<distance){distance=hit.distance;closest={...this.solid(record.prop,record.id),record};}}
     const terrainDistance=(t:number)=>this.groundDistance([eye[0]+direction[0]*t,eye[1]+direction[1]*t,eye[2]+direction[2]*t]);

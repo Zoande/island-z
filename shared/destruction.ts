@@ -1,3 +1,4 @@
+import {kitSource} from './joinery';
 import {groundBrush,workTool,type WorkTool} from './tools';
 import {objectDefinition,objectRegistry,buildCell,type BuildObject} from './object-registry';
 import {orientation,rotate} from './placement';
@@ -45,6 +46,15 @@ const naturalIds=new WeakMap<Prop,{kind:Prop['kind'];x:number;z:number;id:string
 export function naturalId(p:Prop){const cached=naturalIds.get(p);if(cached&&cached.kind===p.kind&&cached.x===p.x&&cached.z===p.z)return cached.id;const id=`natural:${p.kind}:${p.x.toFixed(8)}:${p.z.toFixed(8)}`;naturalIds.set(p,{kind:p.kind,x:p.x,z:p.z,id});return id;}
 export const isTree=(p:Prop)=>p.kind==='oak'||p.kind==='birch'||p.kind==='palm';
 export function destructionRule(p:Prop){return p.kind==='terrain'?{mode:'voxel' as const,hardness:1,repairable:false}:isTree(p)?objectDefinition('tree').destruction!:objectRegistry.get(p.kind)?.destruction;}
+// Hands dismantle a kit in one action. Work tools cut through individual
+// parts. The hand action remains usable after a partial cut or repair.
+export function toolMode(p:Prop,tool?:WorkTool){
+  const family=objectRegistry.get(p.kind)?.family;
+  return tool&&tool!=='hands'&&(family==='furniture'||family==='floor')?'voxel':destructionRule(p)?.mode;
+}
+export function carvedSurface(r:SolidRecord){
+  return !r.volume.mask&&!r.volume.clips?.length&&!!r.object&&toolMode(r.prop,'hatchet')==='voxel'&&!isTree(r.prop)&&r.prop.kind!=='rock';
+}
 export function quaternion(r:Pick<SolidRecord,'prop'|'pose'>):[number,number,number,number]{return r.pose?.rotation??orientation(r.prop.normal??[0,1,0],r.prop.rotation);}
 export function localPoint(r:Pick<SolidRecord,'prop'|'pose'>,p:Point3):Point3{const q=quaternion(r),o=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z],v=rotate(p.map((n,i)=>(n-o[i])/r.prop.scale)as Point3,[-q[0],-q[1],-q[2],q[3]]);return v;}
 export function worldPoint(r:Pick<SolidRecord,'prop'|'pose'>,p:Point3):Point3{const v=rotate(p.map(n=>n*r.prop.scale)as Point3,quaternion(r)),o=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];return v.map((n,i)=>n+o[i])as Point3;}
@@ -66,6 +76,7 @@ export function localDirection(r:Pick<SolidRecord,'prop'|'pose'>,p:Point3):Point
 // fracture planes. Computing it once per world also keeps aim queries cheap.
 const rockSources=new WeakMap<Point3[],SolidSource>();
 export function sourceFor(prop:Prop,rocks:Point3[][]):SolidSource {
+  const kit=kitSource(prop.kind);if(kit)return kit;
   const d=objectRegistry.get(prop.kind),w=d?.wall,s=d?.slab;
   if(w){if(prop.kind==='wall-log'){const primitives:SolidPrimitive[]=[{type:'box',center:[0,w.height/2,0],half:[w.width/2,w.height/2,.02],material:'oak-bark'}];for(let y=.12;y<w.height;y+=.24)primitives.push({type:'cylinder',a:[-1.5,y,0],b:[1.5,y,0],r0:.15,r1:.15,material:'oak-bark'});return solidSource(primitives);}return solidSource([{type:'box',center:[0,w.height/2,0],half:[w.width/2,w.height/2,w.depth/2],material:d.material??prop.kind}]);}
   if(s)return solidSource([{type:'box',center:[0,s.height/2,0],half:[s.width/2,s.height/2,s.depth/2],material:d!.material!}]);
