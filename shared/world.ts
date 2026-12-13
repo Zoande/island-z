@@ -1,4 +1,4 @@
-import {vaults,galleryMaterials,galleryDebris} from './vaults';
+import {vaults,waterfallBeds,galleryMaterials,galleryDebris} from './vaults';
 import {CLASSIC_GENERATOR_VERSION,type WorldConfig} from './config';
 import {treeSpecies,isForestSpecies,type TreeKind} from './species';
 import {habitat,forestTree,landingGrove} from './ecology';
@@ -44,6 +44,7 @@ export class WorldGenerator {
     this.beds=this.relief?vaults(this.relief.cove):[];
     this.water = new WaterNetwork(this.seed, config.islandSizeMeters, (x,z)=>this.terrainHeight(x,z), (x,z)=>this.coastDistance(x,z),this.relief?.cove);
     if(this.relief&&this.relief.cove.scale>.70){
+      if(this.water.spring)this.beds.push(...waterfallBeds(this.water.spring,this.relief.cove.scale));
       const [lx,lz]=this.relief.landing;
       for(const [u,v,kind,variant,scale,rotation] of landingGrove){
         const x=lx+u,z=lz+v,key=Math.floor(x/11)+':'+Math.floor(z/11);

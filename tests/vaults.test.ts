@@ -48,7 +48,7 @@ describe('Keyhole Arch and Echo Grotto',()=>{
     },20000);
   it('preserves one solid per bed, at the same elevation through all terrain levels',()=>{
     const world=new WorldGenerator({seed:'island-z',islandSizeMeters:4096});
-    const {x,z}=world.relief!.cove,expected=world.strata(x-100,z-250,300);
+    const {x,z}=world.relief!.cove,expected=world.strata(x-100,z-310,340);
     expect(expected.length).toBeGreaterThan(30);
     expect(new Set(expected.map(naturalId)).size).toBe(expected.length);
     for(const level of [0,2,3,4]){
@@ -62,7 +62,7 @@ describe('Keyhole Arch and Echo Grotto',()=>{
       expect(props.sort((a,b)=>a.x-b.x)).toEqual([...expected].sort((a,b)=>a.x-b.x));
     }
     const scene=new BuildScene(world);
-    expect(scene.naturalAt(x,z-160,140).filter(o=>isBed(o.prop)).map(o=>o.prop)
+    expect(scene.naturalAt(x,z-180,182).filter(o=>isBed(o.prop)).map(o=>o.prop)
       .sort((a,b)=>a.x-b.x)).toEqual([...expected].sort((a,b)=>a.x-b.x));
   },20000);
   it('keeps roofed soil on gravel and rock and the vegetation in the entrance light',()=>{
