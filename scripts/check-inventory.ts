@@ -135,6 +135,17 @@ try{
  const stationRecipe=page.locator('[data-craft="wall-log"]');assert(await stationRecipe.getAttribute('aria-disabled')==='true','Desk recipes should be visible but unavailable without a station.');
  assert((await stationRecipe.locator('xpath=..').innerText()).includes('Requires a crafting desk.'),'Unavailable desk recipes should explain the required station.');
  await page.screenshot({path:'artifacts/inventory-craft.png'});
+ const search=page.getByRole('searchbox'),group=page.getByLabel('Recipe category'),onlyAvailable=page.getByRole('button',{name:'Can craft'});
+ await search.fill('StOnE  pick');
+ assert(await page.locator('.recipe-card').count()===1&&await page.locator('[data-craft="pickaxe"]').isVisible(),'Recipe search should match a mix of name and ingredient terms.');
+ await page.evaluate(()=>{const s=window.__inventory.state;window.__inventory.state={...s,revision:s.revision+1};});
+ assert(await search.evaluate(el=>document.activeElement===el)&&await search.inputValue()==='StOnE  pick','A server revision must preserve recipe search and input focus.');
+ await search.fill('');await group.selectOption('Furniture');
+ assert(await page.locator('[data-craft="sea-chest"]').count()===1&&await page.locator('[data-craft="chair"]').count()===1&&await page.locator('[data-craft="torch"]').count()===0,'Furniture filter should cover hand and desk pieces.');
+ await onlyAvailable.click();
+ assert(await page.locator('[data-craft="sea-chest"]').count()===1&&await page.locator('[data-craft="chair"]').count()===0&&await page.locator('[data-craft][aria-disabled="true"]').count()===0,'Can craft should only show affordable, accessible recipes.');
+ await search.fill('sand');await page.locator('.recipe-reset').click();
+ assert(await group.inputValue()===''&&await onlyAvailable.getAttribute('aria-pressed')==='false'&&await search.inputValue()===''&&await stationRecipe.count()===1,'Clearing a combined filter should restore all recipes.');
  await stationRecipe.focus();await page.waitForFunction(()=>!document.querySelector<HTMLElement>('.game-tooltip')!.hidden&&document.querySelector<HTMLElement>('.game-tooltip')!.textContent!.includes('crafting desk'));
  assert((await page.locator('.game-tooltip').innerText()).includes('crafting desk'),'Keyboard focus should expose the station requirement tooltip.');
  await page.locator('[data-craft="torch"]').focus();
@@ -218,6 +229,7 @@ try{
  assert(await page.evaluate(()=>window.__inventory.state.slots[1]?.item)==='pickaxe','Tool did not transfer to a free pack slot.');
  await page.keyboard.press('Escape');
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>window.__inventory.ui.open('desk-mobile'));
+ await page.screenshot({path:'artifacts/inventory-mobile.png',animations:'disabled'});
  const mobile=await page.evaluate(()=>{const dialog=document.querySelector<HTMLElement>('.inventory-window')!.getBoundingClientRect(),slots=[...document.querySelectorAll<HTMLElement>('.inventory-slot')].map(el=>el.getBoundingClientRect()),grid=document.querySelector<HTMLElement>('.recipe-grid')!;return {dialog:{left:dialog.left,right:dialog.right,top:dialog.top,bottom:dialog.bottom},slots:slots.map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height})),recipeScroll:grid.scrollHeight>grid.clientHeight,grid:{scrollHeight:grid.scrollHeight,clientHeight:grid.clientHeight}};});
  assert(mobile.dialog.left>=0&&mobile.dialog.right<=390&&mobile.dialog.top>=0&&mobile.dialog.bottom<=844,'Mobile dialog must stay in viewport.');
  assert(mobile.slots.length===20&&mobile.slots.every(r=>r.width>=35&&r.height>=35&&r.left>=0&&r.right<=390&&r.top>=0&&r.bottom<=844),'Mobile pack slots must remain visible and usable.');

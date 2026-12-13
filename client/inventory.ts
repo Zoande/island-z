@@ -1,15 +1,15 @@
+import {RecipeBrowser,resources,recipeStatus} from './recipes';
 import {emptyChest,type ChestState,type TransferRequest} from '../shared/storage';
 import type {BuildObject} from '../shared/object-registry';
 import type {PlayerCamera} from './camera';
 import {itemIcon} from './item-icons';
 import {toolSpecs,workTool} from '../shared/tools';
 import {objectRegistry,inventoryItem} from '../shared/object-registry';
-import {craftRecipe,recipes as inventoryRecipes,type InventoryState,type ItemStack,type Recipe} from '../shared/inventory';
+import {recipes as inventoryRecipes,type InventoryState,type ItemStack} from '../shared/inventory';
 import {BODY_PARTS, deriveHealthEffects, healthyBody, type BodyHealth, type BodyPart} from '../shared/health';
 import {createBodyDiagram, createBodyHUD, type BodyDiagram, type BodyHUD} from './body-diagram';
 import {getTooltipManager, type TooltipManager} from './tooltips';
 type InventorySlot=ItemStack;
-type InventoryRecipe=Recipe;
 export interface InventoryActions {
   getInventory:()=>InventoryState|undefined;
   getSelected:()=>number;
@@ -55,6 +55,7 @@ export class InventoryController {
   private hotbarSignature='';
   private notice='';
   private readonly hotbar:HTMLElement;
+  private readonly recipes=new RecipeBrowser();
   constructor(readonly camera:PlayerCamera,readonly actions:InventoryActions) {
     this.hotbar=document.getElementById('hotbar')!;
     if(!this.hotbar.querySelector('[data-slot]'))this.hotbar.innerHTML=Array.from({length:9},(_,i)=>`<button class="hotbar-slot" type="button" data-slot="${i}" aria-label="${i+1}: Empty slot" aria-pressed="false"><span class="slot-number">${i+1}</span><span class="slot-label">${i===8?'Hands':'Empty'}</span></button>`).join('');
@@ -63,7 +64,7 @@ export class InventoryController {
     this.bodyHUD.update(this.health);
     this.healthDiagram=createBodyDiagram({interactive:true,refreshTooltip:false,onPartActivate:part=>void this.applyBandage(part),tooltipManager:this.tooltipManager});
     this.root=document.createElement('section');this.root.className='inventory-window-layer';this.root.hidden=true;
-    this.root.innerHTML=`<div class="inventory-scrim"></div><section class="inventory-window" role="dialog" aria-modal="true" aria-labelledby="inventory-title" aria-describedby="inventory-help" aria-owns="hotbar" tabindex="-1"><header class="inventory-header"><div><div class="inventory-eyebrow">FIELD KIT / PLAYER STORAGE</div><h2 id="inventory-title">Inventory</h2><p id="inventory-subtitle">Your essentials, ready at hand.</p></div><button class="inventory-close" type="button" aria-label="Close inventory" title="Close · Escape">×</button></header><div class="inventory-layout"><aside class="inventory-side"><div class="inventory-tabs" role="tablist" aria-label="Inventory sections"><button type="button" role="tab" data-tab="health" aria-selected="true">Health</button><button type="button" role="tab" data-tab="craft" aria-selected="false">Craft</button><button type="button" role="tab" data-tab="storage" aria-selected="false" hidden>Chest</button></div><div class="inventory-notice" role="status" aria-live="polite"></div><div class="inventory-side-content"></div></aside><main class="inventory-storage"><div class="storage-heading"><div><span class="section-kicker">CARRIED ITEMS</span><h3>Pack</h3></div><span class="storage-count"></span></div><div class="inventory-grid" role="grid" aria-label="Twenty pack slots"></div><p id="inventory-help" class="inventory-help">Select a slot, then another to move or swap items. Press Escape to close.</p></main></div></section>`;
+    this.root.innerHTML=`<div class="inventory-scrim"></div><section class="inventory-window" role="dialog" aria-modal="true" aria-labelledby="inventory-title" aria-describedby="inventory-help" aria-owns="hotbar" tabindex="-1"><header class="inventory-header"><div><div class="inventory-eyebrow">Island Z</div><h2 id="inventory-title">Inventory</h2><p id="inventory-subtitle">Your essentials, ready at hand.</p></div><button class="inventory-close" type="button" aria-label="Close inventory" title="Close · Escape">×</button></header><div class="inventory-layout"><aside class="inventory-side"><div class="inventory-tabs" role="tablist" aria-label="Inventory sections"><button type="button" role="tab" data-tab="health" aria-selected="true">Health</button><button type="button" role="tab" data-tab="craft" aria-selected="false">Craft</button><button type="button" role="tab" data-tab="storage" aria-selected="false" hidden>Chest</button></div><div class="inventory-notice" role="status" aria-live="polite"></div><div class="inventory-side-content"></div></aside><main class="inventory-storage"><div class="storage-heading"><div><span class="section-kicker">CARRIED ITEMS</span><h3>Pack</h3></div><span class="storage-count"></span></div><div class="inventory-grid" role="grid" aria-label="Twenty pack slots"></div><p id="inventory-help" class="inventory-help">Select a slot, then another to move or swap items. Press Escape to close.</p></main></div></section>`;
     document.getElementById('app')!.append(this.root);
     let offhand=document.getElementById('offhand-slot') as HTMLButtonElement|null;
     if(!offhand){offhand=document.createElement('button');offhand.id='offhand-slot';offhand.className='offhand-slot';offhand.type='button';offhand.dataset.offhand='true';offhand.setAttribute('aria-label','Offhand: Empty');offhand.innerHTML='<span class="offhand-kicker">OFF</span><span class="offhand-glyph"></span><span class="offhand-label">Empty</span>';this.hotbar.prepend(offhand);}
@@ -80,6 +81,7 @@ export class InventoryController {
   }
   get isOpen(){return this.opened;}
   open(stationId?:string,chestId?:string,craftByHand=false){
+    if(!this.opened)this.recipes.reset();
     this.chestId=chestId;this.quantity='stack';
     this.root.querySelector<HTMLElement>('[data-tab="storage"]')!.hidden=!chestId;
     if(chestId){this.tab='storage';this.moving=null;this.stationId=undefined;this.signature='';}
@@ -99,7 +101,8 @@ export class InventoryController {
     const chest=this.chest();
     const mode=this.tab==='storage'?'Ironbound chest':this.stationId?'Workbench':'Inventory';
     const sig=`${chest?.revision}/${this.quantity}/${state?.revision}/${this.tab}/${this.stationId}/${this.moving}/${this.bandageSource}/${[...this.bandaging].join(',')}/${this.actions.isConnected()}/${this.busy.size}/${JSON.stringify(slots)}/${JSON.stringify(state?.offhand??null)}`;if(sig===this.signature)return;this.signature=sig;
-    this.root.querySelector('#inventory-title')!.textContent=mode;this.root.querySelector('#inventory-subtitle')!.textContent=this.tab==='storage'?'Shared with everyone on this island.':this.stationId?'A sturdy surface for useful work.':'Your essentials, ready at hand.';
+    this.root.dataset.section=this.tab;
+    this.root.querySelector('#inventory-title')!.textContent=mode;this.root.querySelector('#inventory-subtitle')!.textContent=this.tab==='storage'?'Shared with everyone on this island.':this.stationId?'All crafting desk recipes are unlocked.':this.tab==='craft'?'Gather materials from trees, rocks and soil.':'Check your injuries and arrange your gear.';
     this.hotbar.querySelectorAll<HTMLElement>('[data-slot]').forEach(el=>el.classList.toggle('moving',Number(el.dataset.slot)===this.moving));
     const side=this.root.querySelector<HTMLElement>('.inventory-side-content')!;
     this.root.querySelector<HTMLElement>('.inventory-notice')!.textContent=this.notice;
@@ -236,9 +239,12 @@ export class InventoryController {
       if(this.chestId===request.chestId)this.showNotice(error instanceof Error?error.message:'Transfer failed');
     }finally{this.busy.delete('transfer');this.signature='';this.render();}
   }
-  private renderRecipes(side:HTMLElement,slots:(InventorySlot|null)[],offhand:InventorySlot|null){const recipes=inventoryRecipes;if(!recipes.length){side.innerHTML='<div class="recipe-empty"><span class="recipe-empty-icon">✳</span><h3>No recipes yet</h3><p>Gather materials to discover useful things to make.</p></div>';return;}
-    const connected=this.actions.isConnected(),inventory=stateOf(slots,offhand),counts=new Map<string,number>();for(const slot of [...slots,offhand])if(slot)counts.set(slot.item,(counts.get(slot.item)??0)+slot.count);
-    side.innerHTML=`<div class="recipe-heading"><span class="section-kicker">${this.stationId?'WORKBENCH RECIPES':'QUICK CRAFT'}</span><span>${recipes.length} recipes</span></div><div class="recipe-grid">${recipes.map(r=>{const enough=Object.entries(r.cost).every(([id,n])=>(counts.get(id)??0)>=n),fits=!!craftRecipe(inventory,r.id),key=`${this.stationId??'hand'}:${r.id}`,busy=this.busy.has(key),stationMissing=r.station==='desk'&&!this.stationId,missing=Object.entries(r.cost).filter(([id,n])=>(counts.get(id)??0)<n).map(([id,n])=>`${label(id)}: ${counts.get(id)??0} owned, ${n} required`),reasons:string[]=[];if(stationMissing)reasons.push('Requires a crafting desk.');if(missing.length)reasons.push(`Missing materials: ${missing.join(', ')}.`);if(enough&&!fits)reasons.push('Pack full: make room for the crafted item.');if(!connected)reasons.push('Reconnect to craft.');if(busy)reasons.push('Crafting in progress.');const available=!reasons.length,cost=Object.entries(r.cost).map(([id,n])=>`<span class="recipe-cost${(counts.get(id)??0)<n?' short':''}">${icon(id)} ${label(id)} <b>${counts.get(id)??0}/${n}</b></span>`).join(''),tooltipLines=[...this.itemUseHints(r.output.item),`Produces ${r.output.count} ${label(r.output.item)}.`,...Object.entries(r.cost).map(([id,n])=>`${label(id)}: ${counts.get(id)??0} owned, ${n} required.`),...reasons];return `<article class="recipe-card"><div class="recipe-result"><span class="recipe-result-icon">${icon(r.output.item)}</span><div><h3>${r.label}</h3><p>× ${r.output.count}</p></div></div><div class="recipe-costs">${cost}</div>${reasons.length?`<p class="recipe-availability">${reasons.join(' ')}</p>`:''}<button type="button" class="craft-button" data-craft="${r.id}" aria-disabled="${String(!available)}" data-tooltip=" " data-tooltip-title="${r.label}" data-tooltip-detail="${tooltipLines.join('\n')}">${busy?'Making…':'Craft'}</button></article>`;}).join('')}</div>`;
+  private renderRecipes(side:HTMLElement,slots:(InventorySlot|null)[],offhand:InventorySlot|null){
+    if(this.recipes.element.parentElement!==side)side.replaceChildren(this.recipes.element);
+    this.recipes.update({
+      inventory:stateOf(slots,offhand),connected:this.actions.isConnected(),atDesk:!!this.stationId,
+      busy:id=>this.busy.has((this.stationId??'hand')+':'+id),hints:id=>this.itemUseHints(id)
+    });
   }
   private handleClick(event:MouseEvent){const target=event.target as HTMLElement;if(target.closest('.inventory-close')||target.classList.contains('inventory-scrim')){this.close();return;}const tab=target.closest<HTMLElement>('[data-tab]');if(tab){this.moving=null;this.notice='';this.bandageSource=null;this.tab=tab.dataset.tab as 'health'|'craft'|'storage';this.signature='';this.render();return;}
     const quantity=target.closest<HTMLElement>('[data-quantity]');
@@ -268,8 +274,21 @@ export class InventoryController {
     if(this.opened&&this.tab==='storage'){event.preventDefault();return;}
     const target=event.target as HTMLElement,slot=target.closest<HTMLElement>('[data-slot]'),offhand=target.closest<HTMLElement>('[data-offhand]');if(!slot&&!offhand)return;if(!this.opened){event.preventDefault();return;}const index=offhand?29:Number(slot?.dataset.slot),state=this.actions.getInventory(),stack=index===29?state?.offhand:state?.slots[index];if(!stack){event.preventDefault();return;}event.dataTransfer?.setData('text/plain',String(index));if(event.dataTransfer)event.dataTransfer.effectAllowed='move';if(stack.item==='bandage')this.bandageSource=index;else this.moving=index;}
   private handleDrop(event:DragEvent){const target=event.target as HTMLElement,part=target.closest<HTMLElement>('[data-part]');if(part){event.preventDefault();const source=Number(event.dataTransfer?.getData('text/plain'));const state=this.actions.getInventory(),stack=source===29?state?.offhand:state?.slots[source];if(stack?.item==='bandage'){this.bandageSource=source;void this.applyBandage(part.dataset.part as BodyPart);}return;}const slot=target.closest<HTMLElement>('[data-slot],[data-offhand]');if(!slot)return;event.preventDefault();const source=Number(event.dataTransfer?.getData('text/plain'));const destination=slot.hasAttribute('data-offhand')?29:Number(slot.dataset.slot);if(source===destination)return;this.moving=source;void this.pick(destination);}
-  private async craft(id:string){const recipe=inventoryRecipes.find(r=>r.id===id);if(!recipe)return;const state=this.actions.getInventory();if(!state)return;const stationId=recipe.station==='desk'?this.stationId:undefined,key=`${this.stationId??'hand'}:${id}`;const amounts=new Map<string,number>();for(const slot of [...state.slots,state.offhand??null])if(slot)amounts.set(slot.item,(amounts.get(slot.item)??0)+slot.count);const missing=Object.entries(recipe.cost).filter(([item,required])=>(amounts.get(item)??0)<required);if(recipe.station==='desk'&&!this.stationId){this.showNotice('A crafting desk is required for this recipe.');return;}if(missing.length){this.showNotice(`Missing materials: ${missing.map(([item,required])=>`${label(item)} ${amounts.get(item)??0}/${required}`).join(', ')}.`);return;}if(!craftRecipe(state,recipe.id)){this.showNotice('Pack full: make room for the crafted item.');return;}if(this.busy.has(key))return;if(!this.actions.isConnected()){this.showNotice('Reconnect before crafting.');return;}this.busy.add(key);this.signature='';this.render();try{const result=await this.actions.craft(id,stationId);this.reportResult(result);}catch(error){this.showNotice(error instanceof Error?error.message:'Craft failed');}finally{this.busy.delete(key);this.signature='';this.render();}}
+  private async craft(id:string){
+    const recipe=inventoryRecipes.find(r=>r.id===id),state=this.actions.getInventory();
+    if(!recipe||!state)return;
+    const stationId=this.stationId,key=(stationId??'hand')+':'+id;
+    if(this.busy.has(key))return;
+    const status=recipeStatus(recipe,state,resources(state),!!stationId,this.actions.isConnected(),false);
+    if(!status.available){this.showNotice(status.reasons[0]);return;}
+    this.busy.add(key);this.notice='';this.signature='';this.render();
+    try{
+      const result=await this.actions.craft(id,stationId);
+      this.reportResult(result);
+    }catch(error){this.showNotice(error instanceof Error?error.message:'Craft failed');}
+    finally{this.busy.delete(key);this.signature='';this.render();}
+  }
   private reportResult(result:unknown){if(result&&typeof result==='object'&&'ok'in result&&(result as {ok?:unknown}).ok===false){this.showNotice(String((result as {error?:unknown}).error??'The action could not be completed.'));return;}this.notice='';this.signature='';this.render();}
   private showNotice(message:string){this.notice=message;this.signature='';this.render();}
-  private handleKey(event:KeyboardEvent){if(!this.opened)return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();this.close();return;}if(event.key==='Tab'){const items=[...this.root.querySelectorAll<HTMLElement>('button:not(:disabled), [data-part][tabindex="0"]'),...this.hotbar.querySelectorAll<HTMLElement>('button:not(:disabled)')],first=items[0],last=items.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}}
+  private handleKey(event:KeyboardEvent){if(!this.opened)return;if(event.key==='Escape'){event.preventDefault();event.stopPropagation();this.close();return;}if(event.key==='Tab'){const items=[...this.root.querySelectorAll<HTMLElement>('button:not(:disabled):not([hidden]), input, select, [data-part][tabindex="0"]'),...this.hotbar.querySelectorAll<HTMLElement>('button:not(:disabled)')],first=items[0],last=items.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}}
 }

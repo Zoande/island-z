@@ -1,0 +1,194 @@
+.health-card{min-height:300px;display:flex;flex-direction:column}
+.health-caption{display:flex;align-items:center;justify-content:space-between}
+.health-caption strong{font:20px var(--mono);color:#d6e1c9}
+.health-caption small{font-size:10px;color:#81958b}
+.health-bar{height:5px;border-radius:9px;background:#0b1514;border:1px solid #e5f1e112;overflow:hidden;margin-top:9px}
+.health-bar i{display:block;height:100%;background:linear-gradient(90deg,#a8bc8d,#d0d9a5);box-shadow:0 0 10px #b3d79955;transition:width .2s ease}
+.body-wrap{position:relative;display:grid;place-items:center;flex:1;min-height:205px;margin-top:7px}
+.body-wrap.health-equipment-layout{grid-template-columns:minmax(120px,1fr) 84px;gap:18px;padding:0 18px 20px 0}
+.health-equipment-layout .body-health-note{left:0;width:calc(100% - 102px);text-align:center}
+.offhand-slot.health-offhand-slot{width:76px;height:84px;margin:0;backdrop-filter:none}
+.inv-body-svg{height:202px;width:150px;overflow:visible;filter:drop-shadow(0 7px 12px #0004)}
+.body-part{fill:url(#body-shade);stroke:#d9dfcf;stroke-width:1.3;stroke-linejoin:round}
+.body-head{fill:#bfc8b4}.body-torso{fill:#9ba99b}.body-arm{fill:#aeb8a8}.body-leg{fill:#87998e}
+.body-seam{fill:none;stroke:#64766e;stroke-width:1.1;opacity:.62}
+.body-health-note{position:absolute;bottom:1px;font:9px var(--mono);color:#8ea196;letter-spacing:.3px}
+.side-note{margin:11px 0 0;text-align:center;font-size:11px;line-height:1.55;color:#b1c7bd}
+@media(min-width:521px) and (max-width:720px){.body-wrap.health-equipment-layout{grid-template-columns:minmax(100px,1fr) 64px;gap:8px;padding-right:0}.health-equipment-layout .body-diagram{max-width:100%}.offhand-slot.health-offhand-slot{width:60px;height:70px}.health-equipment-layout .body-health-note{width:calc(100% - 72px)}}
+
+.chest-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+.chest-grid .inventory-slot{aspect-ratio:.96;overflow:hidden;padding:7px}
+.chest-grid .inventory-item-icon{width:31px;height:31px}
+.chest-grid .inventory-item-count{top:5px;bottom:auto;color:#f4dfad}
+.chest-grid .inventory-slot-number{color:#8e9b91}
+.chest-grid .occupied{background:linear-gradient(148deg,#eec57d1f,#eec57d08);border-color:#e4c18c40}
+.chest-grid .occupied:hover{border-color:#f8cc85aa}
+.chest-quantity{display:flex;gap:4px;margin-top:13px;font-size:11px}
+.chest-quantity button{flex:1;padding:9px 3px;border:1px solid #c3d0bf38;background:#ffffff04;color:#abbfb1;border-radius:6px;cursor:pointer}
+.chest-quantity [aria-pressed=true]{color:#ffe7c0;background:#f2c07a19;border-color:#efc88677}
+.chest-away{font-size:13px;color:#dab68c}
+
+/* The belt stays visible and reachable while browsing or moving stacks. */
+.inventory-window-layer {
+  --clearance:calc(var(--hud-y) + var(--belt) + 18px);
+  position:fixed;inset:0;z-index:20;display:grid;place-items:center;
+  grid-template-columns:minmax(0,1fr);
+  padding:12px clamp(8px,2.4vw,36px) var(--clearance);pointer-events:auto;color:var(--paper)
+}
+.inventory-window-layer[hidden]{display:none}
+.inventory-scrim {
+  position:absolute;inset:0;background:radial-gradient(ellipse at 48% 42%,#1626228c,#051317d9);backdrop-filter:blur(7px)
+}
+.inventory-window {
+  position:relative;width:min(1040px,100%);max-height:calc(100dvh - var(--clearance) - 24px);
+  overflow:auto;scrollbar-color:#65857766 transparent;scrollbar-width:thin;
+  border:1px solid var(--border);border-radius:11px;background:linear-gradient(130deg,#172e2dfb,#0b1c20fa 73%);
+  box-shadow:0 28px 90px #0008,inset 0 1px #ffffff0a;outline:none;
+  animation:inventory-appear .16s ease-out
+}
+@keyframes inventory-appear{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+.inventory-header {
+  display:flex;justify-content:space-between;align-items:center;padding:17px 24px;
+  border-bottom:1px solid #bdcdb627;background:linear-gradient(90deg,#7bbfa414,transparent)
+}
+.inventory-header>div {display:grid;align-items:center;column-gap:21px}
+.inventory-eyebrow,.section-kicker {font:700 10px var(--mono);letter-spacing:1.55px;color:var(--teal);text-transform:uppercase}
+.inventory-eyebrow {color:var(--amber)}
+.inventory-header h2,.storage-heading h3 {font:700 30px/1 var(--title);text-transform:uppercase;margin:2px 0 0}
+.inventory-header p {
+  grid-column:2;grid-row:1/3;font-size:12px;color:#c5d8ce;margin:0;
+  border-left:1px solid var(--border);padding:4px 0 4px 21px
+}
+.inventory-close {
+  width:36px;height:36px;border:1px solid var(--border);border-radius:7px;
+  background:#ffffff08;font:22px/1 var(--display);color:#c8d4c9
+}
+.inventory-close:hover {background:#ffffff16;border-color:#d5e5d16b}
+.inventory-layout {display:grid;grid-template-columns:49% 51%}
+.inventory-side,.inventory-storage {min-width:0;padding:19px 22px 21px}
+.inventory-side {border-right:1px solid #bdcdb627;background:linear-gradient(165deg,#e8e6cf06,#0000000a)}
+.inventory-tabs {display:flex;gap:4px;padding:3px;border:1px solid #c6d2c026;border-radius:7px;background:#08131072}
+.inventory-tabs button {
+  flex:1;border:0;border-radius:4px;padding:7px 10px;background:transparent;color:#b1c4bd;font:700 13px var(--display)
+}
+.inventory-tabs button:hover {color:var(--paper)}
+.inventory-tabs button[aria-selected=true] {color:var(--teal);background:#aee6c61e;box-shadow:inset 0 0 0 1px #afddcc38}
+.inventory-side-content {margin-top:14px}
+.inventory-notice {color:#ffd2af;font-size:11px;line-height:1.4}
+.inventory-notice:not(:empty) {margin-top:8px;padding:6px 9px;border:1px solid #df9c7629;border-radius:5px;background:#af533433}
+
+.storage-heading {display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.storage-heading h3 {font-size:23px}
+.storage-count {font:11px var(--mono);color:#b6c7bc}
+.inventory-grid {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.inventory-slot {
+  position:relative;min-width:0;aspect-ratio:1.13;border:1px solid #9ed5c533;border-radius:6px;
+  background:linear-gradient(145deg,#ffffff06,#00000012);color:#d9e2d9;
+  display:flex;flex-direction:column;justify-content:center;align-items:center;padding:10px 4px 5px;
+  transition:background .12s,border-color .12s,transform .12s
+}
+.inventory-slot.occupied {background:linear-gradient(145deg,#a2d0b515,#758d7e0f);border-color:#b1d5c74d}
+.inventory-slot:hover {border-color:#b9e6d3a6;background:#d7e9c10e;transform:translateY(-1px)}
+.inventory-slot.moving {border-color:var(--amber);background:#ffba681c;box-shadow:0 0 0 2px #ffc17925}
+.inventory-slot-number {position:absolute;top:6px;left:6px;font:9px var(--mono);color:#8aa198}
+.inventory-item-icon {
+  display:grid;place-items:center;width:34px;height:34px;margin-bottom:4px;
+  background:radial-gradient(circle,#cfdbbb26,#cfdbbb00 72%);color:var(--paper)
+}
+.inventory-item-name {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#d2ded7}
+.inventory-item-count {position:absolute;right:6px;top:5px;font:700 11px var(--mono);color:var(--amber);text-shadow:0 1px 4px #000}
+.inventory-help {margin:14px 0 0;text-align:center;font-size:11px;color:#afc4bb;line-height:1.45}
+.inventory-item-icon svg,.recipe-result-icon svg,.recipe-cost svg {
+  width:30px;height:30px;fill:#b8d0bc24;stroke:currentColor;stroke-width:1.5;stroke-linejoin:round
+}
+
+.recipe-tools {display:grid;grid-template-columns:1fr 34%;gap:8px}
+.recipe-search,.recipe-tools select {
+  display:flex;gap:7px;align-items:center;min-height:36px;min-width:0;
+  padding:5px 9px;border:1px solid var(--border);border-radius:6px;
+  font:600 12px var(--display);background:#08191a99;color:var(--paper)
+}
+.recipe-search svg {width:17px;color:var(--teal);flex-shrink:0}
+.recipe-search input {
+  min-width:0;padding:0;width:100%;color:inherit;background:none;border:0;outline:none;box-shadow:none
+}
+.recipe-search input::placeholder {color:#a7bdb5}
+.recipe-search:focus-within {outline:1px solid var(--teal);outline-offset:1px}
+.recipe-heading {display:flex;justify-content:space-between;align-items:center;margin:9px 0;font:11px var(--mono);color:#bfd2c9}
+.recipe-ready,.recipe-reset {color:var(--paper);font:700 11px var(--display);border:1px solid var(--border);border-radius:5px;background:#ffffff06;padding:5px 10px}
+.recipe-ready {display:inline-flex;align-items:center;gap:6px}
+.recipe-ready::before {content:"";width:6px;height:6px;border-radius:50%;border:1px solid #b1dbca}
+.recipe-ready[aria-pressed=true] {color:var(--teal);border-color:#aadac3ad;background:#b1e6d015}
+.recipe-ready[aria-pressed=true]::before {background:var(--teal);box-shadow:0 0 6px #b1e6d055}
+.recipe-ready:hover,.recipe-reset:hover {border-color:var(--teal)}
+.recipe-grid {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-content:start;
+  height:clamp(196px,calc(100dvh - var(--clearance) - 298px),350px);
+  overflow:auto;scrollbar-width:thin;scrollbar-color:#79a39670 transparent;padding:2px 5px 3px 2px
+}
+.recipe-card {
+  min-width:0;padding:10px;border:1px solid #b0d1bf32;border-radius:7px;
+  background:linear-gradient(150deg,#d2dec20a,#0000000c);display:flex;flex-direction:column;gap:10px
+}
+.recipe-card.available {border-color:#a8ddc564;background:linear-gradient(135deg,#9de6c911,#c1dcb605)}
+.recipe-card:hover {border-color:#aadac3ad}
+.recipe-result {display:flex;align-items:center;gap:9px;min-height:36px;position:relative}
+.recipe-result-icon {display:grid;place-items:center;width:34px;height:34px;color:#c0d3ca;flex:none}
+.available .recipe-result-icon {color:var(--teal)}
+.recipe-result h3 {font:700 16px/1.05 var(--title);margin:0;color:var(--paper);overflow-wrap:anywhere}
+.recipe-amount {position:absolute;left:19px;bottom:-4px;padding:2px;background:#1a3030;font:700 11px var(--mono);color:var(--amber);border-radius:3px}
+.recipe-costs {display:flex;flex-direction:column;gap:4px}
+.recipe-cost {display:flex;align-items:center;gap:5px;color:#cbdbd0;font-size:11px;white-space:nowrap}
+.recipe-cost svg {width:13px;height:13px;flex-shrink:0}
+.recipe-cost b {margin-left:auto;font:700 11px var(--mono);color:var(--teal)}
+.recipe-cost.short,.recipe-cost.short b {color:#ffb595}
+.recipe-availability {margin:0;color:#e3c3a2;font-size:11px;line-height:1.3}
+.craft-button {
+  width:100%;margin-top:auto;padding:7px 5px;border:1px solid #ffdc9042;border-radius:4px;
+  background:var(--amber);color:var(--ink);font:800 12px var(--display)
+}
+.craft-button[aria-disabled=false]:hover {background:#ffd293;border-color:#ffdc94}
+.craft-button[aria-disabled=true] {cursor:not-allowed;color:#98aba1;border-color:#9ba89e33;background:#ffffff04}
+.recipe-empty {
+  grid-column:1/-1;min-height:150px;display:grid;place-items:center;align-content:center;gap:12px;
+  text-align:center;color:#c2d3cc
+}
+.recipe-empty h3 {font-size:15px;font-weight:600;margin:0}
+@media(max-width:940px) {
+  .inventory-side,.inventory-storage {padding:15px}
+  .recipe-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .inventory-item-icon {width:28px;height:28px}
+  .inventory-item-name {font-size:10px}
+  .inventory-slot {aspect-ratio:1;overflow:hidden}
+  .inventory-grid {gap:5px}
+}
+@media(max-width:720px),(max-height:690px) {
+  .inventory-side,.inventory-storage {padding:12px}
+  .inventory-header {padding:11px 15px}
+  .inventory-header h2 {font-size:23px}
+  .inventory-header p {display:none}
+  .inventory-slot {aspect-ratio:auto;min-height:45px;padding:5px 2px}
+  .inventory-item-icon {margin:0}
+  .inventory-item-count {top:2px;right:3px}
+  .inventory-item-name,.inventory-slot-number {display:none}
+  .inventory-side-content,.inventory-help {margin-top:9px}
+  .recipe-card {padding:8px;gap:7px}
+  .recipe-result {gap:6px}
+  .recipe-tools {grid-template-columns:1fr 106px}
+  .recipe-tools select {padding:4px}
+  .recipe-result h3 {font-size:15px}
+  .health-card {min-height:245px}
+}
+@media(max-width:520px) {
+  .inventory-layout {grid-template-columns:minmax(0,1fr)}
+  .inventory-side {border-right:0;border-bottom:1px solid #bdcdb61d}
+  .health-card {min-height:218px}
+  .body-wrap {min-height:145px}
+  .side-note {display:none}
+  .inventory-slot {min-height:clamp(40px,6dvh,57px)}
+  .recipe-grid {height:clamp(152px,calc(100dvh - var(--clearance) - 540px),204px)}
+  .storage-heading {margin-bottom:9px}
+  .storage-heading h3 {font-size:19px}
+  .inventory-help {font-size:10px}
+  .inventory-storage .section-kicker {display:none}
+}
