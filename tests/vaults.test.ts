@@ -65,6 +65,23 @@ describe('Keyhole Arch and Echo Grotto',()=>{
     expect(scene.naturalAt(x,z-160,140).filter(o=>isBed(o.prop)).map(o=>o.prop)
       .sort((a,b)=>a.x-b.x)).toEqual([...expected].sort((a,b)=>a.x-b.x));
   },20000);
+  it('keeps roofed soil on gravel and rock and the vegetation in the entrance light',()=>{
+    const world=new WorldGenerator({seed:'island-z',islandSizeMeters:4096});
+    const {x,z,scale:s}=world.relief!.cove;
+    for(let i=61;i<=94;i++)for(let j=181;j<=193;j++){
+      const {weights}=world.sample(x+i*s,z-j*s);
+      expect(Math.min(...weights)).toBeGreaterThanOrEqual(0);
+      expect(weights.reduce((a,b)=>a+b,0)).toBeCloseTo(1,6);
+      if(i>=70&&i<90&&Math.abs(j-187)<3){
+        expect(weights[1]).toBe(0);
+        expect(weights[3]+weights[5]).toBeGreaterThan(.55);
+      }
+    }
+    const floor=world.props(x+60*s,z-192*s,36*s);
+    const nearby=floor.filter(p=>Math.abs(p.z-z+187*s)<4*s);
+    expect(nearby.some(p=>p.kind==='pebble'&&p.x>x+75*s)).toBe(true);
+    expect(nearby.some(p=>p.kind==='grass'&&p.x>x+82*s)).toBe(false);
+  });
   it('leaves legacy coastlines and small islands alone',()=>{
     for(const config of [{islandSizeMeters:1024},{islandSizeMeters:4096,generatorVersion:CLASSIC_GENERATOR_VERSION}] as const){
       const world=new WorldGenerator({seed:'island-z',...config});

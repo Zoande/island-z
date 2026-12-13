@@ -1,6 +1,6 @@
 import type {Cove} from './landforms';
-import type {Prop} from './world';
-import {clamp,lerp,smooth} from './noise';
+import type {Prop,SurfaceSample} from './world';
+import {clamp,hash,lerp,noise,smooth} from './noise';
 
 // Inlet coordinates are metres east and inland on a full-size island. The
 // roofs are ordinary mineable rocks. Positions stay fixed through LOD swaps,
@@ -59,6 +59,12 @@ const beds:Bed[]=[
   [65.3,182.27,10.82,13,2.72,.24,.31,.05],
   [69.52,191.62,13,13,1.56,1.67,-.03,.22],
   [84.73,183.52,13.58,15,1.67,.46,.06,-.17],
+  [74.32,190.27,12.95,13,1.96,.14,-.07,-.29],
+  [79.67,184.15,13.05,15,1.33,.68,.26,.23],
+  [82.49,190.81,13.43,13,2.38,-.16,.11,-.38],
+  [85.47,190.38,13.44,15,1.39,.14,.12,-.19],
+  [77.53,189.89,17.29,13,1.89,.52,.08,-.32],
+  [75.12,184.32,16.76,15,1.76,-.22,.11,.08],
 ];
 
 export function vaults(c:Cove):Prop[]{
@@ -78,4 +84,38 @@ export function galleryFloor(u:number,v:number,h:number){
   const width=3.12+1.6*clamp(1-du*du/87,0,1);
   const floor=12.95+.026*(u-68)+.12*Math.sin(u*.39)+.05*Math.cos(v*.8);
   return lerp(h,floor,lip*(1-smooth(width,width+3.45,Math.abs(v-mid))));
+}
+
+/** Daylight runs out at the lip. Damp seams collect in the middle and
+ * scree banks build against either side of the gallery. Preserve the same
+ * layer weights in the original terrain and in any subsequently dug face. */
+export function galleryMaterials(c:Cove,x:number,z:number,seed:number,w:SurfaceSample['weights']){
+  const u=(x-c.x)/c.scale,v=(c.z-z)/c.scale;
+  if(u<56||u>99||Math.abs(v-187)>9)return;
+  const age=smooth(56,69,u)*(1-smooth(93,99,u))*(1-smooth(4.5,9,Math.abs(v-187)));
+  if(age<.001)return;
+  const pocket=noise(u*.24,v*.42,seed+207);
+  const channel=1-smooth(.6,2.4,Math.abs(v-187+1.15*Math.sin(.53*u)+pocket));
+  const stone=.24+.34*smooth(1.7,5.5,Math.abs(v-187))+.11*pocket;
+  const mud=.065+.19*channel;
+  const moss=Math.min(1-stone-mud,.14*(1-smooth(69,83,u))*(.5+.5*pocket));
+  for(let i=0;i<8;i++)w[i]*=1-age;
+  w[3]+=age*stone;w[4]+=age*mud;w[5]+=age*(1-stone-mud-moss);w[6]+=age*moss;
+}
+export function galleryDebris(c:Cove,seed:number,x0:number,z0:number,extent:number,
+    sample:(x:number,z:number)=>SurfaceSample,props:Prop[]){
+  if(c.scale<=.7||x0+extent<c.x+61*c.scale||x0>c.x+96*c.scale||
+     z0+extent<c.z-194*c.scale||z0>c.z-180*c.scale)return;
+  for(let i=0;i<126;i++){
+    const r=(j:number)=>hash(i,j,seed+2793);
+    const u=61+32*r(0),d=(.25+3.99*Math.sqrt(r(1)))*(i%2?1:-1);
+    const x=c.x+c.scale*u,z=c.z-c.scale*(187+d);
+    if(x<x0||x>=x0+extent||z<z0||z>=z0+extent)continue;
+    const s=sample(x,z);
+    if(s.normal[1]<.69)continue;
+    const green=u<74&&r(3)>.32,mushroom=u>71&&u<82&&r(3)<.24;
+    const variant=green?r(4)<.42?13:15:mushroom?r(4)<.28?25:26:[0,1,2,4][i%4];
+    const scale=green||mushroom?.58+r(5)*.81:.034+r(5)**2*(Math.abs(d)>1.85?.295:.097);
+    props.push({kind:green||mushroom?'grass':'pebble',x,y:s.height-.025,z,variant,scale,rotation:r(6)*Math.PI*2,normal:s.normal});
+  }
 }

@@ -1,4 +1,4 @@
-import {vaults} from './vaults';
+import {vaults,galleryMaterials,galleryDebris} from './vaults';
 import {CLASSIC_GENERATOR_VERSION,type WorldConfig} from './config';
 import {treeSpecies,isForestSpecies,type TreeKind} from './species';
 import {habitat,forestTree,landingGrove} from './ecology';
@@ -177,6 +177,7 @@ export class WorldGenerator {
     const soil = (remainder - moss - dry) * forest * .45;
     const grass = remainder - moss - dry - soil;
     const weights: SurfaceSample['weights'] = [sand, grass, soil, rock, mud, gravel, moss, dry];
+    if(this.relief&&this.relief.cove.scale>.7)galleryMaterials(this.relief.cove,x,z,this.seed,weights);
     const water = this.water.sample(x,z);
     if(water && height < water.level + .5) {
       const blend=water.bank*.85, material=water.kind==='river'?5:4;
@@ -367,6 +368,7 @@ export class WorldGenerator {
     if (includeGrass) {
       props.push(...this.algaeProps(x0,z0,extent));
       addCandidates('grass', this.relief?1.68:3.2, 301);
+      if(this.relief)galleryDebris(this.relief.cove,this.seed,x0,z0,extent,(x,z)=>this.sample(x,z),props);
       // Sparse global patch owners scatter small angular stones without a visible grid.
       // Include a margin so patches crossing chunk boundaries keep identical ownership.
       const spacing = 18, radius = 3;
