@@ -1,3 +1,5 @@
+import {terrainId} from '../shared/terrain-volume';
+import {supportNeighborhood,hasFooting} from './support-neighborhood';
 import {swingInterval} from '../shared/tools';
 import {fillsPlayer, groundInputs, terrainStroke} from '../shared/terrain-stroke';
 import {readFileSync} from 'node:fs';
@@ -119,7 +121,11 @@ export class DestructionStore {
       }
       const current=scene.edits.get(solid.id);if(!prepareTerrain&&(current?.revision??0)!==(old?.revision??0)||this.antiCheatEnabled&&a.action==='repair'&&placementAtStart!==this.placementEpoch)return fail('revision','Target or its support changed; aim again');
       const commitNow=a.actionTime??Date.now();if(this.antiCheatEnabled&&commitNow-(this.cadence.get(a.sessionId)??-Infinity)<interval-25)return fail('cadence','Wait for the next stroke');
-      patch.revision=this.revision+1;const saved:SavedEdit={schema:1,worldKey:this.builds.worldKey,requestId:a.requestId,fingerprint,patch,analysis:a.action!=='repair'&&record.prop.kind!=='terrain'?a:undefined};
+      patch.revision=this.revision+1;
+      const analysis=record.prop.kind==='terrain'
+        ? a.action==='cut'&&hasFooting(scene,hit.point)?{...a,targetId:patch.solids.find(r=>r.id===solid.id)?.id??patch.solids[0].id}:undefined
+        : a.action!=='repair'?a:undefined;
+      const saved:SavedEdit={schema:1,worldKey:this.builds.worldKey,requestId:a.requestId,fingerprint,patch,analysis};
       const inventory=a.action==='repair'?undefined:inventoryFor?.(record,hit.point);
       const saving=performance.now();
       try{await this.persistence.append({kind:'edit',patch,inventory,requestId:saved.requestId,fingerprint:saved.fingerprint,analysis:saved.analysis,result:{ok:true,patch,requestId:a.requestId}});}catch{return fail('save','The server could not save this change');}
@@ -127,7 +133,7 @@ export class DestructionStore {
       const publishing=performance.now();
       this.cadence.set(a.sessionId,commitNow);for(const [id,time]of this.cadence)if(commitNow-time>60000)this.cadence.delete(id);this.remember(saved);await this.activate(()=>this.apply(patch,true));
       this.measure('publish',publishing);
-      if(a.action!=='repair'&&record.prop.kind!=='terrain'){this.supportRequests.set(a.targetId,a);setImmediate(()=>this.startSupport());}this.records++;return {ok:true,patch,requestId:a.requestId}as ActionResult;
+      if(analysis){this.supportRequests.set(analysis.targetId,analysis);setImmediate(()=>this.startSupport());}this.records++;return {ok:true,patch,requestId:a.requestId}as ActionResult;
     });this.queue=task.then(()=>{},()=>{});return task;
 
   }
@@ -137,37 +143,51 @@ export class DestructionStore {
   async flushSupport(){while(!this.stopped&&(this.supportRequests.size||this.supportRunning)){this.startSupport();await this.supportRunning;}}
   private async drainSupport(){while(!this.stopped&&this.supportRequests.size){
     const [id,action]=this.supportRequests.entries().next().value!,record=this.builds.scene.edits.get(id);if(!record){this.supportRequests.delete(id);continue;}
-    const patch:WorldPatch={revision:0,solids:[record],removedBuilds:[],leveling:[],openings:[]},reads=new Map<string,number>(),parents=new Map<string,string>(),placement=this.placementEpoch,terrain=this.builds.scene.terrainRevision,start=performance.now();
+    const patch:WorldPatch={revision:0,solids:[record],removedBuilds:[],leveling:[],openings:[]},reads=new Map<string,number>(),parents=new Map<string,string>(),placement=this.placementEpoch,start=performance.now();
     await this.support(patch,action,reads,parents);this.measure('support',start);if(this.stopped)return;
     patch.solids=patch.solids.filter(r=>{const old=this.builds.scene.edits.get(r.id);return !old||r.volume!==old.volume||r.removed!==old.removed;}).map(r=>{const old=this.builds.scene.edits.get(r.id);return old?{...r,pose:old.pose,fall:old.fall,revision:Math.max(r.revision,old.revision+1)}:r;});
     await this.cookCollisions(patch.solids);
     const commit=this.queue.then(async()=>{
       if(this.stopped)return;
-      if(placement!==this.placementEpoch||terrain!==this.builds.scene.terrainRevision||[...reads].some(([key,version])=>(this.geometryVersions.get(key)??0)!==version))return;
+      if(placement!==this.placementEpoch||[...reads].some(([key,version])=>(this.geometryVersions.get(key)??0)!==version))return;
       patch.solids=patch.solids.map(r=>{const old=this.builds.scene.edits.get(r.id),parent=this.builds.scene.edits.get(parents?.get(r.id)??'');return parent?.pose&&!old?{...r,pose:parent.pose,fall:r.fall&&{...r.fall,velocity:parent.fall?.velocity??r.fall.velocity,angular:parent.fall?.angular??r.fall.angular}}:r;});
-      if(patch.solids.length){patch.revision=this.revision+1;const saved:SavedEdit={schema:1,worldKey:this.builds.worldKey,requestId:'support-'+action.requestId,fingerprint:'support',patch};await this.cookCollisions(patch.solids);if(placement!==this.placementEpoch||terrain!==this.builds.scene.terrainRevision||[...reads].some(([key,version])=>(this.geometryVersions.get(key)??0)!==version))return;await this.persistence.append({kind:'support',patch,completeSupport:id});await this.activate(()=>this.apply(patch));this.records++;}
+      if(patch.solids.length){patch.revision=this.revision+1;const saved:SavedEdit={schema:1,worldKey:this.builds.worldKey,requestId:'support-'+action.requestId,fingerprint:'support',patch};await this.cookCollisions(patch.solids);if(placement!==this.placementEpoch||[...reads].some(([key,version])=>(this.geometryVersions.get(key)??0)!==version))return;await this.persistence.append({kind:'support',patch,completeSupport:id});await this.activate(()=>this.apply(patch));this.records++;}
       if(this.supportRequests.get(id)?.requestId===action.requestId){if(!patch.solids.length)await this.persistence.append({kind:'support',completeSupport:id});this.supportRequests.delete(id);}
     });this.queue=commit.then(()=>{},()=>{});await commit;
   }}
   private async support(patch:WorldPatch,a:WorldAction,reads?:Map<string,number>,parents?:Map<string,string>){
     const scene=this.builds.scene,changed=patch.solids[0];if(!changed)return;
-    const center=changed.pose?.position??[changed.prop.x,changed.prop.y,changed.prop.z],nearby=scene.nearby(center[0],center[2],35).filter(s=>destructionRule(s.prop));
-    const records=new Map<string,SolidRecord>(nearby.map(s=>[s.id,scene.edits.get(s.id)??recordFor(s.id,s.prop,scene.rocks,s.object)]));for(const r of patch.solids)records.set(r.id,r);if(reads)for(const id of records.keys())reads.set(id,this.geometryVersions.get(id)??0);
-    const frontier=[...records.values()];for(let i=0;i<frontier.length;i++){const r=frontier[i];await this.hydrateCells([buildCell(r.prop.x,r.prop.z)]);for(const s of scene.placed.query(r.pose?.position[0]??r.prop.x,r.pose?.position[2]??r.prop.z,5))if(!records.has(s.id)&&destructionRule(s.prop)){const next=scene.edits.get(s.id)??recordFor(s.id,s.prop,scene.rocks,s.object);records.set(s.id,next);reads?.set(s.id,this.geometryVersions.get(s.id)??0);frontier.push(next);}if(i%32===31)await new Promise<void>(resolve=>setImmediate(resolve));}
-    if(reads)for(const id of records.keys())if(!reads.has(id))reads.set(id,this.geometryVersions.get(id)??0);
+    const watch=(id:string)=>{if(reads&&!reads.has(id))reads.set(id,this.geometryVersions.get(id)??0);};
+    for(const r of patch.solids)watch(r.id);
+    const records=await supportNeighborhood(scene,patch.solids,(x,z)=>this.hydrateNear(x,z));
+    for(const r of records.values()){
+      watch(r.id);
+      // A newer stroke may have committed while hydrating the next cell.
+      const current=scene.edits.get(r.id);
+      if(current&&current.revision>r.revision&&!patch.solids.includes(r))records.set(r.id,current);
+    }
+    const grounded=(point:Point3)=>{
+      watch(terrainId(point));
+      if(scene.groundDistance(point)<=0)return true;
+      // A subtracted brush leaves an outer cap in the signed field. Merely
+      // being close to that cap can never support a post over empty air.
+      const below:Point3=[point[0],point[1]-.055,point[2]];
+      watch(terrainId(below));
+      return scene.groundDistance(below)<=0;
+    };
     const nodes:{record:SolidRecord;component?:SolidComponent;points:Point3[];ground:boolean;bounds:[Point3,Point3]}[]=[];
     for(const r of records.values()){
       if(r.removed||r.fall&&!r.fall.settled&&r.id!==changed.id)continue;const edited=r.id===changed.id&&a.action!=='dismantle'||!!r.volume.mask||!!r.volume.clips?.length||!!Object.keys(r.volume.bricks).length;
       let components:SolidComponent[]|undefined;if(edited){const cached=this.componentCache.get(r.id);if(cached?.revision===r.revision)components=cached.components;else{const job=await this.jobs.run({task:'components',source:r.source,state:r.volume,step:.025});components=job.result;this.componentCache.set(r.id,{revision:r.revision,components:components!});while(this.componentCache.size>16)this.componentCache.delete(this.componentCache.keys().next().value!);}}
       const groups=components??[{points:r.prop.kind==='rock'?scene.rocks[r.prop.variant]:[...r.source.primitives.flatMap(p=>p.type==='box'?boxSupportPoints(p.center,p.half):'a'in p?[p.a,p.b]:[p.bounds[0],p.bounds[1]])]as Point3[],bounds:r.source.bounds}];
-      if(!groups.length){const index=patch.solids.findIndex(s=>s.id===r.id);if(index>=0)patch.solids[index]={...r,removed:true};patch.removedBuilds.push(r.id);continue;}
-      for(const c of groups){const definition=r.object?objectDefinition(r.object.definitionId):undefined,samples=definition?.attachment==='door'?([.35,1.1,1.9].map(y=>[r.object?.state?.open ? .55 : -.55,y,0])as Point3[]):definition?.supportSamples??c.points,points=samples.map(p=>worldPoint(r,p)),corners=[0,1,2,3,4,5,6,7].map(n=>worldPoint(r,[c.bounds[n&1?1:0][0],c.bounds[n&2?1:0][1],c.bounds[n&4?1:0][2]])),bounds:[Point3,Point3]=[[0,1,2].map(i=>Math.min(...corners.map(p=>p[i])))as Point3,[0,1,2].map(i=>Math.max(...corners.map(p=>p[i])))as Point3];nodes.push({record:r,component:components?c as SolidComponent:undefined,points,ground:!definition?.attachment&&points.some(p=>scene.groundDistance(p)<=.055),bounds});}
+      if(!groups.length){const index=patch.solids.findIndex(s=>s.id===r.id);if(index>=0)patch.solids[index]={...r,removed:true};else patch.solids.push({...r,removed:true,revision:r.revision+1});patch.removedBuilds.push(r.id);continue;}
+      for(const c of groups){const definition=r.object?objectDefinition(r.object.definitionId):undefined,samples=definition?.attachment==='door'?([.35,1.1,1.9].map(y=>[r.object?.state?.open ? .55 : -.55,y,0])as Point3[]):definition?.supportSamples??c.points,points=samples.map(p=>worldPoint(r,p)),corners=[0,1,2,3,4,5,6,7].map(n=>worldPoint(r,[c.bounds[n&1?1:0][0],c.bounds[n&2?1:0][1],c.bounds[n&4?1:0][2]])),bounds:[Point3,Point3]=[[0,1,2].map(i=>Math.min(...corners.map(p=>p[i])))as Point3,[0,1,2].map(i=>Math.max(...corners.map(p=>p[i])))as Point3];nodes.push({record:r,component:components?c as SolidComponent:undefined,points,ground:!definition?.attachment&&points.some(grounded),bounds});}
     }
     const contacts=new SpatialIndex<(typeof nodes)[number]>(16),anchored=nodes.filter(n=>n.ground);let slice=performance.now();
     for(let i=0;i<nodes.length;i++){const n=nodes[i];contacts.insert(String(i),n,(n.bounds[0][0]+n.bounds[1][0])/2,(n.bounds[0][2]+n.bounds[1][2])/2,Math.hypot(n.bounds[1][0]-n.bounds[0][0],n.bounds[1][2]-n.bounds[0][2])/2+.065);}
     for(let i=0;i<anchored.length;i++){const other=anchored[i],v=new SparseVolume(other.record.source,other.component?{...other.record.volume,mask:other.component.mask}:other.record.volume),radius=Math.hypot(other.bounds[1][0]-other.bounds[0][0],other.bounds[1][2]-other.bounds[0][2])/2+.065;
       for(const node of contacts.query((other.bounds[0][0]+other.bounds[1][0])/2,(other.bounds[0][2]+other.bounds[1][2])/2,radius)){
-        if(node.ground||other.record.id===node.record.id||![0,1,2].every(k=>node.bounds[0][k]<=other.bounds[1][k]+.065&&node.bounds[1][k]>=other.bounds[0][k]-.065))continue;
+        if(node.ground||other.record.id===node.record.id||isTree(node.record.prop)&&isTree(other.record.prop)||![0,1,2].every(k=>node.bounds[0][k]<=other.bounds[1][k]+.065&&node.bounds[1][k]>=other.bounds[0][k]-.065))continue;
         for(let j=0;j<node.points.length;j++){if(j%128===0&&performance.now()-slice>5){await new Promise<void>(resolve=>setImmediate(resolve));slice=performance.now();}if(materialNear(v,localPoint(other.record,node.points[j]),.045/other.record.prop.scale)){node.ground=true;anchored.push(node);break;}}
       }
       if(performance.now()-slice>5){await new Promise<void>(resolve=>setImmediate(resolve));slice=performance.now();}
@@ -177,7 +197,7 @@ export class DestructionStore {
       if(a.action==='repair'&&id===changed.id)throw new Error('unsupported-repair');
       const index=patch.solids.findIndex(s=>s.id===id),root={...r,removed:!kept.length,revision:r.revision+(id===changed.id?0:1),volume:{...r.volume,mask:kept.length?mergeMasks(kept.map(n=>n.component?.mask).filter(Boolean)as Record<string,number[]>[]):r.volume.mask}};
       if(index>=0)patch.solids[index]=root;else patch.solids.push(root);if(root.removed){patch.removedBuilds.push(id);if(r.object&&objectDefinition(r.object.definitionId).family==='floor'){patch.removedLeveling??=[];patch.removedLeveling.push(id);}}
-      for(let i=0;i<falling.length;i++){const n=falling[i],extent=n.bounds[1].map((v,k)=>v-n.bounds[0][k]);if(isTree(r.prop)&&Math.max(...extent)<.75)continue;const fragmentId=`fragment:${createHash('sha256').update(a.requestId+id+':'+i).digest('hex').slice(0,32)}`;parents?.set(fragmentId,id);patch.solids.push({...r,id:fragmentId,object:undefined,opening:undefined,fragmentOf:r.fragmentOf??id,fragmentBounds:n.component?.bounds??r.source.bounds,revision:1,volume:n.component?{...r.volume,mask:n.component.mask}:r.volume,fall:{velocity:r.fall?.velocity??[0,0,0],angular:r.fall?.angular??(isTree(r.prop)?[.15,0,.12]:[0,0,0]),started:Date.now(),persistent:isTree(r.prop),split:r.fall?.split}});}
+      for(let i=0;i<falling.length;i++){const n=falling[i],extent=n.bounds[1].map((v,k)=>v-n.bounds[0][k]);if(isTree(r.prop)&&Math.max(...extent)<.75)continue;const fragmentId=`fragment:${createHash('sha256').update(a.requestId+id+':'+i).digest('hex').slice(0,32)}`;parents?.set(fragmentId,id);patch.solids.push({...r,id:fragmentId,object:undefined,opening:undefined,fragmentOf:r.fragmentOf??id,fragmentBounds:n.component?.bounds??r.source.bounds,revision:1,volume:n.component?{...r.volume,mask:n.component.mask}:r.volume,fall:{velocity:r.fall?.velocity??[0,0,0],angular:r.fall?.angular??(isTree(r.prop)?[.15,0,.12]:[0,0,0]),started:Date.now(),persistent:isTree(r.prop)||r.prop.kind==='rock'&&!r.object,split:r.fall?.split}});}
     }
   }
   apply(patch:WorldPatch,broadcast=true){this.revision=Math.max(this.revision,patch.revision);for(const r of patch.solids){const old=this.builds.scene.edits.get(r.id);if(!old||r.volume!==old.volume||r.removed!==old.removed||JSON.stringify(r.pose)!==JSON.stringify(old.pose)){this.geometryVersions.set(r.id,(this.geometryVersions.get(r.id)??0)+1);this.componentCache.delete(r.id);}}
