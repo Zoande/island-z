@@ -1,3 +1,4 @@
+import {groundTile,groundTiles} from '../shared/ground-regions';
 import {prepareTransfer,landChest} from './storage';
 import {hasCargo,type TransferRequest} from '../shared/storage';
 import type {InventoryState} from '../shared/inventory';
@@ -26,7 +27,7 @@ export class DestructionStore {
   readonly timings:{stage:string;milliseconds:number}[]=[];
   private collisionData=new WeakMap<VolumeState,import('../shared/volume-collision').CollisionBox[]>();
   private receipts=new Map<string,SavedEdit>();private componentCache=new Map<string,{revision:number;components:SolidComponent[]}>();private collisionCache=new Map<string,{revision:number;boxes:import('../shared/volume-collision').CollisionBox[];volume:VolumeState}>();private cadence=new Map<string,number>();private queue=Promise.resolve();private lanes=new Map<string,Promise<unknown>>();private records=0;private stopped=false;private supportRunning?:Promise<void>;private supportRequests=new Map<string,WorldAction>();private geometryVersions=new Map<string,number>();private placementEpoch=0;
-  constructor(readonly builds:BuildStore,readonly persistence:{append:(commit:import('./journal').WorldCommit)=>Promise<void>;loadCells?:(keys:string[],revision:number)=>Promise<SolidRecord[]>;protected?:()=>Point3[];activate?:(apply:()=>void)=>Promise<void>}={append:async()=>{}},readonly antiCheatEnabled=true){
+  constructor(readonly builds:BuildStore,readonly persistence:{append:(commit:import('./journal').WorldCommit)=>Promise<void>;loadCells?:(keys:string[],revision:number,objectsOnly?:boolean)=>Promise<SolidRecord[]>;loadTerrain?:(keys:string[],revision:number)=>Promise<SolidRecord[]>;protected?:()=>Point3[];activate?:(apply:()=>void)=>Promise<void>}={append:async()=>{}},readonly antiCheatEnabled=true){
     for(const kind of ['oak','birch','palm'])for(let i=0;i<(kind==='palm'?3:6);i++){const key=kind+'-'+i;if(!treeSolidAssets.has(key))treeSolidAssets.set(key,JSON.parse(readFileSync(new URL('../public/models/'+key+'-solid.json',import.meta.url),'utf8')));}
   }
   private activate(apply:()=>void){return this.persistence.activate?this.persistence.activate(apply):Promise.resolve(apply());}
@@ -42,7 +43,7 @@ export class DestructionStore {
   checkpoint():import('./journal').WorldCommit[]{return [...this.builds.scene.placed.values().map(s=>({kind:'build' as const,object:s.object!})),{kind:'edit',patch:{revision:this.revision,solids:[...this.builds.scene.edits.values()],removedBuilds:[...this.builds.scene.edits.values()].filter(r=>r.removed).map(r=>r.id),leveling:[...this.builds.scene.leveling.values()],openings:[...this.builds.scene.openings].map(([id,kind])=>({id,kind}))}},...[...this.supportRequests.values()].map(analysis=>({kind:'support' as const,analysis}))];}
 
   private measure(stage:string,start:number){this.timings.push({stage,milliseconds:performance.now()-start});if(this.timings.length>300)this.timings.shift();}
-  snapshot(keys:string[]){const wanted=new Set(keys),scene=this.builds.scene;const result={revision:this.revision,solids:[...scene.edits.values()].filter(r=>solidCells(r).some(k=>wanted.has(k))),leveling:[...scene.leveling.values()].filter(o=>wanted.has(buildCell(o.position[0],o.position[2]))),openings:[...scene.openings].filter(([id])=>{const r=scene.placed.get(id);return r&&wanted.has(buildCell(r.prop.x,r.prop.z));}).map(([id,kind])=>({id,kind})),removedBuilds:[]};this.pruneResident();return result;}
+  snapshot(keys:string[],objectsOnly=false){const wanted=new Set(keys),scene=this.builds.scene;const result={revision:this.revision,solids:[...(objectsOnly?scene.edits.objects:scene.edits).values()].filter(r=>solidCells(r).some(k=>wanted.has(k))),leveling:[...scene.leveling.values()].filter(o=>wanted.has(buildCell(o.position[0],o.position[2]))),openings:[...scene.openings].filter(([id])=>{const r=scene.placed.get(id);return r&&wanted.has(buildCell(r.prop.x,r.prop.z));}).map(([id,kind])=>({id,kind})),removedBuilds:[]};this.pruneResident();return result;}
   action(value:unknown,inventoryFor?: (record:SolidRecord,point:Point3)=>import('./journal').WorldCommit['inventory']):Promise<ActionResult>{const key=(value as any)?.targetId??'invalid',previous=this.lanes.get(key)??Promise.resolve();const task=previous.catch(()=>{}).then(async()=>{const start=performance.now();try{return await this.perform(value,inventoryFor);}finally{this.measure('acknowledgement',start);}});this.lanes.set(key,task);void task.finally(()=>{if(this.lanes.get(key)===task)this.lanes.delete(key);}).catch(()=>{});return task;}
   /** Share the edit queue with building and damage. Never acknowledge a
    * withdrawal before one durable record contains both resulting inventories. */
@@ -254,20 +255,36 @@ export class DestructionStore {
   // The journal is authoritative on entry. Loaded buckets then receive
   // all in-memory commits, so a strike need not reread every nearby file.
   private loadedBuckets=new Set<string>();
-  async hydrateCells(keys:string[]){
+  async hydrateCells(keys:string[],objectsOnly=false){
     if(!this.persistence.loadCells)return;
-    const missing=keys.filter(k=>!this.loadedBuckets.has(k));
+    const prefix=objectsOnly?'objects/':'';
+    const missing=keys.filter(k=>!this.loadedBuckets.has(k)&&!this.loadedBuckets.has(prefix+k));
     if(!missing.length)return;
-    for(const r of await this.persistence.loadCells(missing,this.revision)){
+    const records=await this.persistence.loadCells(missing,this.revision,objectsOnly);
+    this.adoptRecords(records,missing,prefix);
+  }
+  private adoptRecords(records:SolidRecord[],keys:string[],prefix:string){
+    for(const r of records){
       const old=this.builds.scene.edits.get(r.id);
       if(!old||old.revision<r.revision)this.builds.scene.applyRecord(r);
     }
-    for(const key of missing)this.loadedBuckets.add(key);
-    while(this.loadedBuckets.size>1024)this.loadedBuckets.delete(this.loadedBuckets.values().next().value!);
+    for(const key of keys)this.loadedBuckets.add(prefix+key);
+    while(this.loadedBuckets.size>4096)this.loadedBuckets.delete(this.loadedBuckets.values().next().value!);
   }
-  async hydrateNear(x:number,z:number){const keys:string[]=[];for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)keys.push(buildCell(x+dx*512,z+dz*512));await this.hydrateCells(keys);}
+  async hydrateNear(x:number,z:number){
+    const keys:string[]=[];
+    for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)keys.push(buildCell(x+dx*512,z+dz*512));
+    if(!this.persistence.loadTerrain)return this.hydrateCells(keys);
+    const missing=groundTiles(x,z,96).filter(k=>!this.loadedBuckets.has('soil/'+k));
+    await Promise.all([
+      this.hydrateCells(keys,true),
+      missing.length?this.persistence.loadTerrain(missing,this.revision).then(records=>this.adoptRecords(records,missing,'soil/')):undefined
+    ]);
+  }
   evictIdle(){this.pruneResident(true);}
-  private pruneResident(force=false){if(!this.persistence.loadCells||this.supportRunning)return;const scene=this.builds.scene,protectedPlayers=this.persistence.protected?.()??[];let bytes=[...scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0),0);for(const [id,r]of scene.edits){if(!force&&scene.edits.size<=128&&bytes<=32*1024*1024)break;const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];if(r.fall&&!r.fall.settled||this.supportRequests.has(id)||protectedPlayers.some(a=>Math.hypot(a[0]-p[0],a[2]-p[2])<128))continue;for(const key of solidCells(r))this.loadedBuckets.delete(key);scene.edits.delete(id);scene.damageCollision.delete(id);for(const key of this.collisionCache.keys())if(key.startsWith(id+':'))this.collisionCache.delete(key);this.componentCache.delete(id);bytes-=(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0);}}
+  private pruneResident(force=false){if(!this.persistence.loadCells||this.supportRunning)return;const scene=this.builds.scene,protectedPlayers=this.persistence.protected?.()??[];let bytes=[...scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0),0);for(const [id,r]of scene.edits){if(!force&&scene.edits.size<=128&&bytes<=32*1024*1024)break;const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];if(r.fall&&!r.fall.settled||this.supportRequests.has(id)||protectedPlayers.some(a=>Math.hypot(a[0]-p[0],a[2]-p[2])<128))continue;for(const key of solidCells(r)){this.loadedBuckets.delete(key);if(!r.volume.soil)this.loadedBuckets.delete('objects/'+key);}
+    if(r.volume.soil)this.loadedBuckets.delete('soil/'+groundTile(r.prop.x,r.prop.z));
+    scene.edits.delete(id);scene.damageCollision.delete(id);for(const key of this.collisionCache.keys())if(key.startsWith(id+':'))this.collisionCache.delete(key);this.componentCache.delete(id);bytes-=(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0);}}
 
   async compact(){await this.persistence.append({kind:'support'});}
   collision(id:string){const r=this.builds.scene.edits.get(id);if(!r)return;const boxes=this.collisionData.get(r.volume);return boxes?{revision:r.revision,boxes}:undefined;}

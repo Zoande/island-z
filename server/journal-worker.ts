@@ -1,3 +1,5 @@
+import {groundTile} from '../shared/ground-regions';
+import type {SavedGround} from '../shared/terrain-stroke';
 import {parentPort,workerData} from 'node:worker_threads';
 import {mkdirSync,openSync,closeSync,renameSync} from 'node:fs';
 import {join} from 'node:path';
@@ -12,8 +14,8 @@ const {directory,worldKey}=workerData;
 const cache=join(directory,'cells');
 mkdirSync(cache,{recursive:true});
 const journal=new JournalFiles(directory,worldKey);
-interface Entry {file:string;keys:string[];revision:number;active:boolean}
-const cellIndex=new Map<string,Set<string>>();
+interface Entry {file:string;keys:string[];revision:number;active:boolean;tile?:string}
+const cellIndex=new Map<string,Set<string>>(),fieldIndex=new Map<string,Set<string>>();
 const objects=new Map<string,BuildObject>();
 const solids=new Map<string,Entry>();
 const players=new Map<string,NonNullable<WorldCommit['players']>[number]>();
@@ -92,11 +94,40 @@ function archive(r:SolidRecord,worldRevision:number){
     if(!ids){ids=new Set();cellIndex.set(key,ids);}
     ids.add(r.id);
   }
-  solids.set(r.id,{file,keys,revision:worldRevision,active:!!r.fall&&!r.fall.settled&&!r.removed});
+  const tile=!r.removed&&r.prop.kind==='terrain'&&r.volume.soil?groundTile(r.prop.x,r.prop.z):undefined;
+  if(tile!==old?.tile){
+    if(old?.tile){
+      const ids=fieldIndex.get(old.tile);
+      ids?.delete(r.id);
+      if(!ids?.size)fieldIndex.delete(old.tile);
+    }
+    if(tile){
+      let ids=fieldIndex.get(tile);
+      if(!ids){ids=new Set();fieldIndex.set(tile,ids);}
+      ids.add(r.id);
+    }
+  }
+  solids.set(r.id,{file,keys,revision:worldRevision,active:!!r.fall&&!r.fall.settled&&!r.removed,tile});
 }
-function readCells(keys:string[],maxRevision:number){
-  const ids=new Set(keys.flatMap(key=>[...cellIndex.get(key)??[]]));
-  return [...ids].map(id=>solids.get(id)!).filter(e=>e.revision<=maxRevision).map(e=>readArchived(e.file));
+function readCells(keys:string[],maxRevision:number,mode:'all'|'objects'|'terrain'){
+  const index=mode==='terrain'?fieldIndex:cellIndex;
+  const ids=new Set(keys.flatMap(key=>[...index.get(key)??[]]));
+  const result:SolidRecord[]=[];
+  for(const id of ids){
+    const e=solids.get(id)!;
+    if(e.revision<=maxRevision&&(mode!=='objects'||!e.tile))result.push(readArchived(e.file));
+  }
+  return result;
+}
+function readFields(keys:string[],maxRevision:number){
+  const result:SavedGround[]=[];
+  for(const key of new Set(keys))for(const id of fieldIndex.get(key)??[]){
+    const e=solids.get(id)!;
+    if(e.revision>maxRevision)continue;
+    const {prop,volume,revision}=readArchived(e.file);
+    result.push([prop.x,prop.y,prop.z,revision,volume.soil!]);
+  }
+  return result;
 }
 
 function metadata():WorldCommit[]{
@@ -123,7 +154,7 @@ function boot(){
     for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)keys.add(buildCell(x+dx*512,z+dz*512));
   }
   // Resume unfinished support jobs even if the last player left that cell.
-  const initial=[...solids].filter(([id,e])=>support.has(id)||e.active||e.keys.some(k=>keys.has(k)))
+  const initial=[...solids].filter(([id,e])=>support.has(id)||e.active||!e.tile&&e.keys.some(k=>keys.has(k)))
     .map(([,e])=>readArchived(e.file));
   return [...metadata(),edits(initial,revision,[...leveling.values()],[...openings.values()])];
 }
@@ -172,7 +203,8 @@ parentPort!.on('message',async m=>{
         break;
       }
       case 'loadWorld':value=boot();break;
-      case 'cells':value=readCells(m.value.keys,m.value.revision);break;
+      case 'cells':value=readCells(m.value.keys,m.value.revision,m.value.mode);break;
+      case 'fields':value=readFields(m.value.keys,m.value.revision);break;
       case 'append':{
         journal.append(m.value);
         try{project(m.value);}catch(error){
