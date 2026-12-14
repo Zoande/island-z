@@ -24,5 +24,10 @@ export class WorldJournal {
  }
  append(commit:WorldCommit):Promise<void>{return this.request('append',commit);}
  checkpoint(commits:WorldCommit[]):Promise<void>{return this.request('checkpoint',commits);}
- async close(){await this.request('flush');await this.worker?.terminate();this.worker=undefined;}
+ async close(){
+   const worker=this.worker;
+   if(!worker)return;
+   try{await this.request('flush');}
+   finally{await worker.terminate();this.worker=undefined;}
+ }
 }

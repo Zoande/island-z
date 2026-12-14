@@ -4,7 +4,6 @@ import {join} from 'node:path';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {setImmediate as yieldToCommands} from 'node:timers/promises';
 import {decodeMessage,encodeMessage} from '../shared/network';
-import type {SolidRecord} from '../shared/destruction';
 import type {WorldCommit} from './journal';
 
 const HEADER=36,MAX_STORED=64*1024*1024,MAX_RAW=256*1024*1024;
@@ -65,13 +64,6 @@ function readFrames(path:string,recover:boolean,accept:(value:any,digest:Buffer)
       ftruncateSync(file,offset);fsyncSync(file);
     }
   }finally{closeSync(file);}
-}
-
-export function readArchivedRecord(path:string){
-  let record:SolidRecord|undefined;
-  readFrames(path,false,value=>{record=value;});
-  if(!record)throw new Error('Missing archived record');
-  return record;
 }
 
 const validSequence=(v:number)=>Number.isSafeInteger(v)&&v>=0;

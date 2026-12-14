@@ -1,20 +1,21 @@
 import {groundTile} from '../shared/ground-regions';
 import type {SavedGround} from '../shared/terrain-stroke';
 import {parentPort,workerData} from 'node:worker_threads';
-import {mkdirSync,openSync,closeSync,renameSync} from 'node:fs';
+import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {createHash} from 'node:crypto';
+import {CellCache} from './cell-cache';
 import {solidCells,type SolidRecord,type WorldAction,type WorldPatch} from '../shared/destruction';
 import {buildCell,type BuildObject} from '../shared/object-registry';
 import type {InventoryState} from '../shared/inventory';
 import type {WorldCommit} from './journal';
-import {frame,JournalFiles,readArchivedRecord,writeAll} from './journal-file';
+import {JournalFiles} from './journal-file';
 
 const {directory,worldKey}=workerData;
 const cache=join(directory,'cells');
 mkdirSync(cache,{recursive:true});
 const journal=new JournalFiles(directory,worldKey);
-interface Entry {file:string;keys:string[];revision:number;active:boolean;tile?:string}
+const archiveStore=new CellCache(join(cache,worldKey+'.scratch'));
+interface Entry {id:string;keys:string[];revision:number;active:boolean;tile?:string}
 const cellIndex=new Map<string,Set<string>>(),fieldIndex=new Map<string,Set<string>>();
 const objects=new Map<string,BuildObject>();
 const solids=new Map<string,Entry>();
@@ -51,38 +52,18 @@ function project(commit:WorldCommit){
   for(const m of commit.motion??[]){
     const entry=solids.get(m.id);
     if(!entry)continue;
-    const r=readArchived(entry.file);
+    const r=archiveStore.read(entry.id);
     if(r.revision===m.revision)archive({...r,pose:m.pose,fall:m.fall},entry.revision);
   }
 }
 
-// The fsynced log is the only authority. Cell files are derived scratch
-// data rebuilt by boot. Keep a bounded set of recent 1 m cells in memory.
-const hotGround=new Map<string,SolidRecord>();
+// Freeze the first old version only when a concurrent edit touches a
+// not-yet-written checkpoint page. The log remains authoritative.
 let pendingSnapshot:Map<string,SolidRecord|undefined>|undefined;
-function readArchived(file:string):SolidRecord{
-  return hotGround.get(file)??readArchivedRecord(file);
-}
-function writeArchived(file:string,r:SolidRecord){
-  const f=openSync(file+'.tmp','w');
-  try{writeAll(f,frame(r));}finally{closeSync(f);}
-  renameSync(file+'.tmp',file);
-}
 function archive(r:SolidRecord,worldRevision:number){
-  const old=solids.get(r.id);
-  const file=old?.file??join(cache,worldKey+'-'+createHash('sha256').update(r.id).digest('hex').slice(0,32)+'.bin');
-  // A concurrent edit can only change a pending page by replacing its
-  // archived record. Preserve the first old version until that page is read.
-  if(pendingSnapshot?.has(file)&&!pendingSnapshot.get(file))pendingSnapshot.set(file,readArchived(file));
-  hotGround.delete(file);
-  if(r.prop.kind==='terrain'&&r.volume.soil){
-    hotGround.set(file,r);
-    if(hotGround.size>2048){
-      const [old,record]=hotGround.entries().next().value!;
-      writeArchived(old,record);
-      hotGround.delete(old);
-    }
-  }else writeArchived(file,r);
+  const id=r.id,old=solids.get(id);
+  if(pendingSnapshot?.has(id)&&!pendingSnapshot.get(id))pendingSnapshot.set(id,archiveStore.read(id));
+  archiveStore.set(r);
   for(const key of old?.keys??[]){
     const ids=cellIndex.get(key);
     ids?.delete(r.id);
@@ -107,7 +88,7 @@ function archive(r:SolidRecord,worldRevision:number){
       ids.add(r.id);
     }
   }
-  solids.set(r.id,{file,keys,revision:worldRevision,active:!!r.fall&&!r.fall.settled&&!r.removed,tile});
+  solids.set(id,{id,keys,revision:worldRevision,active:!!r.fall&&!r.fall.settled&&!r.removed,tile});
 }
 function readCells(keys:string[],maxRevision:number,mode:'all'|'objects'|'terrain'){
   const index=mode==='terrain'?fieldIndex:cellIndex;
@@ -115,7 +96,7 @@ function readCells(keys:string[],maxRevision:number,mode:'all'|'objects'|'terrai
   const result:SolidRecord[]=[];
   for(const id of ids){
     const e=solids.get(id)!;
-    if(e.revision<=maxRevision&&(mode!=='objects'||!e.tile))result.push(readArchived(e.file));
+    if(e.revision<=maxRevision&&(mode!=='objects'||!e.tile))result.push(archiveStore.read(e.id));
   }
   return result;
 }
@@ -124,7 +105,7 @@ function readFields(keys:string[],maxRevision:number){
   for(const key of new Set(keys))for(const id of fieldIndex.get(key)??[]){
     const e=solids.get(id)!;
     if(e.revision>maxRevision)continue;
-    const {prop,volume,revision}=readArchived(e.file);
+    const {prop,volume,revision}=archiveStore.read(e.id);
     result.push([prop.x,prop.y,prop.z,revision,volume.soil!]);
   }
   return result;
@@ -155,7 +136,7 @@ function boot(){
   }
   // Resume unfinished support jobs even if the last player left that cell.
   const initial=[...solids].filter(([id,e])=>support.has(id)||e.active||!e.tile&&e.keys.some(k=>keys.has(k)))
-    .map(([,e])=>readArchived(e.file));
+    .map(([,e])=>archiveStore.read(e.id));
   return [...metadata(),edits(initial,revision,[...leveling.values()],[...openings.values()])];
 }
 
@@ -168,13 +149,13 @@ function* pages(fallback:WorldCommit[]):Generator<WorldCommit[]>{
   // never mutated. Copy individual voxel records only on concurrent writes.
   const at=revision,grades=[...leveling.values()],holes=[...openings.values()],commits=metadata();
   const reading=pendingSnapshot=new Map<string,SolidRecord|undefined>();
-  for(const {file} of solids.values())reading.set(file,undefined);
+  for(const id of solids.keys())reading.set(id,undefined);
   for(let i=0;i<commits.length;i+=64)yield commits.slice(i,i+64);
   for(let i=0;i<Math.max(1,grades.length,holes.length);i+=128)yield [edits([],at,grades.slice(i,i+128),holes.slice(i,i+128))];
   let batch:SolidRecord[]=[],bytes=0,start=performance.now();
-  for(const [file,saved] of reading){
-    const r=saved??readArchived(file);
-    reading.delete(file);
+  for(const [id,saved] of reading){
+    const r=saved??archiveStore.read(id);
+    reading.delete(id);
     batch.push(r);
     bytes+=(r.volume.soil?.byteLength??0)+Object.keys(r.volume.bricks).length*1024+r.source.primitives.length*200;
     if(batch.length>=64||bytes>=512*1024||performance.now()-start>4){
@@ -214,7 +195,7 @@ parentPort!.on('message',async m=>{
         break;
       }
       case 'checkpoint':await save(m.value);break;
-      case 'flush':while(busy)await busy;journal.flush();break;
+      case 'flush':while(busy)await busy;journal.flush();archiveStore.close();journal.close();break;
       default:throw new Error('Unknown journal command');
     }
     parentPort!.postMessage({id:m.id,value});
