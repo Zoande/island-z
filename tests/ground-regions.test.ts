@@ -1,3 +1,4 @@
+import {physicsTiles,physicsTile,REFRESH_STEP} from '../server/terrain-window';
 import {it,expect} from 'vitest';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -43,7 +44,20 @@ it('loads build silhouettes independently of nearby soil and exports each field 
     expect(await journal.fields(['0:0'],6)).toEqual([]);
     expect(await journal.cells(['0:0'],7,'terrain')).toEqual(cells.slice(1,3));
     expect((await journal.fields(['-1:0','0:0','0:0'],7)).map(c=>c[0])).toEqual([-1,0,63]);
+    expect((await journal.fields(['0:0'],7,true)).map(c=>c[0])).toEqual([0]);
+    expect((await journal.fields(['-1:0','3:0'],7,true)).map(c=>c[0])).toEqual([-1,63]);
     expect(await journal.fields(['1:0'],7)).toEqual([[64,0,1,1,cells[3].volume.soil]]);
     expect(await journal.cells(['0:0'],7)).toHaveLength(7);
   }finally{await journal.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+it('keeps a full sprint and tool reach loaded even just before the next refresh',()=>{
+  for(const [x,z]of [[0,0],[-512,.001],[215.6,-95.27],[1e7,-1e7]]){
+    const keys=new Set(physicsTiles(x,z));
+    for(let i=0;i<180;i++){
+      const radius=REFRESH_STEP+21;
+      expect(keys.has(physicsTile(x+Math.sin(i)*radius,z+Math.cos(i)*radius))).toBe(true);
+    }
+    expect(keys.has(physicsTile(x,z+63))).toBe(false);
+  }
 });

@@ -19,8 +19,8 @@ export class WorldJournal {
  cells(keys:string[],revision:number,mode:'all'|'objects'|'terrain'='all'):Promise<import('../shared/destruction').SolidRecord[]>{
    return this.request('cells',{keys,revision,mode});
  }
- fields(keys:string[],revision:number):Promise<SavedGround[]>{
-   return this.request('fields',{keys,revision});
+ fields(keys:string[],revision:number,physics=false):Promise<SavedGround[]>{
+   return this.request('fields',{keys,revision,physics});
  }
  append(commit:WorldCommit):Promise<void>{return this.request('append',commit);}
  checkpoint(commits:WorldCommit[]):Promise<void>{return this.request('checkpoint',commits);}

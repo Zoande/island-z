@@ -1,3 +1,4 @@
+import {physicsTile} from './terrain-window';
 import {groundTile} from '../shared/ground-regions';
 import type {SavedGround} from '../shared/terrain-stroke';
 import {parentPort,workerData} from 'node:worker_threads';
@@ -15,8 +16,9 @@ const cache=join(directory,'cells');
 mkdirSync(cache,{recursive:true});
 const journal=new JournalFiles(directory,worldKey);
 const archiveStore=new CellCache(join(cache,worldKey+'.scratch'));
-interface Entry {id:string;keys:string[];revision:number;active:boolean;tile?:string}
+interface Entry {id:string;keys:string[];revision:number;active:boolean;tile?:string;physics?:string}
 const cellIndex=new Map<string,Set<string>>(),fieldIndex=new Map<string,Set<string>>();
+const physicsIndex=new Map<string,Set<string>>();
 const objects=new Map<string,BuildObject>();
 const solids=new Map<string,Entry>();
 const players=new Map<string,NonNullable<WorldCommit['players']>[number]>();
@@ -76,19 +78,23 @@ function archive(r:SolidRecord,worldRevision:number){
     ids.add(r.id);
   }
   const tile=!r.removed&&r.prop.kind==='terrain'&&r.volume.soil?groundTile(r.prop.x,r.prop.z):undefined;
-  if(tile!==old?.tile){
-    if(old?.tile){
-      const ids=fieldIndex.get(old.tile);
-      ids?.delete(r.id);
-      if(!ids?.size)fieldIndex.delete(old.tile);
-    }
-    if(tile){
-      let ids=fieldIndex.get(tile);
-      if(!ids){ids=new Set();fieldIndex.set(tile,ids);}
-      ids.add(r.id);
-    }
+  const physics=tile?physicsTile(r.prop.x,r.prop.z):undefined;
+  indexGround(fieldIndex,id,old?.tile,tile);
+  indexGround(physicsIndex,id,old?.physics,physics);
+  solids.set(id,{id,keys,revision:worldRevision,active:!!r.fall&&!r.fall.settled&&!r.removed,tile,physics});
+}
+function indexGround(index:Map<string,Set<string>>,id:string,old?:string,key?:string){
+  if(old===key)return;
+  if(old){
+    const ids=index.get(old);
+    ids?.delete(id);
+    if(!ids?.size)index.delete(old);
   }
-  solids.set(id,{id,keys,revision:worldRevision,active:!!r.fall&&!r.fall.settled&&!r.removed,tile});
+  if(key){
+    let ids=index.get(key);
+    if(!ids){ids=new Set();index.set(key,ids);}
+    ids.add(id);
+  }
 }
 function readCells(keys:string[],maxRevision:number,mode:'all'|'objects'|'terrain'){
   const index=mode==='terrain'?fieldIndex:cellIndex;
@@ -100,9 +106,10 @@ function readCells(keys:string[],maxRevision:number,mode:'all'|'objects'|'terrai
   }
   return result;
 }
-function readFields(keys:string[],maxRevision:number){
+function readFields(keys:string[],maxRevision:number,physics:boolean){
+  const index=physics?physicsIndex:fieldIndex;
   const result:SavedGround[]=[];
-  for(const key of new Set(keys))for(const id of fieldIndex.get(key)??[]){
+  for(const key of new Set(keys))for(const id of index.get(key)??[]){
     const e=solids.get(id)!;
     if(e.revision>maxRevision)continue;
     const {prop,volume,revision}=archiveStore.read(e.id);
@@ -185,7 +192,7 @@ parentPort!.on('message',async m=>{
       }
       case 'loadWorld':value=boot();break;
       case 'cells':value=readCells(m.value.keys,m.value.revision,m.value.mode);break;
-      case 'fields':value=readFields(m.value.keys,m.value.revision);break;
+      case 'fields':value=readFields(m.value.keys,m.value.revision,m.value.physics);break;
       case 'append':{
         journal.append(m.value);
         try{project(m.value);}catch(error){

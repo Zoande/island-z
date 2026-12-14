@@ -1,3 +1,4 @@
+import {REFRESH_STEP} from './terrain-window';
 import {groundTile,parentCell,MAX_GROUND_TILES} from '../shared/ground-regions';
 import {CrewEncoder} from '../shared/crew-pack';
 import {unpackSteps,unpackMotion,packOwner} from '../shared/movement-pack';
@@ -45,7 +46,11 @@ export class WorldRuntime {
   // simulation steps. Apply immediately so independent edits share one tick
   // instead of making the world commit queue wait 33 ms per player.
   this.edits=new DestructionStore(this.builds,{append:async c=>{if(c.kind==='edit'&&c.result&&(c.result as any).ok)c={...c,result:{ok:true,requestId:c.requestId,patch:{revision:c.patch!.revision,actionId:c.requestId,solids:[],removedBuilds:[],leveling:[],openings:[]}}};const receiptFingerprint=c.requestId?this.pendingFingerprints.get(c.requestId):undefined;await this.journal.append({...c,receiptFingerprint});if(c.requestId&&c.fingerprint&&c.result)this.rememberReceipt(c.requestId,receiptFingerprint??c.fingerprint,c.result);},loadCells:directory?(keys,revision,objectsOnly)=>this.journal.cells(keys,revision,objectsOnly?'objects':'all'):undefined,
-    loadTerrain:directory?(keys,revision)=>this.journal.cells(keys,revision,'terrain'):undefined,protected:()=>[...this.sessions.values()].map(s=>[...s.character.feet]as Point3)},this.antiCheatEnabled);
+    loadTerrain:directory?async(keys,revision)=>{
+      const fields=await this.journal.fields(keys,revision,true);
+      return fields.map(field=>this.builds.scene.savedGround(field));
+    }:undefined,
+    protected:()=>[...this.sessions.values()].map(s=>[...s.character.feet]as Point3)},this.antiCheatEnabled);
  }
  async initialize(){await Promise.all([initializePhysics(),this.edits.jobs.warm()]);const commits=await this.journal.loadWorld();
   // Persist one clock anchor per world, including through empty checkpoints.
@@ -302,7 +307,7 @@ export class WorldRuntime {
  private prepareMovement(s:Session){
    if(this.closing||s.leaving||s.refresh||!this.journal.directory)return;
    const [x,,z]=s.character.feet;
-   if(s.centre&&(x-s.centre[0])**2+(z-s.centre[1])**2<32**2)return;
+   if(s.centre&&(x-s.centre[0])**2+(z-s.centre[1])**2<REFRESH_STEP**2)return;
    s.refresh=this.edits.prepareNearby(x,z).then(()=>{
      if(s.leaving)return;
      s.centre=[x,z];
