@@ -33,7 +33,8 @@
     "check:landscape": "tsx scripts/check-landscape.ts",
     "benchmark:excavation": "tsx scripts/benchmark-excavation.ts",
     "check:ground-preview": "tsx scripts/check-ground-preview.ts",
-    "check:prop-preview": "tsx scripts/check-prop-preview.ts"
+    "check:prop-preview": "tsx scripts/check-prop-preview.ts",
+    "benchmark:settlement": "tsx scripts/benchmark-settlement.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
