@@ -1,3 +1,4 @@
+import type {SavedGround} from './terrain-stroke';
 import {SceneEdits} from './scene-edits';
 import {WorldGenerator,type Prop} from './world';
 import {rockPoints,ROCK_VARIANTS,FIRST_STRATUM,ROCK_RINGS,ROCK_SEGMENTS,type Point3} from './rocks';
@@ -32,8 +33,18 @@ export class BuildScene {
   private terrainVolumes=new WeakMap<SolidRecord,SparseVolume>();
   private surfaceCache=new Map<string,ReturnType<WorldGenerator['sample']>>();
   terrainRecord(point:Point3):SolidRecord {
-    const old=this.edits.get(terrainId(point));
-    if(old)return old;
+    return this.edits.get(terrainId(point))??this.baseGround(point);
+  }
+  /** Retain compact samples on arrival. The geometry worker, movement
+   * capsule or a new stroke may need the seed-derived field later. */
+  savedGround([x,y,z,revision,soil]:SavedGround):SolidRecord{
+    const scene=this;
+    let field:SolidRecord['source']|undefined;
+    return {id:terrainId([x,y,z]),prop:{kind:'terrain',x,y,z,scale:1,rotation:0,variant:0},
+      volume:{version:1,bricks:{},soil},revision,
+      get source(){return field??=scene.baseGround([x,y,z]).source;}};
+  }
+  private baseGround(point:Point3):SolidRecord{
     const sample=(x:number,z:number)=>{
       const key=x+':'+z;
       let value=this.surfaceCache.get(key);

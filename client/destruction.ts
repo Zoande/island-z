@@ -1,3 +1,4 @@
+import {groundTile} from '../shared/ground-regions';
 import type {GroundMeshJob} from './volume.worker';
 import {groundView} from './ground-batches';
 import {isForestSpecies,treeSpecies} from '../shared/species';
@@ -457,10 +458,13 @@ export class DestructionController {
   }
   acceptCollisions(collisions:{id:string;revision:number;boxes:CollisionBox[]}[]){for(const c of collisions){const r=this.authoritative.get(c.id);if(r&&!r.volume.soil&&!r.removed&&r.revision===c.revision){this.boxes.set(c.id,c.boxes);this.building.scene.setDamageCollision(r,c.boxes);}}}
   acceptMotion(message:any){for(const state of message.states){const old=this.authoritative.get(state.id);if(!old||old.removed||old.revision!==state.revision)continue;const to={...old,pose:state.pose,fall:state.fall};this.authoritative.set(state.id,to);const from=this.building.scene.edits.get(state.id)??old;if(from.pose&&to.pose)this.poses.set(state.id,{from,to,time:performance.now()});else{this.building.scene.edits.set(state.id,to);this.renderer.updateDamagedPose(to);}}}
-  evict(wanted:Set<string>){
+  evict(wanted:Set<string>,fields?:Set<string>){
     for(const id of this.building.scene.openings.keys())if(!this.building.scene.placed.get(id)&&!this.authoritative.has(id))this.building.scene.openings.delete(id);
     for(const [id,floor]of this.building.scene.leveling)if(!wanted.has(`${Math.floor(floor.position[0]/512)}:${Math.floor(floor.position[2]/512)}`))this.building.scene.forgetLeveling(id);
-    for(const [id,r]of this.authoritative){if(solidCells(r).some(k=>wanted.has(k))||[...this.pending.values()].some(p=>p.request.targetId===id))continue;
+    const keep=new Set([...this.pending.values()].map(p=>p.request.targetId));
+    for(const [id,r]of this.authoritative){
+      const nearby=fields&&r.volume.soil?fields.has(groundTile(r.prop.x,r.prop.z)):solidCells(r).some(k=>wanted.has(k));
+      if(nearby||keep.has(id))continue;
       this.groundResident.delete(id);this.authoritative.delete(id);this.building.scene.edits.delete(id);this.building.scene.damageCollision.delete(id);this.generated.delete(id);this.generatedVolumes.delete(id);this.meshes.delete(id);this.meshLods.delete(id);this.boxes.delete(id);this.tasks.delete(id);this.terrainBatchReady.delete(id);this.deferredGeometry.delete(id);this.predictions.delete(id);this.predictionEpoch.delete(id);this.predictionStartedAt.delete(id);this.poses.delete(id);this.renderer.removeDamagedMesh(id);this.building.scene.editedCollisionReady.delete(id);
       this.pruneTerrainBatchesForEvicted(id);
     }

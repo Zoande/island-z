@@ -1,3 +1,4 @@
+import {groundTile,GROUND_TILE} from '../shared/ground-regions';
 import {chromium} from 'playwright';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -20,7 +21,17 @@ const origin='http://127.0.0.1:4118',prefix=resolve('artifacts/network-worker-')
 const fixtureWorld=new BuildStore({seed:'network-worker-check',islandSizeMeters:1024}),fixtureJournal=new WorldJournal(directory,fixtureWorld.worldKey);
 const fixtureCharacter=new Character({} as any);fixtureCharacter.spawn(...worldSpawn(fixtureWorld.scene));fixtureCharacter.damage('leftLeg',80,'heavy');
 let fixtureInventory=emptyInventory();for(const [item,count] of [['wood',10],['sand',4],['dirt',4],['crutches',1],['bandage',2]] as const)fixtureInventory=addItems(fixtureInventory,item,count)!;
-await fixtureJournal.loadWorld();await fixtureJournal.append({kind:'players',players:[{id:'worker-test-client-00001',nickname:'Worker',state:fixtureCharacter.capture(),selectedSlot:8}],inventory:{id:'worker-test-client-00001',state:fixtureInventory}});await fixtureJournal.close();
+await fixtureJournal.loadWorld();await fixtureJournal.append({kind:'players',players:[{id:'worker-test-client-00001',nickname:'Worker',state:fixtureCharacter.capture(),selectedSlot:8}],inventory:{id:'worker-test-client-00001',state:fixtureInventory}});
+const tile=groundTile(fixtureCharacter.feet[0],fixtureCharacter.feet[2]);
+const [tx,tz]=tile.split(':').map(n=>Number(n)*GROUND_TILE);
+const solids=Array.from({length:257},(_,i)=>{
+ const x=tx+(fixtureCharacter.feet[0]-tx<32?40:4)+i%17;
+ const z=tz+(fixtureCharacter.feet[2]-tz<32?40:4)+Math.floor(i/17);
+ const r=fixtureWorld.scene.terrainRecord([x,fixtureWorld.scene.terrain(x+.5,z+.5).height-.07,z]);
+ r.volume.soil=new Int16Array([2456,1,i+15]);r.revision=1;return r;
+});
+await fixtureJournal.append({kind:'edit',patch:{revision:1,solids,removedBuilds:[],leveling:[],openings:[]}});
+await fixtureJournal.close();
 const server=createWorldServer({seed:'network-worker-check',islandSizeMeters:1024},{saveDirectory:directory,origins:[origin]});
 await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
 const api=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -100,9 +111,19 @@ try{
  const serverTreated=await waitPeer('players',m=>m.players.some((p:any)=>p.id==='worker-test-client-00001'&&p.ack>=stand.players.find((q:any)=>q.id==='worker-test-client-00001').ack&&p.state.health.leftLeg.bleeding==='none'));
  const treatedPlayer=serverTreated.players.find((p:any)=>p.id==='worker-test-client-00001');if(treatedPlayer.state.health.leftLeg.healingCap!==70)throw new Error('Server player snapshot missed the bandage health update');
  report.injury={healthSegments:Object.keys(firstWelcome.state.health).length,leftLegBefore:firstWelcome.state.health.leftLeg,crutchesOffhand:true,walkingWithoutForcedCrawl:true,manualCrawlThenStand:true,bandageConsumed:1,bleedingStopped:true,heavyWoundCap:treatedPlayer.state.health.leftLeg.healingCap};
- await page.evaluate(({cell})=>{const w=(window as any).__worker;w.postMessage({type:'interest',cells:[cell]});w.postMessage({type:'baseline',rpc:1,cells:[cell]});w.postMessage({type:'input',input:{x:0,z:1,sprint:false,jump:false}});}, {cell});
+ if(firstWelcome.fields!==1)throw Error('Missing ground streaming negotiation');
+ await page.evaluate(({cell,tile})=>{const w=(window as any).__worker;w.postMessage({type:'interest',cells:[cell],fields:[tile]});
+   w.postMessage({type:'baseline',rpc:1,cells:[cell],fields:[tile]});w.postMessage({type:'input',input:{x:0,z:1,sprint:false,jump:false}});}, {cell,tile});
  await waitFor(()=>((window as any).__workerMessages??[]).some((m:any)=>m.type==='players'&&m.message.players.some((p:any)=>p.id==='worker-test-client-00001')));
  await waitFor(()=>((window as any).__workerMessages??[]).some((m:any)=>m.rpc===1));const baseline=await page.evaluate(()=>((window as any).__workerMessages as any[]).find(m=>m.rpc===1));if(baseline?.error)throw new Error(baseline.error);
+ const fields=await page.evaluate(()=>{
+   const messages=(window as any).__workerMessages as any[];
+   const pages=messages.filter(m=>m.type==='world'&&m.message.fields).map(m=>m.message.fields);
+   const payload=pages.flat().map(c=>c[4][2]).sort((a,b)=>a-b);
+   return {pages:pages.length,fields:payload.length,complete:payload.every((v,i)=>v===i+15)};
+ });
+ if(fields.pages!==3||fields.fields!==257||!fields.complete)throw Error('Saved field page missing or duplicated');
+ report.terrainStream=fields;
  const deliveries=await page.evaluate(()=>((window as any).__workerMessages as any[]).filter(m=>m.type==='world'&&m.message.cells).length);
  if(deliveries!==1||baseline.value.edits||baseline.value.cells.length)throw Error('Region data was not delivered exactly once');
  const welcomeCount=await page.evaluate(()=>((window as any).__workerMessages as any[]).filter(m=>m.type==='welcome').length);

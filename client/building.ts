@@ -1,3 +1,5 @@
+import {groundTiles,GROUND_TILE} from '../shared/ground-regions';
+import type {SavedGround} from '../shared/terrain-stroke';
 import {isSeat,usableSurface} from '../shared/rest';
 import type {MultiplayerClient} from './multiplayer';
 import type {PlayerCamera} from './camera';
@@ -14,14 +16,15 @@ import {describeHud,itemDisplayName} from './interaction-context';
 interface Snapshot {edits?:WorldPatch;worldKey:string;revision:number;unchanged:boolean;cells:{key:string;objects:BuildObject[]}[]}
 interface Cell {revision:number;objects:BuildObject[]}
 export interface BuildTransport {
-  snapshot(cells:string[],since:number|undefined,signal:AbortSignal):Promise<Snapshot>;
+  snapshot(cells:string[],since:number|undefined,signal:AbortSignal,fields?:string[]):Promise<Snapshot>;
   place(request:BuildRequest,signal:AbortSignal):Promise<BuildResult>;
   door?(request:DoorRequest,signal:AbortSignal):Promise<BuildResult>;
 }
 /** Owns optimistic overlays and bounded region snapshots, independently of rendering. */
 export class BuildingController {
   network?:MultiplayerClient;private lastCellSignature='';
-  private region?:{x:number;z:number;range:number;keys:string[];signature:string};
+  private region?:{x:number;z:number;range:number;keys:string[];fields?:string[];signature:string};
+  private loadedFields=new Set<string>();
   private interest=new Set<string>();
   readonly scene:BuildScene;readonly destruction:DestructionController;selected=8;variant=0;rotation=0;tilt=0;preview:Placement|null=null;
   readonly pending=new Map<string,BuildObject>();private confirmed=new Map<string,{object:BuildObject;revision:number}>();
@@ -169,7 +172,8 @@ export class BuildingController {
    * travelling a short distance, not on every camera or mouse update. */
   private regionWindow(){
     const [x,,z]=this.camera.position,range=qualities[this.renderer.quality].trees,old=this.region;
-    if(old&&old.range===range&&(old.x-x)**2+(old.z-z)**2<24**2)return old;
+    const separate=!!this.network?.streamFields;
+    if(old&&!!old.fields===separate&&old.range===range&&(old.x-x)**2+(old.z-z)**2<24**2)return old;
     const radius=range+BUILD_CELL,keys:string[]=[];
     for(let cz=Math.floor((z-radius)/BUILD_CELL);cz<=Math.floor((z+radius)/BUILD_CELL);cz++){
       for(let cx=Math.floor((x-radius)/BUILD_CELL);cx<=Math.floor((x+radius)/BUILD_CELL);cx++){
@@ -178,7 +182,8 @@ export class BuildingController {
         if(dx*dx+dz*dz<=radius*radius)keys.push(`${cx}:${cz}`);
       }
     }
-    return this.region={x,z,range,keys,signature:keys.join(',')};
+    const fields=separate?groundTiles(x,z):undefined;
+    return this.region={x,z,range,keys,fields,signature:keys.join(',')+'/'+(fields?.join(',')??'')};
   }
   async initialize(){await this.destruction.initialize();await this.sync();}
   private confirmBuild(object:BuildObject,revision:number){
@@ -224,22 +229,26 @@ export class BuildingController {
   async sync(travelling=false) {
     if(this.polling||this.disposed||this.worldChanged)return;
     this.polling=true;this.lastPoll=performance.now();
-    const {x,z,keys,signature}=this.regionWindow(),wanted=new Set(keys);
+    const {x,z,keys,signature,fields}=this.regionWindow(),wanted=new Set(keys);
     this.interest=wanted;
-    const missing=travelling&&this.network&&this.connection==='Connected'?keys.filter(k=>!this.cells.has(k)):[...keys];
-    const distance=(key:string)=>{
+    const incremental=travelling&&this.network&&this.connection==='Connected';
+    const missing=incremental?keys.filter(k=>!this.cells.has(k)):[...keys];
+    const tiles=fields?.filter(k=>!incremental||!this.loadedFields.has(k))??[];
+    const distance=(key:string,size=BUILD_CELL)=>{
       const [cx,cz]=key.split(':').map(Number);
-      return ((cx+.5)*BUILD_CELL-x)**2+((cz+.5)*BUILD_CELL-z)**2;
+      return ((cx+.5)*size-x)**2+((cz+.5)*size-z)**2;
     };
     const priority=new Map(missing.map(k=>[k,distance(k)]));
     missing.sort((a,b)=>priority.get(a)!-priority.get(b)!);
-    this.network?.setInterest(keys);
+    const proximity=new Map(tiles.map(k=>[k,distance(k,GROUND_TILE)]));
+    tiles.sort((a,b)=>proximity.get(a)!-proximity.get(b)!);
+    this.network?.setInterest(keys,fields);
     try {
-      const groups:string[][]=[];
+      const groups:string[][]=tiles.length?[[]]:[];
       for(let i=0;i<missing.length;i+=64)groups.push(missing.slice(i,i+64));
       const snapshots=await Promise.all(groups.map(group=>{
-        const since=group.every(key=>this.cells.has(key))?Math.min(...group.map(key=>this.cells.get(key)!.revision)):undefined;
-        return this.transport.snapshot(group,since,AbortSignal.any([this.abort.signal,AbortSignal.timeout(60000)]));
+        const since=group.length&&group.every(key=>this.cells.has(key))?Math.min(...group.map(key=>this.cells.get(key)!.revision)):undefined;
+        return this.transport.snapshot(group,since,AbortSignal.any([this.abort.signal,AbortSignal.timeout(60000)]),group.length?undefined:tiles);
       }));
       if(this.disposed)return;
       for(const snapshot of snapshots){
@@ -257,7 +266,8 @@ export class BuildingController {
           if(!this.pending.has(id)&&!cell?.objects.some(o=>o.id===id))this.scene.remove(id);
         }
       }
-      this.destruction.evict(wanted);
+      this.loadedFields=new Set(fields);
+      this.destruction.evict(wanted,fields?this.loadedFields:undefined);
       this.connection=this.network&&!this.network.connected?'Disconnected':'Connected';
       this.lastCellSignature=signature;
     }catch{if(!this.disposed)this.connection='Disconnected';}
@@ -265,6 +275,12 @@ export class BuildingController {
   }
   acceptWorld(message:any){
     if(message.cells)this.acceptCells(message);
+    if(message.fields){
+      const solids=(message.fields as SavedGround[]).map(cell=>this.scene.savedGround(cell));
+      this.destruction.accept({revision:0,solids,removedBuilds:[],leveling:[],openings:[]});
+      this.previewSignature='';
+      return;
+    }
     for(const object of message.objects??[])if(validBuildObject(object))this.confirmBuild(object,message.buildRevision??0);
     const patch=message.patch??message.edits;
     if(patch){
