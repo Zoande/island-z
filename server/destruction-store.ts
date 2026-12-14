@@ -43,6 +43,18 @@ export class DestructionStore {
   checkpoint():import('./journal').WorldCommit[]{return [...this.builds.scene.placed.values().map(s=>({kind:'build' as const,object:s.object!})),{kind:'edit',patch:{revision:this.revision,solids:[...this.builds.scene.edits.values()],removedBuilds:[...this.builds.scene.edits.values()].filter(r=>r.removed).map(r=>r.id),leveling:[...this.builds.scene.leveling.values()],openings:[...this.builds.scene.openings].map(([id,kind])=>({id,kind}))}},...[...this.supportRequests.values()].map(analysis=>({kind:'support' as const,analysis}))];}
 
   private measure(stage:string,start:number){this.timings.push({stage,milliseconds:performance.now()-start});if(this.timings.length>300)this.timings.shift();}
+  private reading=0;
+  async regionSnapshot(keys:string[],objectsOnly:boolean){
+    // Concurrent page fetches can cover overlapping solids. Keep their
+    // read sets until all readers have taken a snapshot.
+    this.reading++;
+    try{
+      await this.hydrateCells(keys,objectsOnly);
+      return this.snapshot(keys,objectsOnly);
+    }finally{
+      if(!--this.reading)this.pruneResident();
+    }
+  }
   snapshot(keys:string[],objectsOnly=false){const wanted=new Set(keys),scene=this.builds.scene;const result={revision:this.revision,solids:[...(objectsOnly?scene.edits.objects:scene.edits).values()].filter(r=>solidCells(r).some(k=>wanted.has(k))),leveling:[...scene.leveling.values()].filter(o=>wanted.has(buildCell(o.position[0],o.position[2]))),openings:[...scene.openings].filter(([id])=>{const r=scene.placed.get(id);return r&&wanted.has(buildCell(r.prop.x,r.prop.z));}).map(([id,kind])=>({id,kind})),removedBuilds:[]};this.pruneResident();return result;}
   action(value:unknown,inventoryFor?: (record:SolidRecord,point:Point3)=>import('./journal').WorldCommit['inventory']):Promise<ActionResult>{const key=(value as any)?.targetId??'invalid',previous=this.lanes.get(key)??Promise.resolve();const task=previous.catch(()=>{}).then(async()=>{const start=performance.now();try{return await this.perform(value,inventoryFor);}finally{this.measure('acknowledgement',start);}});this.lanes.set(key,task);void task.finally(()=>{if(this.lanes.get(key)===task)this.lanes.delete(key);}).catch(()=>{});return task;}
   /** Share the edit queue with building and damage. Never acknowledge a
@@ -282,7 +294,7 @@ export class DestructionStore {
     ]);
   }
   evictIdle(){this.pruneResident(true);}
-  private pruneResident(force=false){if(!this.persistence.loadCells||this.supportRunning)return;const scene=this.builds.scene,protectedPlayers=this.persistence.protected?.()??[];let bytes=[...scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0),0);for(const [id,r]of scene.edits){if(!force&&scene.edits.size<=128&&bytes<=32*1024*1024)break;const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];if(r.fall&&!r.fall.settled||this.supportRequests.has(id)||protectedPlayers.some(a=>Math.hypot(a[0]-p[0],a[2]-p[2])<128))continue;for(const key of solidCells(r)){this.loadedBuckets.delete(key);if(!r.volume.soil)this.loadedBuckets.delete('objects/'+key);}
+  private pruneResident(force=false){if(!this.persistence.loadCells||this.supportRunning||this.reading)return;const scene=this.builds.scene,protectedPlayers=this.persistence.protected?.()??[];let bytes=[...scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0),0);for(const [id,r]of scene.edits){if(!force&&scene.edits.size<=128&&bytes<=32*1024*1024)break;const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];if(r.fall&&!r.fall.settled||this.supportRequests.has(id)||protectedPlayers.some(a=>Math.hypot(a[0]-p[0],a[2]-p[2])<128))continue;for(const key of solidCells(r)){this.loadedBuckets.delete(key);if(!r.volume.soil)this.loadedBuckets.delete('objects/'+key);}
     if(r.volume.soil)this.loadedBuckets.delete('soil/'+groundTile(r.prop.x,r.prop.z));
     scene.edits.delete(id);scene.damageCollision.delete(id);for(const key of this.collisionCache.keys())if(key.startsWith(id+':'))this.collisionCache.delete(key);this.componentCache.delete(id);bytes-=(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0);}}
 

@@ -1,3 +1,4 @@
+import {groundTile,parentCell,MAX_GROUND_TILES} from '../shared/ground-regions';
 import {CrewEncoder} from '../shared/crew-pack';
 import {unpackSteps,unpackMotion,packOwner} from '../shared/movement-pack';
 import {reserveSeat,stillSupported,usableSurface,type Seat} from '../shared/rest';
@@ -26,7 +27,7 @@ import {solidCells} from '../shared/destruction';
 import {groundRecipients} from './ground-events';
 import {applyBandage,deriveHealthEffects,BODY_PARTS,type BodyPart} from '../shared/health';
 type PlayerRecord={id:string;nickname:string;state:ReturnType<Character['capture']>;selectedSlot?:number};
-type Session={centre?:[number,number];refresh?:Promise<void>;crew?:CrewEncoder;compact:boolean;movement:boolean;seat?:Seat;look?:number;swing?:number;id:string;nickname:string;character:Character;environment:SimulationEnvironment;inventory:InventoryState;selectedSlot:number;lastMovementInput:InputStep['input'];inputs:InputStep[];ack:number;received:number;cells:Set<string>;generation:number;pending:number;inputClockMs:number;lastInputReceivedAt:number;commands:Promise<void>;leaving:boolean;resumeToken?:string};
+type Session={fields?:Set<string>;centre?:[number,number];refresh?:Promise<void>;crew?:CrewEncoder;compact:boolean;movement:boolean;seat?:Seat;look?:number;swing?:number;id:string;nickname:string;character:Character;environment:SimulationEnvironment;inventory:InventoryState;selectedSlot:number;lastMovementInput:InputStep['input'];inputs:InputStep[];ack:number;received:number;cells:Set<string>;generation:number;pending:number;inputClockMs:number;lastInputReceivedAt:number;commands:Promise<void>;leaving:boolean;resumeToken?:string};
 type Recovery={token:string;id:string;worldKey:string;epoch:string;created:number;receivedAt:number;state:ReturnType<Character['capture']>;selectedSlot:number;ack:number;received:number;pending:InputStep[]};
 function sameInputStep(a:InputStep,b:InputStep){const x=a.input,y=b.input;return a.seq===b.seq&&x.x===y.x&&x.z===y.z&&x.sprint===y.sprint&&x.jump===y.jump&&x.slot===y.slot&&x.stance===y.stance&&(x.swimVector===undefined?y.swimVector===undefined:Array.isArray(y.swimVector)&&x.swimVector.every((v,i)=>v===y.swimVector![i]));}
 export class WorldRuntime {
@@ -60,7 +61,10 @@ export class WorldRuntime {
  time(){return this.tick/WORLD_HZ;}
  private equipHands(s:Session){const item=s.inventory.slots[s.selectedSlot]?.item;s.character.setHands(item,s.inventory.offhand?.item);}
  private rememberReceipt(id:string,fingerprint:string,result:any){this.receipts.set(id,{fingerprint,result});while(this.receipts.size>512)this.receipts.delete(this.receipts.keys().next().value!);}
- private relevant(s:Session,r:any){return solidCells(r).some(k=>s.cells.has(k));}
+ private relevant(s:Session,r:any){
+   if(s.fields&&r.volume?.soil)return s.fields.has(groundTile(r.prop.x,r.prop.z));
+   return solidCells(r).some(k=>s.cells.has(k));
+ }
  private publish(patch:WorldPatch){
    for(const record of patch.solids){
      if(record.removed){
@@ -112,7 +116,7 @@ export class WorldRuntime {
   if(acceptedResume)character.restore(resume!.state);else if(saved){const feet=[...character.feet]as Point3;character.restore({...saved.state,feet,velocity:[0,0,0],accumulator:0,jumpHeld:false,jumpBuffer:0,coyote:0,ready:false});}
   const resumeToken=this.antiCheatEnabled?randomUUID():undefined,s:Session={centre:[character.feet[0],character.feet[2]],crew:m.compact===true&&m.movement===1&&m.crew===1?new CrewEncoder():undefined,compact:m.compact===true,movement:m.compact===true&&m.movement===1,id:m.identity,nickname:m.nickname.trim(),character,environment,inventory:normalizeInventory(this.inventories.get(m.identity)??emptyInventory()),selectedSlot:acceptedResume?resume!.selectedSlot??saved?.selectedSlot??0:saved?.selectedSlot??0,lastMovementInput:replaySteps.at(-1)?.input??idleInput,inputs:[],ack:acceptedResume?replaySteps.at(-1)?.seq??resume!.ack:0,received:acceptedResume?replaySteps.at(-1)?.seq??resume!.received:0,cells:new Set(),generation:0,pending:0,inputClockMs:now,lastInputReceivedAt:now,commands:Promise.resolve(),leaving:false,resumeToken};this.inventories.set(s.id,s.inventory);this.equipHands(s);if(resume) this.recoveries.delete(resume.token);for(const [token,r]of this.recoveries)if(r.id===m.identity)this.recoveries.delete(token);this.sessions.set(connection,s);this.playerIndex.insert(s.id,s,character.feet[0],character.feet[2],CHARACTER.radius);await this.edits.prepareNearby(character.feet[0],character.feet[2]);for(const r of this.builds.scene.edits.objects.values()){const c=this.edits.collision(r.id);if(c&&!r.removed)environment.install(r,c.boxes);}
   if(acceptedResume){const replaySessions=[...this.sessions.values()],byId=new Map(replaySessions.map(p=>[p.id,p]));for(const step of replaySteps){if(step.input.slot!==undefined)s.selectedSlot=step.input.slot;if(step.input.stance!==undefined)character.setStanceIntent(step.input.stance);s.lastMovementInput=step.input;this.equipHands(s);character.update(CHARACTER.timestep,step.input);separatePlayers(replaySessions.map(p=>({id:p.id,feet:p.character.feet,velocity:p.character.velocity})),(id,delta)=>byId.get(id)!.character.contact(delta));this.playerIndex.insert(s.id,s,character.feet[0],character.feet[2],CHARACTER.radius);this.edits.updateActor(s.id,[...character.feet]as Point3);}}
-  this.emit(connection,{type:'welcome',...(s.crew?{crew:1}:{}),...(s.movement?{movement:1}:{}),islandAgeAtStart:this.islandAgeAtStart,epoch:this.epoch,version:PROTOCOL_VERSION,worldKey:this.builds.worldKey,tick:this.tick,time:this.time(),id:s.id,state:character.capture(),inventory:s.inventory,selectedSlot:s.selectedSlot,ack:s.ack,resumeToken,resumeAccepted:acceptedResume,resumeInputCount:replaySteps.length,resumeReason,antiCheatEnabled:this.antiCheatEnabled});
+  this.emit(connection,{type:'welcome',...(s.compact?{fields:1}:{}),...(s.crew?{crew:1}:{}),...(s.movement?{movement:1}:{}),islandAgeAtStart:this.islandAgeAtStart,epoch:this.epoch,version:PROTOCOL_VERSION,worldKey:this.builds.worldKey,tick:this.tick,time:this.time(),id:s.id,state:character.capture(),inventory:s.inventory,selectedSlot:s.selectedSlot,ack:s.ack,resumeToken,resumeAccepted:acceptedResume,resumeInputCount:replaySteps.length,resumeReason,antiCheatEnabled:this.antiCheatEnabled});
  }
  inputs(connection:string,payload:unknown){
   const s=this.sessions.get(connection);
@@ -139,8 +143,45 @@ export class WorldRuntime {
   }
   s.lastInputReceivedAt=performance.now();
  }
- subscribe(connection:string,cells:unknown,generation:number){const s=this.sessions.get(connection);if(!s||!Array.isArray(cells)||cells.length>512||cells.some(c=>!validCell(c))||!Number.isSafeInteger(generation)||generation<=s.generation)throw new Error('Invalid subscription');const [x,,z]=s.character.feet;for(const cell of cells){const [cx,cz]=cell.split(':').map(Number);if(Math.hypot((cx+.5)*512-x,(cz+.5)*512-z)>5500)throw new Error('Subscription is too distant');}s.cells=new Set(cells);s.generation=generation;return {generation,tick:this.tick};}
- async baseline(connection:string,cells:string[],generation:number){const s=this.sessions.get(connection);const current=()=>s&&this.sessions.get(connection)===s&&generation===s.generation&&!cells.some(c=>!s.cells.has(c));if(!current())throw new Error('Obsolete region request');await this.edits.hydrateCells(cells);await this.edits.prepareNearby(s!.character.feet[0],s!.character.feet[2]);if(!current())throw new Error('Obsolete region request');const patch=this.edits.snapshot(cells);
+ subscribe(connection:string,cells:unknown,generation:number,fields?:unknown){
+   const s=this.sessions.get(connection);
+   if(!s||!Array.isArray(cells)||cells.length>512||cells.some(c=>!validCell(c))||
+     !Number.isSafeInteger(generation)||generation<=s.generation)throw new Error('Invalid subscription');
+   const [x,,z]=s.character.feet;
+   const wanted=new Set<string>(cells);
+   for(const cell of wanted){
+     const [cx,cz]=cell.split(':').map(Number);
+     if(Math.hypot((cx+.5)*512-x,(cz+.5)*512-z)>5500)throw new Error('Subscription is too distant');
+   }
+   if(fields!==undefined){
+     if(!s.compact||!Array.isArray(fields)||fields.length>MAX_GROUND_TILES||
+       fields.some(k=>!validCell(k)||!wanted.has(parentCell(k))))throw new Error('Invalid terrain subscription');
+     s.fields=new Set(fields);
+   }else s.fields=undefined;
+   s.cells=wanted;s.generation=generation;
+   return {generation,tick:this.tick};
+ }
+ async fields(connection:string,keys:string[],generation:number){
+   const s=this.sessions.get(connection);
+   const current=()=>s&&this.sessions.get(connection)===s&&generation===s.generation&&s.fields&&keys.every(k=>s.fields!.has(k));
+   if(!current())throw new Error('Obsolete terrain request');
+   if(!this.journal.directory){
+     const selected=new Set(keys);
+     return compactGround([...this.builds.scene.edits.values()].filter(r=>r.volume.soil&&selected.has(groundTile(r.prop.x,r.prop.z)))).ground;
+   }
+   // Reading compact samples directly from the journal avoids waking the
+   // simulation around a distant hillside just to send its visible surface.
+   const ground=await this.journal.fields(keys,this.edits.revision);
+   if(!current())throw new Error('Obsolete terrain request');
+   return ground;
+ }
+ async baseline(connection:string,cells:string[],generation:number){
+  const s=this.sessions.get(connection);
+  const current=()=>s&&this.sessions.get(connection)===s&&generation===s.generation&&!cells.some(c=>!s.cells.has(c));
+  if(!current())throw new Error('Obsolete region request');
+  await this.edits.prepareNearby(s!.character.feet[0],s!.character.feet[2]);
+  const patch=await this.edits.regionSnapshot(cells,!!s!.fields);
+  if(!current())throw new Error('Obsolete region request');
   const collisions=patch.solids.filter(r=>!r.removed).flatMap(r=>{
     const c=this.edits.collision(r.id);
     if(!c)return [];

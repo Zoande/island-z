@@ -1,4 +1,8 @@
-import {gzip} from 'node:zlib';
+import {gzip,createGzip} from 'node:zlib';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
+import {MAX_GROUND_TILES} from '../shared/ground-regions';
+import {END_REGION,groundPages} from '../shared/region-pages';
 import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {WebSocketServer,WebSocket} from 'ws';
@@ -31,6 +35,29 @@ export function createWorldServer(configuration:unknown,options:{saveDirectory?:
    const url=new URL(req.url??'/','http://localhost'),path=url.pathname;if(req.method==='OPTIONS'){res.writeHead(204,{'Access-Control-Allow-Methods':'GET, OPTIONS'});res.end();return;}if(req.method!=='GET'){res.writeHead(405,{Allow:'GET'});res.end(JSON.stringify({error:'World commands require a joined WebSocket session'}));return;}
    if(path==='/api/world'){res.end(JSON.stringify(world));return;}if(path==='/api/health'){void authority().request('performance').then(()=>res.end(JSON.stringify({status:'ok',generatorVersion:world.generatorVersion}))).catch(()=>{res.writeHead(503);res.end(JSON.stringify({status:'unavailable'}));});return;}
    if(path==='/api/performance'){void authority().request('performance').then(v=>res.end(JSON.stringify(v))).catch(()=>{res.writeHead(503);res.end('{}');});return;}
+   if(path==='/api/ground'){
+     const session=url.searchParams.get('session')??'',generation=Number(url.searchParams.get('generation'));
+     const keys=(url.searchParams.get('tiles')??'').split(',').filter(Boolean);
+     if(peers.get(session)?.readyState!==WebSocket.OPEN||!Number.isSafeInteger(generation)||generation<1||
+       !keys.length||keys.length>MAX_GROUND_TILES||keys.some(c=>!validCell(c))){
+       res.writeHead(400);res.end(JSON.stringify({error:'Invalid terrain request'}));return;
+     }
+     async function* pages(){
+       for(let i=0;i<keys.length;i+=8){
+         if(res.destroyed)return;
+         const records=await authority().request('fields',session,{keys:keys.slice(i,i+8),generation});
+         yield* groundPages(records);
+       }
+       yield END_REGION;
+     }
+     res.setHeader('Content-Type','application/octet-stream');
+     res.setHeader('Vary','Origin, Accept-Encoding');
+     const source=Readable.from(pages(),{objectMode:false});
+     const compressed=/\bgzip\b/.test(req.headers['accept-encoding']??'');
+     if(compressed)res.setHeader('Content-Encoding','gzip');
+     void (compressed?pipeline(source,createGzip({level:3}),res):pipeline(source,res)).catch(()=>res.destroy());
+     return;
+   }
    if(path==='/api/builds'){const session=url.searchParams.get('session')??'',generation=Number(url.searchParams.get('generation')),cells=(url.searchParams.get('cells')??'').split(',').filter(Boolean);if(peers.get(session)?.readyState!==WebSocket.OPEN||!Number.isSafeInteger(generation)||generation<1||cells.length>16||cells.some(c=>!validCell(c))){res.writeHead(400);res.end(JSON.stringify({error:'Invalid or expired region request'}));return;}
      void authority().request('baseline',session,{cells,generation}).then(v=>{const bytes=encodeMessage(v);if(bytes.length>32*1024*1024)throw new Error('Region too large');res.setHeader('Content-Type','application/octet-stream');
        res.setHeader('Vary','Origin, Accept-Encoding');

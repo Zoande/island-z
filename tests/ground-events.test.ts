@@ -17,3 +17,17 @@ describe('region-filtered shared ground events',()=>{
     ]);
   });
 });
+
+it('selects one owner per ground tile while serving legacy area subscriptions',()=>{
+  const records=[-1,0,1,63,64].map(x=>terrainRecord([x,3,4],()=>({height:4,normal:[0,1,0]}),()=>[]));
+  const cells=new Set(['0:0','-1:0']);
+  const peers=new Map<string,{cells:Set<string>;fields?:Set<string>}>([
+    ['legacy',{cells}],['near',{cells,fields:new Set(['0:0'])}],
+    ['other',{cells,fields:new Set(['1:0'])}],['distant',{cells,fields:new Set()}]
+  ]);
+  expect([...groundRecipients(records,peers)]).toEqual([
+    {connections:['legacy'],solids:records},
+    {connections:['near'],solids:records.slice(1,4)},
+    {connections:['other'],solids:records.slice(4)}
+  ]);
+});
