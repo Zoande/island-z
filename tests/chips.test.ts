@@ -1,6 +1,7 @@
 import {it,expect} from 'vitest';
 import {WorldRuntime} from '../server/world-runtime';
-import {axeOpening} from '../scripts/cutaway';
+import {SparseVolume} from '../shared/volume';
+import {axeOpening,trimOpening} from '../scripts/cutaway';
 import {chipDelta,isChip,replayChips} from '../shared/chips';
 import {decodeMessage,encodeMessage,PROTOCOL_VERSION} from '../shared/network';
 import {sameSolidVolume,solidCells} from '../shared/destruction';
@@ -45,5 +46,10 @@ it('removes detached chips once, keeps a repairable wall and replays a bounded u
     expect(replayChips({...delta,hash:delta.hash^1},record)).toBeNull();
     expect(replayChips(delta)).toBeNull();
     expect(solidComponents(record.source,record.volume)).toHaveLength(chips.length+1);
+    const trimmed=trimOpening(current);
+    expect(trimmed.revision).toBeGreaterThan(current.revision);
+    const field=new SparseVolume(trimmed.source,trimmed.volume,true);
+    for(const y of [1.3,1.4,1.5,1.6])for(const x of [-.22,0,.22])
+      expect(field.ray([x,y,.6],[0,0,-1],1.2)).toBeNull();
   }finally{await host.close();}
 },30000);

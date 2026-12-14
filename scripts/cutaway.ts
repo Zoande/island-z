@@ -29,12 +29,29 @@ export function axeOpening(wall:BuildObject){
   return {record,brush};
 }
 
+// A wedge narrows toward its tip. Clear any connected strips left by
+// the wider first pass with aimed follow-up swings through the opening.
+export function trimOpening(record:ReturnType<typeof recordFor>){
+  const v=new SparseVolume(record.source,record.volume,true);
+  let cuts=0;
+  for(let pass=0;pass<4;pass++)for(let row=0;row<13;row++)for(let i=-5;i<=5;i++){
+    const face=pass%2?-1:1,aim:Point3=[0,0,-face];
+    const origin:Point3=[i*.09+(pass%2)*.04,1.2+row*.05,face*.6];
+    const hit=v.ray(origin,aim,1.2);
+    if(!hit)continue;
+    const brush=actionBrush(record,worldPoint(record,hit.point),aim,false,6598200+cuts,'axe');
+    if(v.edit(brush))cuts++;
+  }
+  return {...record,revision:record.revision+cuts,volume:v.state};
+}
+
 /** In the disposable lodge, cut clean through the back wall with actual
  * wedge strokes. Freeze the last strike while it still borrows the prior
  * mesh so old cuts, material seams and the speculative edge can be inspected. */
 export async function cutaway(scene:BuildScene,renderer:IslandRenderer,wall:BuildObject){
   await initializeMeshRefinement();
-  const {record,brush}=axeOpening(wall);
+  const first=axeOpening(wall),brush=first.brush;
+  let record=first.record;
   const [main,...chips]=solidComponents(record.source,record.volume);
   if(!main||main.bounds[0][1]>.01)throw Error('No attached log wall');
   if(chips.length){
@@ -43,6 +60,7 @@ export async function cutaway(scene:BuildScene,renderer:IslandRenderer,wall:Buil
     record.volume=cleaned;
     record.revision++;
   }
+  record=trimOpening(record);
   const patches=timberRegions(record.source,record.volume)
     .flatMap(region=>meshVolumeRegion(record.source,record.volume,region));
   const meshes=mergeVolumeMeshes(refineVolumeMeshes(patches));
