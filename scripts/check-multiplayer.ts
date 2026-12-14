@@ -123,18 +123,23 @@ try{
   await p.keyboard.down('a');await p.waitForTimeout(760);
   const offline=await feet();
   if(separation(offline,after)<.1)throw Error('Local prediction did not advance');
-  await p.keyboard.up('a');await p.keyboard.down('d');await p.waitForTimeout(1550);
+  // A turn keeps the two legs distinguishable even if frame pacing
+  // shifts the first key release by a few hundred milliseconds.
+  await p.keyboard.up('a');await p.waitForTimeout(810);
+  await p.keyboard.down('w');await p.waitForTimeout(740);
   const stopped=await feet();
   await p.waitForTimeout(340);
   if(separation(stopped,await feet())>.025)throw Error('Prediction did not stop at grace limit');
-  await p.keyboard.up('d');outage=false;
+  await p.keyboard.up('w');outage=false;
   await ready();await p.waitForTimeout(500);
   const reconciled=await feet();
   const serverFeet=peerEvents.filter(m=>m.type==='players').at(-1).players.find((v:any)=>v.id===identity)?.state.feet;
+  const {resumeReason,resumeInputCount}=await p.evaluate(()=>(window as any).__island.multiplayer.metrics);
+  report.reconnect={offline,stopped,reconciled,serverFeet,resumeReason,resumeInputCount};
+  if(strict&&(resumeReason!=='accepted'||!resumeInputCount))throw Error('Server rejected offline inputs: '+resumeReason);
   if(!serverFeet||separation(reconciled,serverFeet)>.7)throw Error('Reconnected client did not converge');
   if(strict&&separation(reconciled,after)<.16)throw Error('Server did not replay offline inputs');
   if(!strict&&separation(reconciled,after)>1.5)throw Error('Trusted position did not restore');
-  report.reconnect={offline,stopped,reconciled,serverFeet};
 
   const place=async(item:string,slot:number)=>{
     const placed=await p.evaluate(({item,slot})=>{
@@ -146,6 +151,7 @@ try{
         a.camera.yaw=i*Math.PI/16;a.camera.pitch=pitch;b.update(0);
         if(!b.preview?.valid){reasons.add(b.preview?.reason);continue;}
         const center=b.preview.object.position;
+        if(item==='bench'&&(b.preview.object.normal[1]<.93||Math.abs(center[1]-a.player.feet[1])>.63))continue;
         const d=Math.hypot(center[0]-a.camera.position[0],center[2]-a.camera.position[2]);
         if(d>2.65||d<1.17)continue;
         b.place();

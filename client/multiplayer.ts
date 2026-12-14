@@ -17,7 +17,7 @@ export class MultiplayerClient {
  streamFields=false;
  selectedSlot=8;
  get inventory(){return this.inventoryPrediction.state;}
- readonly metrics={rtt:0,correction:0,pending:0,snapshotHz:0,sentBytes:0,receivedBytes:0,messages:0};private snapshotTimes:number[]=[];private remoteTimeline=new RemotePlayerTimeline();
+ readonly metrics={resumeReason:"",resumeInputCount:0,rtt:0,correction:0,pending:0,snapshotHz:0,sentBytes:0,receivedBytes:0,messages:0};private snapshotTimes:number[]=[];private remoteTimeline=new RemotePlayerTimeline();
  readonly transport:BuildTransport={snapshot:async(cells,_since,_signal,fields)=>this.request('baseline',{cells,fields}),place:async request=>this.command('build',request),door:async request=>this.command('build',request)};
  constructor(config:WorldConfig,readonly camera:PlayerCamera,readonly renderer:IslandRenderer,profile=playerIdentity()){
    this.ready=new Promise((resolve,reject)=>{this.welcomeResolve=resolve;this.welcomeReject=reject;});
@@ -40,7 +40,10 @@ export class MultiplayerClient {
  setInterest(cells:string[],fields?:string[]){this.worker.postMessage({type:'interest',cells,fields});}
  selectSlot(slot:number){if(!Number.isInteger(slot)||slot<0||slot>8)return;this.selectedSlot=slot;this.worker.postMessage({type:'slot',slot});}
  private receive(m:any){if(m.rpc){const p=this.requests.get(m.rpc);if(p){this.requests.delete(m.rpc);if(m.error)p.reject(new Error(m.error));else p.resolve(m.value);}return;}
-   if(m.type==='welcome'){this.streamFields=m.message.fields===1;this.connected=true;this.ageOffset=m.message.islandAgeAtStart??0;this.worldTime=m.message.time??0;this.selectedSlot=m.message.selectedSlot??this.selectedSlot;this.inventoryPrediction.accept(m.message.inventory);this.building?.select(this.selectedSlot);this.remoteTimeline.reset();this.snapshotTimes=[];this.renderer.remotePlayers=[];this.state=m.message.state;this.camera.character.restore(this.state!);this.appliedState=this.state;this.camera.adoptStance?.(this.state!.stanceIntent??'stand');this.camera.update(0);this.welcomeResolve();}
+   if(m.type==='welcome'){
+     this.metrics.resumeReason=m.message.resumeReason??'';
+     this.metrics.resumeInputCount=m.message.resumeInputCount??0;
+     this.streamFields=m.message.fields===1;this.connected=true;this.ageOffset=m.message.islandAgeAtStart??0;this.worldTime=m.message.time??0;this.selectedSlot=m.message.selectedSlot??this.selectedSlot;this.inventoryPrediction.accept(m.message.inventory);this.building?.select(this.selectedSlot);this.remoteTimeline.reset();this.snapshotTimes=[];this.renderer.remotePlayers=[];this.state=m.message.state;this.camera.character.restore(this.state!);this.appliedState=this.state;this.camera.adoptStance?.(this.state!.stanceIntent??'stand');this.camera.update(0);this.welcomeResolve();}
    else if(m.type==='rest')this.camera.adoptRest(m.pose??undefined);
    else if(m.type==='inventory')this.inventoryPrediction.accept(m.inventory,m.requestId);
    else if(m.type==='state'){this.state=m.state;this.worldTime=m.time;this.connected=m.connected;}
