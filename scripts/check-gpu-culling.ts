@@ -38,7 +38,7 @@ function sortedRecords(records){return records.map(record=>Array.from(record)).s
 function compare(actual,expected,label){const a=sortedRecords(actual),e=sortedRecords(expected);assert(a.length===e.length,label+': record count '+a.length+' did not match CPU reference '+e.length);for(let row=0;row<a.length;row++)for(let col=0;col<11;col++)assert(close(a[row][col],e[row][col]),label+': record '+row+' column '+col+' was '+a[row][col]+'; expected '+e[row][col]);}
 async function readback(device,batch){
   const outputBytes=Math.max(4,batch.capacity*GPU_SCENERY_INSTANCE_BYTES),output=device.createBuffer({size:outputBytes,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ}),args=device.createBuffer({size:20,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-  const encoder=device.createCommandEncoder();encoder.copyBufferToBuffer(batch.instances,0,output,0,outputBytes);encoder.copyBufferToBuffer(batch.indirect,0,args,0,20);device.queue.submit([encoder.finish()]);await device.queue.onSubmittedWorkDone();
+  const encoder=device.createCommandEncoder();encoder.copyBufferToBuffer(batch.instances,batch.instanceOffset,output,0,outputBytes);encoder.copyBufferToBuffer(batch.indirect,batch.indirectOffset,args,0,20);device.queue.submit([encoder.finish()]);await device.queue.onSubmittedWorkDone();
   await Promise.all([output.mapAsync(GPUMapMode.READ),args.mapAsync(GPUMapMode.READ)]);
   const words=new Uint32Array(args.getMappedRange().slice(0)),count=words[1],floatWords=new Float32Array(output.getMappedRange().slice(0));
   output.unmap();args.unmap();output.destroy();args.destroy();
@@ -80,16 +80,16 @@ async function run(){
     const indices=device.createBuffer({label:'Indirect draw triangle indices',size:8,usage:GPUBufferUsage.INDEX|GPUBufferUsage.COPY_DST});device.queue.writeBuffer(indices,0,new Uint16Array([0,1,2,0]));
     const color=device.createTexture({size:[64,64,1],format:targetFormat,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
     const depth=device.createTexture({size:[64,64,1],format:depthFormat,usage:GPUTextureUsage.RENDER_ATTACHMENT});
-    function issueDraw(encoder,instanceBuffer,indirectBuffer,directCount){
+    function issueDraw(encoder,instanceBuffer,indirectBuffer,directCount,offset=0,command=0){
       let pass=encoder.beginRenderPass({label:'Scenery depth prepass',colorAttachments:[{view:color.createView(),loadOp:'clear',clearValue:{r:0,g:0,b:0,a:1},storeOp:'store'}],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'clear',depthClearValue:1,depthStoreOp:'store'}});
-      pass.setPipeline(depthPipeline);pass.setVertexBuffer(0,vertices);pass.setVertexBuffer(1,instanceBuffer);pass.setIndexBuffer(indices,'uint16');
-      if(indirectBuffer)pass.drawIndexedIndirect(indirectBuffer,0);else pass.drawIndexed(3,directCount);pass.end();
+      pass.setPipeline(depthPipeline);pass.setVertexBuffer(0,vertices);pass.setVertexBuffer(1,instanceBuffer,offset);pass.setIndexBuffer(indices,'uint16');
+      if(indirectBuffer)pass.drawIndexedIndirect(indirectBuffer,command);else pass.drawIndexed(3,directCount);pass.end();
       pass=encoder.beginRenderPass({label:'Scenery equal depth shading',colorAttachments:[{view:color.createView(),loadOp:'load',storeOp:'store'}],depthStencilAttachment:{view:depth.createView(),depthLoadOp:'load',depthStoreOp:'store'}});
-      pass.setPipeline(equalPipeline);pass.setVertexBuffer(0,vertices);pass.setVertexBuffer(1,instanceBuffer);pass.setIndexBuffer(indices,'uint16');
-      if(indirectBuffer)pass.drawIndexedIndirect(indirectBuffer,0);else pass.drawIndexed(3,directCount);pass.end();
+      pass.setPipeline(equalPipeline);pass.setVertexBuffer(0,vertices);pass.setVertexBuffer(1,instanceBuffer,offset);pass.setIndexBuffer(indices,'uint16');
+      if(indirectBuffer)pass.drawIndexedIndirect(indirectBuffer,command);else pass.drawIndexed(3,directCount);pass.end();
     }
     async function pixels(){const rowBytes=64*4,staging=device.createBuffer({size:rowBytes*64,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});const encoder=device.createCommandEncoder();encoder.copyTextureToBuffer({texture:color},{buffer:staging,bytesPerRow:rowBytes,rowsPerImage:64},{width:64,height:64,depthOrArrayLayers:1});device.queue.submit([encoder.finish()]);await staging.mapAsync(GPUMapMode.READ);const result=new Uint8Array(staging.getMappedRange().slice(0));staging.unmap();staging.destroy();return result;}
-    device.pushErrorScope('validation');writeGpuSceneryFrame(device,frameBuffer,f);const gpuEncoder=device.createCommandEncoder();culler.encode(gpuEncoder,[drawBatch,shadowBatch],frameBuffer);issueDraw(gpuEncoder,drawBatch.instances,drawBatch.indirect,0);device.queue.submit([gpuEncoder.finish()]);await device.queue.onSubmittedWorkDone();const gpuValidation=await device.popErrorScope();assert(!gpuValidation,'Compute plus drawIndexedIndirect validation failed: '+gpuValidation?.message);
+    device.pushErrorScope('validation');writeGpuSceneryFrame(device,frameBuffer,f);const gpuEncoder=device.createCommandEncoder();culler.encode(gpuEncoder,[shadowBatch,drawBatch],frameBuffer);issueDraw(gpuEncoder,drawBatch.instances,drawBatch.indirect,0,drawBatch.instanceOffset,drawBatch.indirectOffset);device.queue.submit([gpuEncoder.finish()]);await device.queue.onSubmittedWorkDone();const gpuValidation=await device.popErrorScope();assert(!gpuValidation,'Compute plus drawIndexedIndirect validation failed: '+gpuValidation?.message);
     const gpuPixels=await pixels(),gpuRows=await readback(device,drawBatch),cpuInstances=device.createBuffer({label:'CPU reference instances',size:Math.max(4,expected.length*GPU_SCENERY_INSTANCE_BYTES),usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
     if(expected.length)device.queue.writeBuffer(cpuInstances,0,Float32Array.from(expected.flatMap(record=>Array.from(record))));
     const cpuEncoder=device.createCommandEncoder();issueDraw(cpuEncoder,cpuInstances,undefined,expected.length);device.queue.submit([cpuEncoder.finish()]);await device.queue.onSubmittedWorkDone();const cpuPixels=await pixels();
@@ -127,6 +127,41 @@ async function run(){
   await indirectDrawMatchesCpu(indirectCandidates,frame([0,0,0],box(-40,40,-20,20,-20,20),box(-40,40,-20,20,-20,20),60));
 
   const boundaries=[{distance:100,width:20},{distance:220,width:40}];
+  // The actual renderer uses many materials, simultaneously changing
+  // their LOD and shadow visibility with two independently replaced streams.
+  {
+    const grove=[-25,-10,0,10,25,48].map(x=>candidate(x,{range:100,maxRange:100}));
+    const table=[candidate(-12),candidate(4)];
+    const cfg=config({boundaries:[{distance:20,width:12}],range:100});
+    const bark=culler.createBatch(grove,cfg),leaf=culler.createBatch(grove,{...cfg,indexCount:9,firstIndex:4,baseVertex:-2});
+    const far=culler.createBatch(grove,{...cfg,level:1}),shadow=culler.createBatch(grove,{...cfg,mode:'shadow'});
+    const fixture=culler.createBatch(table,config(),1.2,1);
+    const draws=[bark,fixture,leaf,far,shadow];
+    let stable;
+    for(const x of [0,27,-25,0]){
+      const f=frame([x,0,0],box(-38,38,-50,50,-50,50),box(-12,12,-50,50,-50,50),60);
+      if(x===27){stable=bark.instances;fixture.replace(table.slice(1));culler.setHidden(grove,1,true);}
+      if(x===-25)culler.setHidden(grove,1,false);
+      writeGpuSceneryFrame(device,frameBuffer,f);
+      const encoder=device.createCommandEncoder();
+      culler.encode(encoder,draws,frameBuffer);
+      device.queue.submit([encoder.finish()]);
+      assert(culler.stats.pages===2&&culler.stats.dispatches===4&&culler.stats.selections===4,'Wrong grouping for packed draw commands');
+      assert(!stable||bark.instances===stable,'Replacing a table reallocated the grove');
+      assert(leaf.instances===bark.instances&&leaf.instanceOffset===bark.instanceOffset,'Bark and leaf transforms were duplicated');
+      assert(far.instanceOffset!==bark.instanceOffset,'LOD selections alias the same transforms');
+      for(const draw of draws){
+        const result=await readback(device,draw);
+        const expected=gpuSceneryReference(draw.candidates,draw.config,f).map(r=>r.record);
+        compare(result.records,expected,'multi-material page');
+        assert(result.args[0]===draw.config.indexCount&&result.args[2]===(draw.config.firstIndex??0)&&
+          (result.args[3]|0)===(draw.config.baseVertex??0)&&result.args[4]===0,'Per-material draw arguments were lost');
+      }
+    }
+    observed.push({label:'shared selections, moving camera, independent building update',...culler.stats});
+    for(const d of draws)d.dispose();
+    assert(culler.estimatedBytes===0,'Scenery pages outlived their draws');
+  }
   const finalBoundaries=[...boundaries,{distance:400,width:160}];
   const lodCandidates=[89,90,91,99,100,109,110,111,199,200,220,239,240,241].map(x=>candidate(x,{range:400,maxRange:400}));
   for(const level of [0,1,2]){

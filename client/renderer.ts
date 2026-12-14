@@ -242,7 +242,7 @@ export class IslandRenderer {
   }
   get resources() { return { groundCells:this.groundBatches.visible.length,groundDraws:this.groundBatches.draws.length,groundBytes:this.groundBatches.gpuBytes,miningProbes:this.groundMask.probes,maskBytes:this.groundMask.gpuBytes, coverRefreshes:this.coverRefreshes,chunks: this.chunks.size, textures: this.textures.length + this.targets.length + 4+(this.impostors?2:0), instanceBatches: this.viewBatchGroups.reduce((n,m)=>n+m.size,0)+this.shadowBatches.size+this.crewBatches.size+this.detailBatches.size+this.farBatches.size+this.gpuNaturalDraws.length+this.gpuBuiltDraws.length, drawCalls: this.drawCalls, triangles: this.triangles,
     sceneryInstances:this.visibleBatches.reduce((n,b)=>n+b.count,0)+(this.gpuActive?this.gpuStats.view:0),distantTreeInstances:[...this.farBatches.values()].reduce((n,b)=>n+b.count,0),shadowInstances:this.casterBatches.reduce((n,b)=>n+b.count,0)+(this.gpuActive?this.gpuStats.shadow:0),
-    sceneSceneryTriangles:this.visibleBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.viewTriangles:0),shadowSceneryTriangles:this.casterBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.shadowTriangles:0),pointLights:this.activePointLights,damagedObjects:this.damaged.size,gpuCulling:Number(this.gpuActive),gpuSceneryBatches:this.gpuNaturalDraws.length+this.gpuBuiltDraws.length,gpuSceneryRebuilds:this.gpuRebuilds,plantChanges:this.plantRoots.changes,gpuCountSampleAge:this.gpuStats.frame<0?-1:this.frameNumber-this.gpuStats.frame }; }
+    sceneSceneryTriangles:this.visibleBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.viewTriangles:0),shadowSceneryTriangles:this.casterBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.shadowTriangles:0),pointLights:this.activePointLights,damagedObjects:this.damaged.size,gpuCulling:Number(this.gpuActive),gpuSceneryBytes:this.gpuCuller?.estimatedBytes??0,gpuSceneryDispatches:this.gpuCuller?.stats?.dispatches??0,gpuScenerySelections:this.gpuCuller?.stats?.selections??0,gpuSceneryBatches:this.gpuNaturalDraws.length+this.gpuBuiltDraws.length,gpuSceneryRebuilds:this.gpuRebuilds,plantChanges:this.plantRoots.changes,gpuCountSampleAge:this.gpuStats.frame<0?-1:this.frameNumber-this.gpuStats.frame }; }
   get estimatedGpuBytes() {
     const buffers=new Set<GPUBuffer>([this.uniform,this.detailUniform,this.coverUniform,this.lightingUniform,this.postUniform,this.farUniform,this.oceanInstance,this.toolInstance,...this.chipInstances.values(),this.previewInstance,this.previewUniform,...this.materialUniforms].filter(Boolean));
     const add=(mesh?:Mesh)=>{if(mesh){buffers.add(mesh.vertex);buffers.add(mesh.index);}};
@@ -816,7 +816,7 @@ export class IslandRenderer {
     if(!this.profiler.enabled||this.gpuStatsBusy||this.frameNumber%30!==0||!draws.length)return;
     const buffer=this.device.createBuffer({label:'Profile scenery counts',size:draws.length*4,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
     this.gpuStatsBusy=true;this.gpuStatsBuffer=buffer;const frame=this.frameNumber;
-    draws.forEach((draw,i)=>encoder.copyBufferToBuffer(draw.batch.indirect,4,buffer,i*4,4));
+    draws.forEach((draw,i)=>encoder.copyBufferToBuffer(draw.batch.indirect,draw.batch.indirectOffset+4,buffer,i*4,4));
     return ()=>{void buffer.mapAsync(GPUMapMode.READ).then(()=>{
       if(this.disposed)return;
       const counts=new Uint32Array(buffer.getMappedRange()),stats={view:0,shadow:0,viewTriangles:0,shadowTriangles:0,frame};
@@ -859,7 +859,7 @@ export class IslandRenderer {
         const previous=reusable.get(mesh)?.get(`${group}/${shadow}/${config.level}/${bin}`);
         let batch:GpuSceneryBatch;
         if(previous&&candidates.length<=previous.batch.capacity){batch=previous.batch;batch.replace(candidates,config);retained.add(batch);}
-        else batch=this.gpuCuller!.createBatch(candidates,config);
+        else batch=this.gpuCuller!.createBatch(candidates,config,1.2,natural?0:1);
         result.push({mesh,batch,shadow,bin,level:config.level,group});
       };
       try{
@@ -1232,7 +1232,7 @@ export class IslandRenderer {
     };
     const drawGpu=(pass:GPURenderPassEncoder,draw:GpuSceneryDraw)=>{
       const mesh=draw.mesh,material=this.materials.get(mesh.material);if(!material)throw new Error(`Unknown model material ${mesh.material}`);
-      pass.setBindGroup(1,material);pass.setVertexBuffer(0,mesh.vertex);pass.setVertexBuffer(1,draw.batch.instances);pass.setIndexBuffer(mesh.index,mesh.indexFormat);pass.drawIndexedIndirect(draw.batch.indirect,0);this.drawCalls++;
+      pass.setBindGroup(1,material);pass.setVertexBuffer(0,mesh.vertex);pass.setVertexBuffer(1,draw.batch.instances,draw.batch.instanceOffset);pass.setIndexBuffer(mesh.index,mesh.indexFormat);pass.drawIndexedIndirect(draw.batch.indirect,draw.batch.indirectOffset);this.drawCalls++;
     };
     const drawTerrain=(pass:GPURenderPassEncoder,chunk:Resident,shadow:boolean)=>{
       const mask=this.groundMask.forTile(chunk.data.key);
