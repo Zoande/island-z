@@ -11,9 +11,12 @@ import {WorldRuntime} from '../server/world-runtime';
 import {compactGround,type SavedGround} from '../shared/terrain-stroke';
 import {groundSamples,GRID,LAYER,packGround,SIDE,terrainQuantize} from '../shared/terrain-field';
 import {solidCells,type SolidRecord} from '../shared/destruction';
+import {groundTile} from '../shared/ground-regions';
+import {groundPages,END_REGION,readRegionPages} from '../shared/region-pages';
 import {encodeMessage,PROTOCOL_VERSION} from '../shared/network';
 import {worldSpawn} from '../shared/spawn';
 
+const tiled=process.argv.includes('--tiled');
 const cells=Number(process.argv.find(a=>a.startsWith('--cells='))?.split('=')[1]??4096);
 assert(Number.isInteger(cells)&&cells>=128&&cells<=65536);
 const config={seed:'island-z',islandSizeMeters:4096,generatorVersion:'island-v9'} as const;
@@ -21,7 +24,7 @@ const {scene,worldKey}=new BuildStore(config);
 const [px,,pz]=worldSpawn(scene);
 const side=Math.ceil(Math.sqrt(cells));
 const expected=new Map<string,SavedGround>();
-const keys=new Set<string>();
+const keys=new Set<string>(),tiles=new Set<string>();
 const rounded=(n:number)=>Math.round(n*10)/10;
 const dir=mkdtempSync(join(tmpdir(),'island-settlement-'));
 const journal=new WorldJournal(dir,worldKey);
@@ -42,6 +45,7 @@ const record=(i:number)=>{
   }
   r.volume.soil=packGround(r.source,v);r.revision=1;
   for(const key of solidCells(r))keys.add(key);
+  tiles.add(groundTile(x,z));
   expected.set(r.id,compactGround([r]).ground[0]);
   return r;
 };
@@ -85,19 +89,46 @@ try{
   await runtime.join('test',{identity:'returning-player-001',nickname:'Digger',version:PROTOCOL_VERSION,compact:true});
   info.joinMs=rounded(performance.now()-joined);
   const loading=performance.now();
-  runtime.subscribe('test',[...keys],1);
+  const fields=tiled?[...tiles]:undefined;
+  runtime.subscribe('test',[...keys],1,fields);
   const result=await runtime.baseline('test',[...keys],1);
-  info.baselineMs=rounded(performance.now()-loading);
   info.bytes=encodeMessage(result).length;
   info.resident=runtime.builds.scene.edits.size;
   info.colliders=[...runtime.builds.scene.edits.values()].filter(r=>!!runtime!.edits.collision(r.id)).length;
-  const ground=(result.edits as {ground:SavedGround[]}).ground;
-  assert.equal(ground.length,expected.size);
-  for(const c of ground){
-    const id='terrain:'+c.slice(0,3).join(':');
-    assert.deepEqual(c,expected.get(id));
-    expected.delete(id);
-  }
+  let verificationMs=0;
+  const verify=(ground:SavedGround[])=>{
+    const start=performance.now();
+    for(const c of ground){
+      const id='terrain:'+c.slice(0,3).join(':');
+      assert.deepEqual(c,expected.get(id));
+      expected.delete(id);
+    }
+    verificationMs+=performance.now()-start;
+  };
+  const attached=(result.edits as {ground:SavedGround[]}).ground;
+  if(fields){
+    assert.equal(attached.length,0);
+    info.buildBytes=info.bytes;
+    info.tiles=fields.length;info.groundPages=0;info.biggestPage=0;
+    for(let i=0;i<fields.length;i+=8){
+      const records=await runtime.fields('test',fields.slice(i,i+8),1);
+      const pages=groundPages(records);
+      const stream=new ReadableStream<Uint8Array>({pull(controller){
+        const {done,value}=pages.next();
+        if(done){
+          controller.enqueue(END_REGION);info.bytes+=4;controller.close();
+        }else{
+          controller.enqueue(value);info.bytes+=value.length;
+          info.groundPages++;
+          info.biggestPage=Math.max(info.biggestPage,value.length);
+        }
+      }});
+      for await(const page of readRegionPages(stream))verify(page);
+    }
+    assert(info.biggestPage<=192*1024+16);
+  }else verify(attached);
+  info.baselineMs=rounded(performance.now()-loading-verificationMs);
+  info.verifyMs=rounded(verificationMs);
   assert.equal(expected.size,0);
   assert(info.pages>1&&info.concurrentEdits>0);
   console.table(info);
