@@ -60,3 +60,124 @@ it('releases staged terrain meshes when their cells are evicted',()=>{
   controller.accept({revision:1,actionId:'cut',solids:[a,b],removedBuilds:[],leveling:[],openings:[]});controller['current']={record:a,task:'mesh'};controller['workerBusy']=true;controller['complete']({result:[],lods:[],milliseconds:1});
   expect(controller['terrainBatchReady'].size).toBe(1);controller.evict(new Set());expect(controller['terrainBatchReady'].size).toBe(0);expect(controller['terrainBatches'].size).toBe(0);controller.dispose();
 });
+
+it('predicts a multi-cell excavation, ignores stale work, rolls back and promotes matching draws',async()=>{
+  const {terrainStroke}=await import('../shared/terrain-stroke');
+  const {predictGround}=await import('../client/ground-preview');
+  const {terrainId}=await import('../shared/terrain-volume');
+  vi.stubGlobal('window',{addEventListener:vi.fn()});vi.stubGlobal('document',{pointerLockElement:null,addEventListener:vi.fn()});
+  const edits=new Map(),scene={edits,revision:0,terrainRevision:0,miningRevision:0,
+    terrainRecord(p:[number,number,number]){return edits.get(terrainId(p))??terrainRecord(p,()=>({height:.7,normal:[0,1,0]}),()=>[0,1,0,0,0,0,0,0]);},
+    applyRecord(r:any){edits.set(r.id,r);}};
+  const renderer={setDamagedMesh:vi.fn(),reconcileDamagedPrediction:vi.fn(),removeDamagedMesh:vi.fn()};
+  const controller=new DestructionController({scene} as any,{canvas:{addEventListener:vi.fn()},position:[0,0,0]} as any,renderer as any,vi.fn());
+  const postMessage=vi.fn();
+  controller['groundWorker']={postMessage,terminate:vi.fn()} as any;
+  const ground=terrainStroke({center:[0,.7,0],axis:[0,-1,0],depth:.4,radius:.32,seed:123},[0,.7,0]);
+  const predict=(id:string)=>{
+    controller.pending.set(id,{request:{requestId:id,targetId:'terrain:0:0:0',action:'cut'}as any,ground});
+    controller['rebase']();
+    const job=postMessage.mock.lastCall![0];
+    return {signature:job.signature,cells:predictGround(job)};
+  };
+  const old=predict('old');
+  controller['showGroundPreview'](old);
+  expect(edits.size).toBe(4);
+  controller.pending.clear();
+  controller['rebase']();
+  expect(edits.size).toBe(0);
+  expect(renderer.removeDamagedMesh).toHaveBeenCalledTimes(4);
+  const next=predict('next');
+  controller['showGroundPreview'](old);
+  expect(edits.size).toBe(0);
+  controller['showGroundPreview'](next);
+  renderer.setDamagedMesh.mockClear();
+  const solids=structuredClone(next.cells.map(c=>c.record));
+  controller.accept({revision:1,actionId:'next',solids,removedBuilds:[],leveling:[],openings:[]});
+  expect(controller['tasks'].size).toBe(0);
+  expect(controller['terrainBatches'].size).toBe(0);
+  expect(controller['groundPreview'].size).toBe(0);
+  expect(renderer.setDamagedMesh).not.toHaveBeenCalled();
+  for(const r of solids)expect(edits.get(r.id)).toBe(r);
+  controller.dispose();
+});
+
+function groundStreaming(){
+  vi.stubGlobal('window',{addEventListener:vi.fn()});vi.stubGlobal('document',{pointerLockElement:null,addEventListener:vi.fn()});
+  const edits=new Map(),scene={edits,applyRecord:vi.fn(r=>edits.set(r.id,r))};
+  const renderer={setDamagedMesh:vi.fn(),reconcileDamagedPrediction:vi.fn(),removeDamagedMesh:vi.fn()};
+  const camera={canvas:{addEventListener:vi.fn()},position:[0,0,0]};
+  const controller=new DestructionController({scene} as any,camera as any,renderer as any,vi.fn());
+  const cell=(x:number)=>{
+    const record=terrainRecord([x,0,0],()=>({height:.5,normal:[0,1,0]}),()=>[1,0,0,0,0,0,0,0]);
+    return {...record,revision:1,volume:{...record.volume,soil:new Int16Array([0,1,17])}};
+  };
+  const receive=(...solids:WorldPatch['solids'])=>controller.accept({revision:1,solids,removedBuilds:[],leveling:[],openings:[]});
+  const move=(x:number)=>{camera.position[0]=x;controller['refreshGroundWindow']();};
+  return {controller,renderer,scene,cell,receive,move};
+}
+
+it('prefetches terrain on approach, retains boundary cuts and rejects jobs after departure',()=>{
+  const {controller,renderer,scene,cell,receive,move}=groundStreaming();
+  const a=cell(30),b=cell(230);
+  receive(a,b);
+  expect([...controller['tasks'].keys()]).toEqual([a.id]);
+  expect(scene.edits.get(b.id)).toBe(b);
+  move(64);
+  expect(controller['tasks'].has(b.id)).toBe(true);
+  move(32); // 198 m away, in the retention band
+  expect(controller['tasks'].has(b.id)).toBe(true);
+  controller['current']={record:b,task:'mesh'};
+  controller['workerBusy']=true;
+  move(0);
+  expect(controller['tasks'].has(b.id)).toBe(false);
+  expect(renderer.removeDamagedMesh).toHaveBeenCalledWith(b.id);
+  controller['complete']({result:[],lods:[],milliseconds:1});
+  expect(renderer.setDamagedMesh).not.toHaveBeenCalled();
+  expect(controller.authoritative.get(b.id)).toBe(b);
+  move(256);
+  expect([...controller['tasks'].keys()]).toEqual([b.id]);
+  controller.dispose();
+});
+
+it('limits a patch rebase to changed solids and pending strokes',()=>{
+  const {controller,renderer,scene,cell,receive}=groundStreaming();
+  const a=cell(2),b=cell(3);
+  receive(a,b);
+  const local={...a};
+  scene.edits.set(a.id,local);
+  renderer.reconcileDamagedPrediction.mockClear();
+  scene.applyRecord.mockClear();
+  const updated={...b,revision:2};
+  receive(a,updated);
+  expect(scene.edits.get(a.id)).toBe(local);
+  expect(renderer.reconcileDamagedPrediction.mock.calls).toEqual([[updated]]);
+  expect(scene.applyRecord.mock.calls).toEqual([[updated]]);
+  controller.dispose();
+});
+
+it('batches the closest cells and retries only a superseded member of an atomic cut',()=>{
+  const {controller,renderer,cell,receive}=groundStreaming();
+  const postMessage=vi.fn();
+  controller['worker']={postMessage,terminate:vi.fn()} as any;
+  const cells=[3,4,0,6,7,5,2,1].map(cell);
+  controller.accept({revision:2,actionId:'scoop',solids:cells,removedBuilds:[],leveling:[],openings:[]});
+  const first=postMessage.mock.lastCall![0];
+  expect(first.task).toBe('ground');
+  expect(first.cells.map((c:any)=>c.source.primitives[0].origin[0])).toEqual([0,1,2,3,4,5]);
+  const newest={...cells[0],revision:2};
+  receive(newest);
+  controller['complete']({id:first.id,results:first.cells.map(()=>[]),milliseconds:2});
+  expect(renderer.setDamagedMesh).not.toHaveBeenCalled();
+  const last=postMessage.mock.lastCall![0];
+  expect(last.cells.map((c:any)=>c.source.primitives[0].origin[0])).toEqual([3,6,7]);
+  // Duplicate replies must not be interpreted as the next job.
+  controller['complete']({id:first.id,results:first.cells.map(()=>[]),milliseconds:2});
+  expect(renderer.setDamagedMesh).not.toHaveBeenCalled();
+  controller['complete']({id:last.id,results:last.cells.map(()=>[]),milliseconds:2});
+  expect(renderer.setDamagedMesh).toHaveBeenCalledTimes(8);
+  expect(renderer.setDamagedMesh).toHaveBeenCalledWith(newest,[],[]);
+  expect(controller['tasks'].size).toBe(0);
+  expect(controller['workerBusy']).toBe(false);
+  controller.dispose();
+});

@@ -157,6 +157,7 @@ export function createBodyHUD(container?: HTMLElement): BodyHUD {
   container?.append(root);
   const update = (health: BodyHealth, hands:{right?:string;left?:string}={}) => {
     diagram.update(health,hands);
+    root.classList.toggle('hurt',BODY_PARTS.some(p=>health[p].hp<70||health[p].bleeding!=='none'));
     for (const part of BODY_PARTS) {
       const {item,value}=hudRegions.get(part)!;
       const region = health[part],hp=String(Math.round(region.hp));if(value.textContent!==hp)value.textContent=hp;

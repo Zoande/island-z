@@ -1,20 +1,51 @@
 import {describe,expect,it,vi} from 'vitest';
-import {capsuleGeometry,crouchGeometry,crawlGeometry} from '../client/player-geometry';
+import {SurvivorAnimation} from '../client/player-geometry';
+import {survivorGeometry} from '../client/survivor-geometry';
+import {vec3} from 'gl-matrix';
 import {closeForReconnect,RECONNECT_CLOSE_CODE} from '../client/socket-close';
 import {RemotePlayerTimeline} from '../client/remote-player-timeline';
 
 describe('remote multiplayer client',()=>{
-  it('uses a material registered by the renderer for remote player capsules',()=>{
-    const capsule=capsuleGeometry();
-    expect(capsule.material).toBe('rock');
-    expect(capsule.indices.length).toBeGreaterThan(0);
+  it('aligns articulated poses with collision heights on very large islands',()=>{
+    for(const posture of ['stand','crouch','crawl'] as const){
+      const feet:[number,number,number]=[50_000_000.1,81.876,-31_000_000.23];
+      let lo=Infinity,hi=-Infinity;
+      const parts:string[]=[];
+      new SurvivorAnimation().pose({id:'a',nickname:'T',feet,posture,grounded:true},feet,1,false,(joint,m)=>{
+        const {vertices,material}=survivorGeometry(joint);
+        parts.push(joint);
+        expect(material).toBe('crew');
+        expect(m.every(Number.isFinite)).toBe(true);
+        const point=vec3.create();
+        for(let i=0;i<vertices.length;i+=16){
+          vec3.transformQuat(point,vertices.subarray(i,i+3),m.subarray(4,8));
+          lo=Math.min(lo,point[1]+m[1]);hi=Math.max(hi,point[1]+m[1]);
+        }
+      });
+      expect(parts.filter(j=>j==='boot')).toHaveLength(2);
+      expect(Math.abs(lo)).toBeLessThan(.02);
+      const height={stand:2.16,crouch:1.5,crawl:1.05}[posture];
+      expect(Math.abs(hi-height)).toBeLessThan(.025);
+    }
   });
-  it('builds finite reduced-height capsule placeholders for crouching and crawling',()=>{
-    const maximumY=(geometry:ReturnType<typeof capsuleGeometry>)=>{let max=-Infinity;for(let i=1;i<geometry.vertices.length;i+=16)max=Math.max(max,geometry.vertices[i]);return max;};
-    for(const geometry of [capsuleGeometry(),crouchGeometry(),crawlGeometry()])expect([...geometry.vertices].every(Number.isFinite)).toBe(true);
-    expect(maximumY(capsuleGeometry())).toBeCloseTo(2.16,4);
-    expect(maximumY(crouchGeometry())).toBeCloseTo(1.5,4);
-    expect(maximumY(crawlGeometry())).toBeCloseTo(1.05,4);
+  it('plants the support foot while running, swings on a new stroke and skips distant tools',()=>{
+    const rig=new SurvivorAnimation(),feet:[number,number,number]=[0,0,0];
+    const pose={id:'a',nickname:'T',feet,grounded:true,tool:'axe' as const,velocity:[0,0,-6] as [number,number,number],swing:0};
+    const sample=(t:number,distant=false)=>{
+      const boots:number[]=[];
+      let toolHeight:number|undefined;
+      rig.pose(pose,feet,t,distant,(joint,m)=>{
+        if(joint==='boot')boots.push(m[1]);
+        if(joint==='axe')toolHeight=m[1];
+      });
+      expect(Math.min(...boots)).toBeCloseTo(.1,2);
+      return toolHeight;
+    };
+    for(let i=0;i<60;i++){feet[2]-=.1;sample(i/60);}
+    pose.swing=1;
+    const before=sample(1)!;
+    expect(sample(1.22)).toBeGreaterThan(before+.25);
+    expect(sample(1.3,true)).toBeUndefined();
   });
   it('uses a browser-valid private WebSocket close code for resynchronization',()=>{
     expect(RECONNECT_CLOSE_CODE).toBeGreaterThanOrEqual(3000);
@@ -47,6 +78,15 @@ describe('remote multiplayer client',()=>{
     expect(sample.feet[0]).toBe(0);
     expect(sample.posture).toBe('crawl');
   });
+  it('turns the short way around north and retains motion during interpolation',()=>{
+    const timeline=new RemotePlayerTimeline();
+    const peer={id:'s',nickname:'S',feet:[0,0,0] as [number,number,number],grounded:true,velocity:[2,0,-1] as [number,number,number]};
+    timeline.push(50,1050,[{...peer,yaw:3,pitch:-.5}]);
+    timeline.push(100,1100,[{...peer,yaw:-3,pitch:1,tool:'pickaxe',swing:3}]);
+    const pose=timeline.sample(1175)[0];
+    expect(pose.yaw).toBeCloseTo(Math.PI);
+    expect(pose).toMatchObject({...peer,pitch:.25,tool:'pickaxe',swing:3});
+  });
   it('maps remote snapshot stance intent and forced crawling into render posture',async()=>{
     vi.stubGlobal('location',{origin:'http://localhost'});
     const {MultiplayerClient}=await import('../client/multiplayer');
@@ -65,7 +105,7 @@ describe('remote multiplayer client',()=>{
     const {MultiplayerClient}=await import('../client/multiplayer');
     const {InventoryPrediction}=await import('../client/inventory-state');
     const client=Object.create(MultiplayerClient.prototype) as any;
-    client.inventoryPrediction=new InventoryPrediction();
+    client.metrics={};client.inventoryPrediction=new InventoryPrediction();
     client.renderer={remotePlayers:[{id:'departed',nickname:'Old',feet:[1,0,1]}]};
     client.remoteTimeline=new RemotePlayerTimeline();client.remoteTimeline.push(0,1000,[{id:'departed',nickname:'Old',feet:[1,0,1]}]);client.connected=true;
     client.requests=new Map();client.state=undefined;client.welcomeResolve=()=>{};client.welcomeReject=()=>{};

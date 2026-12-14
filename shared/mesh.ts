@@ -1,4 +1,4 @@
-import type { WorldGenerator, Prop } from './world';
+import type { WorldGenerator, SurfaceSample, Prop } from './world';
 import { waterGeometry, type WaterGeometry } from './water-mesh';
 export const GRID = 32;
 export const BASE_CHUNK = 64;
@@ -11,12 +11,14 @@ export function generateChunk(world: WorldGenerator, request: ChunkRequest,profi
   const surfaceVertexCount=(GRID+1)**2, skirtVertexCount=4*(GRID+1);
   const vertices = new Float32Array((surfaceVertexCount+skirtVertexCount)*VERTEX_FLOATS);
   const exactHeights=new Float64Array(surfaceVertexCount);
+  const patches=request.level===0&&world.relief?new Array<SurfaceSample>(surfaceVertexCount):undefined;
   const indices = new Uint32Array(GRID*GRID*6+4*GRID*6);
   let vertexOffset=0,indexOffset=0;
   let minHeight = Infinity, maxHeight = -Infinity;
   const vertex = (x: number, z: number) => {
     const sample = world.sample(request.x + x, request.z + z), h = sample.height;
     exactHeights[vertexOffset/VERTEX_FLOATS]=h;
+    if(patches)patches[vertexOffset/VERTEX_FLOATS]=sample;
     minHeight = Math.min(minHeight, h); maxHeight = Math.max(maxHeight, h);
     vertices[vertexOffset++]=x;vertices[vertexOffset++]=h;vertices[vertexOffset++]=z;
     vertices[vertexOffset++]=sample.normal[0];vertices[vertexOffset++]=sample.normal[1];vertices[vertexOffset++]=sample.normal[2];
@@ -54,7 +56,8 @@ export function generateChunk(world: WorldGenerator, request: ChunkRequest,profi
     }
   }
   const meshTime=profile?performance.now():0;
-  const props=request.level<=2?world.props(request.x,request.z,extent,request.level===0):request.level<=4?world.treeProps(request.x,request.z,extent):[];
+  const gridSample=patches?(x:number,z:number)=>patches[(z-request.z)/step*(GRID+1)+(x-request.x)/step]:undefined;
+  const props=request.level<=2?world.props(request.x,request.z,extent,request.level===0,gridSample):request.level<=4?[...world.treeProps(request.x,request.z,extent),...world.strata(request.x,request.z,extent)]:[];
   const propTime=profile?performance.now():0,water=waterGeometry(world.water,request);
   const result:ChunkData={...request,vertices,indices,props,minHeight,maxHeight,water};
   if(profile)result.timings={terrain:meshTime-started,props:propTime-meshTime,water:performance.now()-propTime,total:performance.now()-started};

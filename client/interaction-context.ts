@@ -36,6 +36,7 @@ export interface TargetDescription {
   repairable?: boolean;
   desk?: boolean;
   doorOpen?: boolean;
+  lamp?: boolean;
   interactionOutOfReach?: boolean;
 }
 
@@ -48,7 +49,7 @@ export interface TargetActionState {
 }
 
 export function describeTargetAction(target: TargetDescription, state: TargetActionState): string {
-  const primary = state.repair ? 'Hold R repair' : target.desk ? 'E use' : target.doorOpen !== undefined ? `F ${target.doorOpen ? 'close' : 'open'}` : !target.mode ? 'No gathering action' : target.kind === 'terrain' || target.kind === 'rock' ? 'Right-click mine' : target.kind === 'tree' ? 'Right-click cut' : target.mode === 'whole' ? 'Right-click dismantle' : 'Right-click cut';
+  const primary = state.repair ? 'Hold R repair' : target.desk ? 'E use' : target.doorOpen !== undefined ? `F ${target.lamp ? (target.doorOpen ? 'extinguish' : 'light') : target.doorOpen ? 'close' : 'open'}` : !target.mode ? 'No gathering action' : target.kind === 'terrain' || target.kind === 'rock' ? 'Right-click mine' : target.kind === 'tree' ? 'Right-click cut' : target.mode === 'whole' ? 'Right-click dismantle' : 'Right-click cut';
   const secondary = !state.repair && (target.desk || target.doorOpen !== undefined) && target.mode ? ` · Right-click ${target.mode === 'whole' ? 'dismantle' : 'cut'}` : '';
   let blocked = '';
   if (state.repair && !target.repairable) blocked = 'Repair built walls and roofs';
@@ -71,11 +72,10 @@ export function describeHud(input: {
   interaction?: string;
 }): { hint: string; controls: string } {
   const hint = input.notice || `${input.itemName}${input.placementReason ? ` · ${input.placementReason}` : ''}${input.pending ? ' · Saving…' : ''}`;
-  const controls = input.target
-    ? `${input.target} · ${input.buildControls ? `${input.buildControls} · Hold R repair` : 'Hold R repair · E inventory · 1–9 select'}`
-    : input.buildControls
-      ? `${input.buildControls} · Right-click gather/cut/dismantle · Hold R repair`
-      : 'Right-click gather · Hold R repair · E inventory · 1–9 select';
+  // The belt, E and B have persistent key labels. Reserve this space for
+  // an action that can be taken on the current target.
+  const controls = [input.target,input.buildControls].filter(Boolean).join(' · ')
+    || (input.interaction?'':'Right-click gather');
   if (input.interaction) return {hint: `${hint} · ${input.interaction}`, controls};
   return {hint, controls};
 }

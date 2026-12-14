@@ -22,7 +22,9 @@ async function ready(){for(let i=0;i<100;i++){if(vite.exitCode!==null)throw new 
 const html=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Inventory UI check</title></head><body><div id="app"><canvas id="world"></canvas><div class="building-hud"><nav id="hotbar" class="hotbar" aria-label="Hotbar"></nav></div></div><script type="module">
 import '/client/style.css';
 import {InventoryController} from '/client/inventory.ts';
-import {emptyInventory,addItems,consumeInventorySlot,craftRecipe,moveInventory} from '/shared/inventory.ts';
+import {emptyInventory,addItems,consumeInventorySlot,craftRecipe,moveInventory,transferStack} from '/shared/inventory.ts';
+import {emptyChest} from '/shared/storage.ts';
+let storage=emptyChest();
 import {applyBandage,applyDamage,healthyBody} from '/shared/health.ts';
 const canvas=document.querySelector('#world');
 let state=emptyInventory();state=addItems(state,'wood',30);state=addItems(state,'stone',8);state.slots[2]={item:'bandage',count:1};state.slots[9]={item:'stone',count:4};state.slots[10]={item:'bandage',count:2};state.slots[11]={item:'crutches',count:1};
@@ -30,6 +32,13 @@ let health=healthyBody(),selected=0,crafts=0,canvasClicks=0,bandages=0,connected
 canvas.addEventListener('click',()=>canvasClicks++);
 const camera={canvas};
 const actions={getInventory:()=>state,getSelected:()=>selected,select(slot){selected=slot;ui.update(state,health);},isConnected:()=>connected,
+  getChest:()=>({definitionId:'sea-chest',storage}),
+  async transfer(request){
+    const changed=transferStack(state,storage,request);
+    if(!changed)return {ok:false,error:'Transfer failed'};
+    state=changed.pack;storage=changed.chest;ui.update(state,health);
+    return {ok:true};
+  },
   async move(from,to){const next=moveInventory(state,from,to);if(!next)return {ok:false,error:'That move cannot fit.'};state=next;ui.update(state,health);return {ok:true};},
   async bandage(part,from){const next=consumeInventorySlot(state,from,'bandage',1);if(!next)return {ok:false,error:'No bandage in that slot.'};state=next;health=applyBandage(health,part);bandages++;ui.update(state,health);return {ok:true};},
   async craft(id){const next=craftRecipe(state,id);if(!next)return {ok:false,error:'Missing materials or pack full.'};state=next;crafts++;ui.update(state,health);return {ok:true};}};
@@ -126,6 +135,17 @@ try{
  const stationRecipe=page.locator('[data-craft="wall-log"]');assert(await stationRecipe.getAttribute('aria-disabled')==='true','Desk recipes should be visible but unavailable without a station.');
  assert((await stationRecipe.locator('xpath=..').innerText()).includes('Requires a crafting desk.'),'Unavailable desk recipes should explain the required station.');
  await page.screenshot({path:'artifacts/inventory-craft.png'});
+ const search=page.getByRole('searchbox'),group=page.getByLabel('Recipe category'),onlyAvailable=page.getByRole('button',{name:'Can craft'});
+ await search.fill('StOnE  pick');
+ assert(await page.locator('.recipe-card').count()===1&&await page.locator('[data-craft="pickaxe"]').isVisible(),'Recipe search should match a mix of name and ingredient terms.');
+ await page.evaluate(()=>{const s=window.__inventory.state;window.__inventory.state={...s,revision:s.revision+1};});
+ assert(await search.evaluate(el=>document.activeElement===el)&&await search.inputValue()==='StOnE  pick','A server revision must preserve recipe search and input focus.');
+ await search.fill('');await group.selectOption('Furniture');
+ assert(await page.locator('[data-craft="sea-chest"]').count()===1&&await page.locator('[data-craft="chair"]').count()===1&&await page.locator('[data-craft="torch"]').count()===0,'Furniture filter should cover hand and desk pieces.');
+ await onlyAvailable.click();
+ assert(await page.locator('[data-craft="sea-chest"]').count()===1&&await page.locator('[data-craft="chair"]').count()===0&&await page.locator('[data-craft][aria-disabled="true"]').count()===0,'Can craft should only show affordable, accessible recipes.');
+ await search.fill('sand');await page.locator('.recipe-reset').click();
+ assert(await group.inputValue()===''&&await onlyAvailable.getAttribute('aria-pressed')==='false'&&await search.inputValue()===''&&await stationRecipe.count()===1,'Clearing a combined filter should restore all recipes.');
  await stationRecipe.focus();await page.waitForFunction(()=>!document.querySelector<HTMLElement>('.game-tooltip')!.hidden&&document.querySelector<HTMLElement>('.game-tooltip')!.textContent!.includes('crafting desk'));
  assert((await page.locator('.game-tooltip').innerText()).includes('crafting desk'),'Keyboard focus should expose the station requirement tooltip.');
  await page.locator('[data-craft="torch"]').focus();
@@ -191,7 +211,25 @@ try{
  assert(await page.evaluate(()=>window.__inventory.ui.isOpen)===false,'Clicking outside should close the panel.');
  assert(await page.evaluate(()=>window.__inventory.canvasClicks)===0,'Clicking outside the dialog must not click the canvas.');
 
+ const trade=addItems(emptyInventory(),'wood',19)!;trade.slots[9]={item:'pickaxe',count:1};
+ await page.evaluate(({pack,body})=>{window.__inventory.health=body;window.__inventory.state=pack;window.__inventory.ui.open(undefined,'sea-chest-test');},{pack:trade,body:healthyBody()});
+ const chestSlots=page.locator('.chest-grid [data-cargo]');
+ assert(await chestSlots.count()===12,'A shared chest must have twelve slots.');
+ await page.locator('[data-quantity="half"]').click();
+ await page.locator('.hotbar-slot[data-slot="0"]').click();
+ assert(await chestSlots.first().locator('.inventory-item-count').textContent()==='10','Half stack deposit was not rounded up.');
+ await chestSlots.first().click({modifiers:['Shift']});
+ assert(await page.evaluate(()=>window.__inventory.state.slots[0].count)===10,'Shift take should return exactly one item.');
+ await page.locator('[data-quantity="stack"]').click();
+ await page.locator('.inventory-grid [data-slot="9"]').click();
+ assert(await chestSlots.nth(1).locator('.inventory-item-name').textContent()==='Stone pickaxe','Pack tool deposit failed.');
+ await page.mouse.move(10,10);
+ await page.screenshot({path:'artifacts/storage.png'});
+ await chestSlots.nth(1).click();
+ assert(await page.evaluate(()=>window.__inventory.state.slots[1]?.item)==='pickaxe','Tool did not transfer to a free pack slot.');
+ await page.keyboard.press('Escape');
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>window.__inventory.ui.open('desk-mobile'));
+ await page.screenshot({path:'artifacts/inventory-mobile.png',animations:'disabled'});
  const mobile=await page.evaluate(()=>{const dialog=document.querySelector<HTMLElement>('.inventory-window')!.getBoundingClientRect(),slots=[...document.querySelectorAll<HTMLElement>('.inventory-slot')].map(el=>el.getBoundingClientRect()),grid=document.querySelector<HTMLElement>('.recipe-grid')!;return {dialog:{left:dialog.left,right:dialog.right,top:dialog.top,bottom:dialog.bottom},slots:slots.map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height})),recipeScroll:grid.scrollHeight>grid.clientHeight,grid:{scrollHeight:grid.scrollHeight,clientHeight:grid.clientHeight}};});
  assert(mobile.dialog.left>=0&&mobile.dialog.right<=390&&mobile.dialog.top>=0&&mobile.dialog.bottom<=844,'Mobile dialog must stay in viewport.');
  assert(mobile.slots.length===20&&mobile.slots.every(r=>r.width>=35&&r.height>=35&&r.left>=0&&r.right<=390&&r.top>=0&&r.bottom<=844),'Mobile pack slots must remain visible and usable.');
@@ -217,7 +255,7 @@ try{
  assert(await stancePage.evaluate(()=>window.__stance.character.posture)==='crawl','C must not override injury-forced crawling.');
  await stancePage.close();
  assert(errors.length===0,`Browser errors: ${errors.join('; ')}`);
- console.log(JSON.stringify({passed:true,hotbarSlots:9,packSlots:20,healthSegments:6,crafted:true,movedAndReturned:true,stanceKeyboard:true,deskRecipes:await page.locator('[data-craft]').count(),mobile:{dialog:mobile.dialog,slotCount:mobile.slots.length,recipeScroll:mobile.recipeScroll,grid:mobile.grid},errors},null,2));
+ console.log(JSON.stringify({passed:true,hotbarSlots:9,packSlots:20,chestSlots:12,healthSegments:6,crafted:true,movedAndReturned:true,stanceKeyboard:true,deskRecipes:await page.locator('[data-craft]').count(),mobile:{dialog:mobile.dialog,slotCount:mobile.slots.length,recipeScroll:mobile.recipeScroll,grid:mobile.grid},errors},null,2));
 }finally{await browser?.close();const exited=once(vite,'exit').catch(()=>[]);if(vite.exitCode===null&&vite.signalCode===null)vite.kill();if(vite.exitCode===null&&vite.signalCode===null)await exited;mkdirSync('artifacts',{recursive:true});}
 
 declare global{interface Window{__inventory:any;__stance:any}}

@@ -3,9 +3,10 @@ import type { DrainageGrid } from './drainage';
 import type { River, RiverPoint } from './water';
 interface RoutePoint {x:number;z:number;area:number}
 export function fitRiver(grid:DrainageGrid,path:number[],kind:'main'|'tributary',scale:number,terrain:(x:number,z:number)=>number,
-  coast:(x:number,z:number)=>number,target?:RiverPoint,approach?:RiverPoint):River {
+  coast:(x:number,z:number)=>number,target?:RiverPoint,approach?:RiverPoint,coastalRelief=false):River {
   let route:RoutePoint[]=path.map(id=>({x:grid.x[id],z:grid.z[id],area:grid.area[id]}));
   if(target) {route.pop();if(approach)route.push({...approach,area:route.at(-1)!.area});route.push({...target,area:route.at(-1)!.area});}
+  else if(coastalRelief)continueEstuary(route,scale,coast);
   else {
     // Flood roots can lie just a few meters offshore. Continue the estuary into
     // open water so the shared ocean waves overlap the entire river mouth.
@@ -64,4 +65,32 @@ export function fitRiver(grid:DrainageGrid,path:number[],kind:'main'|'tributary'
     if(target)p.speed=p.speed*(1-p.junction)+target.speed!*p.junction;
   }
   return {points,kind,outlet:target?'river':'ocean'};
+}
+
+/** A local beach normal may point at a sandbar or across the bay into a
+ * headland. Prefer a short, wet continuation with enough room for both banks.
+ * Probe only a handful of river mouths once during generation. */
+function continueEstuary(route:RoutePoint[],scale:number,coast:(x:number,z:number)=>number){
+  const end=route.at(-1)!,previous=route.at(-2)!;
+  const heading=Math.atan2(end.z-previous.z,end.x-previous.x);
+  let cost=Infinity,winner:RoutePoint[]=[];
+  const step=Math.max(9,43*scale);
+  for(let i=0;i<32;i++){
+    const a=heading+i*Math.PI/16,dx=Math.cos(a),dz=Math.sin(a);
+    let loss=(1-Math.cos(a-heading))*3;
+    const trial:RoutePoint[]=[];
+    for(let j=1;j<=30;j++){
+      const p={x:end.x+dx*j*step,z:end.z+dz*j*step,area:end.area};
+      const inland=coast(p.x,p.z);
+      loss+=1+Math.max(0,inland)/scale*1.6;
+      trial.push(p);
+      if(inland< -Math.max(31,100*scale)){
+        const shore=Math.max(coast(p.x+dz*step,p.z-dx*step),coast(p.x-dz*step,p.z+dx*step));
+        const score=loss+Math.max(0,shore+step)/scale;
+        if(score<cost){cost=score;winner=trial;}
+        break;
+      }
+    }
+  }
+  route.push(...winner);
 }

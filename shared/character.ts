@@ -1,12 +1,13 @@
 import type { MeshSurface } from './placement';
-import {rockSurface,type RockCollisionShape} from './rock-collision';
+import {rockSurface,rockCeiling,type RockCollisionShape} from './rock-collision';
 import {wallContains,wallPush,wallSweep} from './wall-collision';
 import type {Point3} from './rocks';
 import {healthyBody,cloneBodyHealth,applyDamage,advanceHealth,deriveHealthEffects,validBodyHealth,type BodyHealth,type BodyPart,type Bleeding} from './health';
 export type CharacterStance='stand'|'crouch'|'crawl';
 export interface CharacterInput { x:number; z:number; sprint:boolean; jump:boolean;swimVector?:[number,number,number]; slot?:number; stance?:CharacterStance }
 export interface CharacterWater {level:number;kind:'ocean'|'lake'|'river';offshoreMeters?:number}
-export interface CharacterCollider { x:number; z:number; radius:number; bottom:number; top:number; kind:'tree'|'bush'|'rock'|'wall'|'floor'|'fixture'|'player';rock?:RockCollisionShape;wall?:{halfWidth:number;halfDepth:number;yaw:number};floorPlane?:{normal:Point3;point:Point3;xAxis:Point3;zAxis:Point3;halfWidth:number;halfDepth:number;thickness:number} }
+export interface Ladder {x:number; z:number; yaw:number; top:number; bottom:number}
+export interface CharacterCollider { ladder?:Ladder; x:number; z:number; radius:number; bottom:number; top:number; kind:'tree'|'bush'|'rock'|'wall'|'floor'|'fixture'|'player';rock?:RockCollisionShape;wall?:{halfWidth:number;halfDepth:number;yaw:number};floorPlane?:{normal:Point3;point:Point3;xAxis:Point3;zAxis:Point3;halfWidth:number;halfDepth:number;thickness:number} }
 export interface CharacterEnvironment {
   surface(x:number,z:number,feetY?:number):MeshSurface|null;
   colliders(x:number,z:number):readonly CharacterCollider[];
@@ -31,12 +32,14 @@ export function characterInput(keys:ReadonlySet<string>,yaw:number,pitch=0):Char
     sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),jump:keys.has('Space'),
     swimVector:[Math.sin(yaw)*Math.cos(pitch)*forward+Math.cos(yaw)*right,Math.sin(pitch)*forward,-Math.cos(yaw)*Math.cos(pitch)*forward+Math.sin(yaw)*right]};
 }
-/** Placeholder standing capsule, represented by its feet. Fixed simulation steps
+/** Standing collision capsule, represented by its feet. Fixed simulation steps
  * keep collisions stable across frame rates; no browser or GPU dependencies. */
 export class Character {
   readonly feet=new Float64Array(3);
   readonly velocity=new Float64Array(3);
   grounded=false; inBush=false; ready=false;
+  // A session owns this transient activity. Never save a claim to furniture.
+  resting?:'sit'|'lie';
   swimming=false;underwater=false;sprinting=false;accelerating=false;exhausted=false;
   oxygen=CHARACTER.oxygenSeconds;oxygenDrainRate=1;stamina=CHARACTER.staminaCapacity;waterLevel:number|null=null;respawns=0;
   private home?:[number,number,number];private swimActive=false;private waterKind:CharacterWater['kind']='ocean';
@@ -73,6 +76,7 @@ export class Character {
   private hasPostureClearance(posture:CharacterStance):boolean {
     const [x,y,z]=this.feet,height=posture==='stand'?CHARACTER.height:posture==='crouch'?1.5:1.05;
     for(const c of this.environment.colliders(x,z)) {
+      if(c.kind==='rock'&&c.bottom<y+height-.002&&rockCeiling(c,x,z,y,CHARACTER.radius)<y+height-.002)return false;
       if(c.kind==='wall'&&!c.floorPlane&&c.wall&&c.top>y+.05&&c.bottom<y+height-.02&&wallContains(c,x,z,CHARACTER.radius*.95))return false;
       if(c.floorPlane) {
         const f=c.floorPlane,dx=x-f.point[0],dz=z-f.point[2],bottomY=f.point[1]-(f.normal[0]*dx+f.normal[2]*dz)/f.normal[1]-f.thickness/f.normal[1];
@@ -83,6 +87,7 @@ export class Character {
   }
   constructor(readonly environment:CharacterEnvironment) {}
   spawn(x:number,y:number,z:number) {
+    this.resting=undefined;
     this.home??=[x,y,z];
     this.feet.set([x,y,z]);this.velocity.fill(0);this.ready=false;this.grounded=false;
     this.swimming=false;this.underwater=false;this.sprinting=false;this.accelerating=false;this.exhausted=false;this.swimActive=false;
@@ -106,15 +111,15 @@ export class Character {
       const sample=this.environment.surface(x+dx,z+dz,this.feet[1]);if(!sample)return null;
       height=Math.max(height,sample.height-rounding);
     }
-    for(const collider of colliders)if(collider.kind==='rock'&&collider.top>height&&Math.hypot(x-collider.x,z-collider.z)<collider.radius+CHARACTER.radius) {
+    for(const collider of colliders)if(collider.kind==='rock'&&collider.top>height&&collider.bottom<this.feet[1]+this.height-.002&&Math.hypot(x-collider.x,z-collider.z)<collider.radius+CHARACTER.radius) {
       // Sample the rounded capsule underside, not a bounding cylinder. This
       // catches walls before the body penetrates and permits steps/jump landings.
-      const centerRock=rockSurface(collider,x,z);
+      const head=this.feet[1]+this.height,centerRock=rockSurface(collider,x,z,head);
       const stepNormal:MeshSurface['normal']|undefined=collider.top<=this.feet[1]+CHARACTER.stepHeight?[0,1,0]:undefined;
       if(centerRock&&centerRock.height>height){height=centerRock.height;normal=stepNormal??centerRock.normal;}
       const reach=CHARACTER.radius*.95,drop=CHARACTER.radius-Math.sqrt(CHARACTER.radius**2-reach**2);
       for(let i=0;i<8;i++) {
-        const angle=i*Math.PI/4,rock=rockSurface(collider,x+Math.cos(angle)*reach,z+Math.sin(angle)*reach);
+        const angle=i*Math.PI/4,rock=rockSurface(collider,x+Math.cos(angle)*reach,z+Math.sin(angle)*reach,head-drop);
         if(rock&&rock.height-drop>height){height=rock.height-drop;normal=stepNormal??rock.normal;}
       }
     }
@@ -122,17 +127,30 @@ export class Character {
     for(const collider of colliders)if(collider.floorPlane) {const f=collider.floorPlane,dx=x-f.point[0],dz=z-f.point[2],dy=this.feet[1]-f.point[1],alongX=dx*f.xAxis[0]+dy*f.xAxis[1]+dz*f.xAxis[2],alongZ=dx*f.zAxis[0]+dy*f.zAxis[1]+dz*f.zAxis[2];if(Math.abs(alongX)<=f.halfWidth+CHARACTER.radius&&Math.abs(alongZ)<=f.halfDepth+CHARACTER.radius){const plane=f.point[1]-(f.normal[0]*dx+f.normal[2]*dz)/f.normal[1];if(plane>height&&plane<=this.feet[1]+CHARACTER.stepHeight){height=plane;normal=f.normal;}}}
     return {height,normal};
   }
-  update(dt:number,input:CharacterInput) {
+  // A late movement sample may replace an idle tick whose health clock
+  // already ran. Charge exertion, but never age an injury or regenerate twice.
+  update(dt:number,input:CharacterInput,timing:'normal'|'late'='normal') {
     if(!Number.isFinite(dt)||dt<=0)return;if(input.stance!==undefined)this.setStanceIntent(input.stance);this.refreshHealthEffects();
-    const support=this.support(this.feet[0],this.feet[2]);
-    if(!support) {this.jumpHeld=input.jump;this.accumulator+=Math.min(.1,dt);while(this.accumulator+1e-10>=CHARACTER.timestep){this.accumulator-=CHARACTER.timestep;this.updateSubmersion();this.updateVitals(CHARACTER.timestep,input);}return;}
+    const firstColliders=this.environment.colliders(this.feet[0],this.feet[2]),initialY=this.feet[1];
+    const support=this.support(this.feet[0],this.feet[2],firstColliders);
+    if(!support) {this.jumpHeld=input.jump;this.accumulator+=Math.min(.1,dt);while(this.accumulator+1e-10>=CHARACTER.timestep){this.accumulator-=CHARACTER.timestep;this.updateSubmersion();
+      if(timing==='late')this.updateStamina(CHARACTER.timestep,input,false);
+      else this.updateVitals(CHARACTER.timestep,input);}return;}
     if(!this.ready) {
       if(this.feet[1]<=support.height+CHARACTER.stepHeight){this.feet[1]=support.height;this.grounded=support.normal[1]>=CHARACTER.slopeCos;}
       this.ready=true;
     }
     if(input.jump&&!this.jumpHeld)this.jumpBuffer=.12;this.jumpHeld=input.jump;
     this.accumulator+=Math.max(0,Math.min(.1,dt));
-    while(this.accumulator+1e-10>=CHARACTER.timestep) {this.accumulator-=CHARACTER.timestep;this.step(CHARACTER.timestep,input);this.updateSubmersion();this.updateVitals(CHARACTER.timestep,input);}
+    let first=true;
+    while(this.accumulator+1e-10>=CHARACTER.timestep) {
+      this.accumulator-=CHARACTER.timestep;
+      this.step(CHARACTER.timestep,input,first?firstColliders:undefined,first&&initialY===this.feet[1]?support:undefined);
+      first=false;
+      this.updateSubmersion();
+      if(timing==='late')this.updateStamina(CHARACTER.timestep,input,false);
+      else this.updateVitals(CHARACTER.timestep,input);
+    }
 
   }
   private updateSubmersion() {
@@ -148,11 +166,16 @@ export class Character {
     const oxygenCapacity=this.oxygenCapacity;this.oxygen=Math.max(0,Math.min(oxygenCapacity,this.oxygen+(this.underwater?-dt*this.oxygenDrainRate:dt*10)));
     if(this.underwater&&this.oxygen<=1e-8){this.drowningTime+=dt;this.damage('head',dt*8);if(this.health.head.hp<=0)this.lastDeathCause='drowning';}else this.drowningTime=0;
     if(this.checkDeath())return;
-    this.health=advanceHealth(this.health,dt,{allowNaturalHealing:!(this.underwater&&this.oxygen<=1e-8)});this.refreshHealthEffects();if(this.checkDeath())return;
+    const resting=this.grounded&&!this.swimming&&!input.jump&&!input.x&&!input.z?this.resting:undefined;
+    this.health=advanceHealth(this.health,dt,{recovery:resting==='lie'?2:1,allowNaturalHealing:!(this.underwater&&this.oxygen<=1e-8)});this.refreshHealthEffects();if(this.checkDeath())return;
+    this.updateStamina(dt,input,true);
+  }
+  private updateStamina(dt:number,input:CharacterInput,recover:boolean){
+    const resting=input.jump||input.x||input.z?undefined:this.resting;
     const exerting=this.swimming?this.swimActive:input.sprint&&Math.hypot(input.x,input.z)>.01||this.accelerating;
     const drain=this.swimming?(this.waterKind==='ocean'?CHARACTER.oceanSwimDrain:CHARACTER.swimDrain):input.sprint&&Math.hypot(input.x,input.z)>.01?CHARACTER.sprintDrain:CHARACTER.accelerationDrain;
     if(exerting)this.stamina=Math.max(0,this.stamina-drain*dt);
-    else if(this.swimming||this.grounded)this.stamina=Math.min(CHARACTER.staminaCapacity,this.stamina+dt*(this.swimming?CHARACTER.waterRecovery:CHARACTER.walkRecovery));
+    else if(recover&&(this.swimming||this.grounded))this.stamina=Math.min(CHARACTER.staminaCapacity,this.stamina+dt*(this.swimming?CHARACTER.waterRecovery:resting==='lie'?4.8:resting==='sit'?2.6:CHARACTER.walkRecovery));
     if(this.stamina<=0)this.exhausted=true;
     else if(this.stamina>=15)this.exhausted=false;
   }
@@ -205,10 +228,47 @@ export class Character {
     }
     return [x,z];
   }
-  private step(dt:number,input:CharacterInput) {
+  /** Ladder movement uses the same fixed-step input in prediction and replay.
+   * Space grips. Shift reverses the direction. At the top, guide the capsule
+   * onto the landing, using the ordinary sweep and ceiling checks throughout. */
+  private climb(dt:number,down:boolean,colliders:readonly CharacterCollider[]){
+    const [x,y,z]=this.feet;
+    for(const {ladder:l} of colliders){
+      if(!l||y<l.bottom-.28||y>l.top+.035)continue;
+      const c=Math.cos(l.yaw),s=Math.sin(l.yaw);
+      const across=(x-l.x)*c-(z-l.z)*s,out=(x-l.x)*s+(z-l.z)*c;
+      if(Math.abs(across)>.382||out<.055||out>.701)continue;
+      if(this.crawling||!this.effects.canWalk||this.exhausted)return false;
+      const over=y>=l.top-.0001;
+      const landing=over&&!down;
+      const reach=landing?-.18:.425;
+      const dx=-across*c+(reach-out)*s,dz=across*s+(reach-out)*c;
+      const t=Math.min(1,dt*2.7/Math.max(.0001,Math.hypot(dx,dz)));
+      const [nx,nz]=this.sweep(x,z,dx*t,dz*t,colliders);
+      const ground=this.support(nx,nz,colliders);
+      if(!ground)return false;
+      let ny=Math.min(l.top,y+(down?-2.65:2.45)*dt);
+      // Move over the opening before descending from the rim.
+      if(down&&out<.384&&over)ny=l.top;
+      if(ground.height>ny&&ground.height<=y+CHARACTER.stepHeight)ny=ground.height;
+      ny=this.ceiling(nx,nz,y,ny,colliders);
+      const solid=this.environment.solidMovement?.([x,y,z],[nx-x,ny-y,nz-z],CHARACTER.radius,this.height,0,0);
+      this.feet.set(solid?.feet??[nx,ny,nz]);
+      this.velocity.fill(0);
+      this.grounded=!!solid?.grounded||Math.abs(this.feet[1]-ground.height)<.002;
+      this.swimming=this.swimActive=this.sprinting=this.inBush=false;
+      this.accelerating=!this.grounded;
+      this.jumpBuffer=this.coyote=0;
+      this.fallStartY=this.fallStartX=this.fallStartZ=undefined;
+      return true;
+    }
+    return false;
+  }
+  private step(dt:number,input:CharacterInput,firstColliders?:readonly CharacterCollider[],firstSupport?:MeshSurface) {
     if(this.health.head.hp<=0||this.health.chest.hp<=0){this.velocity.fill(0);return;}
-    const [x,y,z]=this.feet,colliders=this.environment.colliders(x,z);
-    const oldGround=this.support(x,z,colliders);if(!oldGround)return;
+    const [x,y,z]=this.feet,colliders=firstColliders??this.environment.colliders(x,z);
+    const oldGround=firstSupport??this.support(x,z,colliders);if(!oldGround)return;
+    if(input.jump&&this.climb(dt,input.sprint,colliders))return;
     const wasGrounded=this.grounded,fallStart=this.fallStartY;
     const water=this.environment.water?.(x,z);
     this.swimming=!!water&&water.level-oldGround.height>this.eyeHeight-.15&&water.level-y>this.height*.5;
@@ -245,12 +305,12 @@ export class Character {
       if(this.stamina<=0)this.exhausted=true;
     }
     this.jumpBuffer=Math.max(0,this.jumpBuffer-dt);
-    let dx=this.velocity[0]*dt,dz=this.velocity[2]*dt;const proposed=this.support(x+dx,z+dz,colliders);
+    let dx=this.velocity[0]*dt,dz=this.velocity[2]*dt;const proposedX=x+dx,proposedZ=z+dz,proposed=dx===0&&dz===0?oldGround:this.support(proposedX,proposedZ,colliders);
     if(proposed&&proposed.normal[1]<CHARACTER.slopeCos) {
       const [nx,,nz]=proposed.normal,normalLength=nx*nx+nz*nz,inward=dx*nx+dz*nz;
       if(inward<0&&normalLength>0) {dx-=nx*inward/normalLength;dz-=nz*inward/normalLength;}
     }
-    let [nextX,nextZ]=this.sweep(x,z,dx,dz,colliders),ground=this.support(nextX,nextZ,colliders);
+    let [nextX,nextZ]=this.sweep(x,z,dx,dz,colliders),ground=proposedX===nextX&&proposedZ===nextZ?proposed:this.support(nextX,nextZ,colliders);
     if(!ground||ground.height>y+CHARACTER.stepHeight) {
       const alongX=this.support(nextX,z,colliders),alongZ=this.support(x,nextZ,colliders);
       if(alongX&&alongX.height<=y+CHARACTER.stepHeight) {nextZ=z;ground=alongX;}
@@ -274,6 +334,13 @@ export class Character {
   private applyFallDamage(drop:number,water:boolean){if(!Number.isFinite(drop)||drop<=3||water)return;const severity=drop-3,bleed=(light:number,moderate:number,heavy:number):Bleeding|undefined=>drop>=heavy?'heavy':drop>=moderate?'moderate':drop>=light?'light':undefined;this.damage('leftLeg',severity*7,bleed(6,10,14));this.damage('rightLeg',severity*7,bleed(6,10,14));if(drop>=6){this.damage('chest',(drop-5)*5,bleed(8,14,18));const armBleeding=drop>=16?'moderate':drop>=12?'light':undefined;this.damage('leftArm',(drop-5)*3,armBleeding);this.damage('rightArm',(drop-5)*3,armBleeding);}if(drop>=10)this.damage('head',(drop-9)*9,drop>=18?'heavy':drop>=13?'moderate':undefined);if(this.health.head.hp<=0||this.health.chest.hp<=0)this.lastDeathCause='fall';}
   private ceiling(x:number,z:number,oldY:number,nextY:number,colliders:readonly CharacterCollider[]):number {
     if(nextY<=oldY)return nextY;
+    for(const c of colliders)if(c.kind==='rock'&&c.bottom<nextY+this.height){
+      const bottom=rockCeiling(c,x,z,oldY,CHARACTER.radius);
+      if(bottom>=oldY+this.height-.003&&bottom<nextY+this.height+.002){
+        nextY=bottom-this.height-.002;
+        this.velocity[1]=Math.min(0,this.velocity[1]);
+      }
+    }
     for(const c of colliders)if(c.kind==='wall'&&!c.floorPlane&&c.bottom>=oldY+this.height-.002&&nextY+this.height>c.bottom&&wallContains(c,x,z,CHARACTER.radius*.95)){nextY=Math.min(nextY,c.bottom-this.height-.002);this.velocity[1]=Math.min(0,this.velocity[1]);}
     for(const c of colliders)if(c.floorPlane){const f=c.floorPlane,dx=x-f.point[0],dz=z-f.point[2],topY=f.point[1]-(f.normal[0]*dx+f.normal[2]*dz)/f.normal[1],bottomY=topY-f.thickness/f.normal[1],localX=dx*f.xAxis[0]+(bottomY-f.point[1])*f.xAxis[1]+dz*f.xAxis[2],localZ=dx*f.zAxis[0]+(bottomY-f.point[1])*f.zAxis[1]+dz*f.zAxis[2];if(Math.abs(localX)<=f.halfWidth+CHARACTER.radius&&Math.abs(localZ)<=f.halfDepth+CHARACTER.radius&&bottomY>=oldY+this.height-.002&&nextY+this.height>bottomY){nextY=Math.min(nextY,bottomY-this.height-.002);this.velocity[1]=Math.min(0,this.velocity[1]);}}
     return nextY;

@@ -1,5 +1,9 @@
+import {validChest,type ChestState,type TransferRequest} from './storage';
+import {construction} from './framing';
+import {isTreeKind} from './species';
+import {toolIds,toolSpecs} from './tools';
 import {inventoryItem,objectRegistry} from './object-registry';
-import {primitiveDistance} from './volume';
+import {groundLayer} from './geology';
 import type {SolidPrimitive,SolidSource} from './volume';
 
 export type Resource='wood'|'dirt'|'sand'|'stone';
@@ -9,6 +13,11 @@ export const INVENTORY_SLOTS=29, HOTBAR_SLOTS=9, INVENTORY_STACK=100;
 export type Recipe={id:string;label:string;output:ItemStack;cost:Partial<Record<Resource,number>>;station:'hand'|'desk'};
 
 const recipeDefs:Recipe[]=[
+ ...construction.map(({id,label,wood,station})=>({id,label,output:{item:id,count:1},cost:{wood},station})),
+ ...toolIds.map(id=>{
+   const {label,wood,stone,station}=toolSpecs[id];
+   return {id,label,output:{item:id,count:1},cost:{wood,stone},station};
+ }),
  {id:'wall-wood',label:'Wood wall',output:{item:'wall-wood',count:1},cost:{wood:8},station:'hand'},
  {id:'wall-stone',label:'Stone wall',output:{item:'wall-stone',count:1},cost:{stone:10},station:'hand'},
  {id:'torch',label:'Torch',output:{item:'torch',count:2},cost:{wood:2},station:'hand'},
@@ -23,11 +32,17 @@ const recipeDefs:Recipe[]=[
  {id:'roof-stone',label:'Stone roof',output:{item:'roof-stone',count:1},cost:{stone:12},station:'desk'},
  {id:'torch-wall',label:'Wall torch',output:{item:'torch-wall',count:1},cost:{wood:3,stone:1},station:'desk'},
  {id:'campfire',label:'Campfire',output:{item:'campfire',count:1},cost:{wood:5,stone:4},station:'desk'},
+ {id:'sea-chest',label:'Ironbound chest',output:{item:'sea-chest',count:1},cost:{wood:8,stone:2},station:'hand'},
+ {id:'bench',label:'Timber bench',output:{item:'bench',count:1},cost:{wood:4},station:'hand'},
+ {id:'shelves',label:'Cupboard',output:{item:'shelves',count:1},cost:{wood:8},station:'desk'},
+ {id:'lantern',label:'Storm lantern',output:{item:'lantern',count:1},cost:{wood:2,stone:1,sand:2},station:'desk'},
  {id:'bed',label:'Bed',output:{item:'bed',count:1},cost:{wood:8},station:'desk'},
  {id:'table',label:'Table',output:{item:'table',count:1},cost:{wood:6},station:'desk'},
  {id:'chair',label:'Chair',output:{item:'chair',count:1},cost:{wood:3},station:'desk'},
  {id:'door-wood',label:'Wood door',output:{item:'door-wood',count:1},cost:{wood:6},station:'desk'},
  {id:'door-reinforced',label:'Reinforced door',output:{item:'door-reinforced',count:1},cost:{wood:4,stone:6},station:'desk'},
+ {id:'shutters',label:'Folding shutters',output:{item:'shutters',count:1},cost:{wood:5},station:'desk'},
+ {id:'loft-hatch',label:'Sliding loft hatch',output:{item:'loft-hatch',count:1},cost:{wood:9},station:'desk'},
  {id:'window',label:'Window',output:{item:'window',count:1},cost:{wood:4,stone:2,sand:3},station:'desk'},
 ];
 export const recipesList:readonly Recipe[]=Object.freeze(recipeDefs.map(r=>Object.freeze({...r,output:Object.freeze({...r.output}),cost:Object.freeze({...r.cost})})));
@@ -90,20 +105,38 @@ export function moveInventory(inv:InventoryState,from:number,to:number,count?:nu
 function validItem(item:string):boolean{return Object.hasOwn(resourceItems,item)||objectRegistry.has(item)||inventoryItem(item)!==undefined;}
 /** Yields only follow a successful destructive edit, so repairing cannot mint items. */
 export function resourceYield(prop:{kind:string;x?:number;y?:number;z?:number},source?:SolidSource,point?:readonly[number,number,number]):{item:Resource;count:number}|null {
- if(prop.kind==='oak'||prop.kind==='birch'||prop.kind==='palm')return {item:'wood',count:3};
+ if(prop.kind==='windfall'||isTreeKind(prop.kind))return {item:'wood',count:3};
  if(prop.kind==='rock')return {item:'stone',count:2};
  if(prop.kind==='terrain'){
   const terrain=source?.primitives?.find((p):p is Extract<SolidPrimitive,{type:'heightfield'}>=>p.type==='heightfield'&&!!p.weights),weights=terrain?.weights;if(!weights?.length)return {item:'dirt',count:1};
-  let avg=weights[0].map((_,i)=>weights.reduce((n,w)=>n+(w[i]??0),0)/weights.length);
   if(point&&terrain&&Number.isFinite(prop.x)&&Number.isFinite(prop.z)){
-   const u=Math.max(0,Math.min(terrain.grid-1e-8,(point[0]-prop.x!-terrain.bounds[0][0])/terrain.spacing)),v=Math.max(0,Math.min(terrain.grid-1e-8,(point[2]-prop.z!-terrain.bounds[0][2])/terrain.spacing)),x=Math.floor(u),z=Math.floor(v),f=u-x,g=v-z,n=terrain.grid+1;
-   const ids=f+g<=1?[z*n+x,z*n+x+1,(z+1)*n+x]:[z*n+x+1,(z+1)*n+x+1,(z+1)*n+x],blend=f+g<=1?[1-f-g,f,g]:[1-g,f+g-1,1-f];avg=avg.map((_,i)=>ids.reduce((sum,id,j)=>sum+(weights[id]?.[i]??0)*blend[j],0));
-   // Match the rendered surface skin and the exposed stone beneath it.
-   const local=point.map((v,i)=>v-([prop.x,prop.y,prop.z][i]??0))as [number,number,number],depth=-primitiveDistance(local,terrain),rock=Math.max(0,Math.min(1,(depth-.12)/.12));
-   avg=avg.map((weight,i)=>(1-rock)*weight+(i===3?rock:0));
+   const layer=groundLayer(terrain,point[0]-prop.x!,point[1]-(prop.y??0),point[2]-prop.z!);
+   return {item:layer.item,count:1};
   }
+  const avg=weights[0].map((_,i)=>weights.reduce((n,w)=>n+(w[i]??0),0)/weights.length);
   const dominant=avg.indexOf(Math.max(...avg));
   return dominant===0?{item:'sand',count:1}:dominant===3?{item:'stone',count:1}:{item:'dirt',count:1};
  }
  return null;
+}
+
+/** Prefer the material in the player's hand, then loose soil in the pack. */
+export function backfillMaterial(bag:InventoryState,selected?:string):'dirt'|'sand'|undefined {
+  if((selected==='sand'||selected==='dirt')&&countItem(bag,selected))return selected;
+  return countItem(bag,'dirt')?'dirt':countItem(bag,'sand')?'sand':undefined;
+}
+
+/** One revision on each side per transaction, even if an item spans stacks.
+ * Slot number, item and revision are all checked. A stale click can never
+ * transfer the next user's replacement stack. */
+export function transferStack(pack:InventoryState,chest:ChestState,r:TransferRequest){
+  if(!validChest(chest)||!chest.slots.every(validStack)||r.packRevision!==pack.revision||
+    r.chestRevision!==chest.revision||!['store','take'].includes(r.operation)||
+    !Number.isSafeInteger(r.count)||r.count<=0||!Number.isInteger(r.slot)||r.slot<0)return null;
+  const store=r.operation==='store',source=store?pack:chest,target=store?chest:pack;
+  if(r.slot>=source.slots.length||source.slots[r.slot]?.item!==r.item)return null;
+  const left=consumeInventorySlot(source,r.slot,r.item,r.count),right=addItems(target,r.item,r.count);
+  if(!left||!right)return null;
+  const {revision,slots}=store?right:left;
+  return {pack:store?left:right,chest:{revision,slots}};
 }

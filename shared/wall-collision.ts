@@ -26,6 +26,17 @@ export function wallSweep(c:CharacterCollider,x:number,z:number,dx:number,dz:num
 export function wallRay(c:CharacterCollider,origin:Point3,direction:Point3,limit:number):number|null {
   const [x,z]=wallLocal(c,origin[0],origin[2]),w=c.wall!,cos=Math.cos(w.yaw),sin=Math.sin(w.yaw);
   const p=[x,origin[1]-(c.top+c.bottom)/2,z],d=[direction[0]*cos-direction[2]*sin,direction[1],direction[0]*sin+direction[2]*cos],half=[w.halfWidth,(c.top-c.bottom)/2,w.halfDepth];
+  if(c.floorPlane){
+    const f=c.floorPlane;
+    // The local Y interval is [-thickness, 0] relative to the upper face.
+    const delta=origin.map((v,k)=>v-f.point[k]);
+    for(const [k,axis] of [f.xAxis,f.normal,f.zAxis].entries()){
+      p[k]=delta[0]*axis[0]+delta[1]*axis[1]+delta[2]*axis[2];
+      d[k]=direction[0]*axis[0]+direction[1]*axis[1]+direction[2]*axis[2];
+    }
+    p[1]+=f.thickness/2;
+    half[0]=f.halfWidth;half[1]=f.thickness/2;half[2]=f.halfDepth;
+  }
   let entry=0,exit=limit;
   for(let i=0;i<3;i++){if(Math.abs(d[i])<1e-12){if(Math.abs(p[i])>half[i])return null;continue;}let a=(-half[i]-p[i])/d[i],b=(half[i]-p[i])/d[i];if(a>b)[a,b]=[b,a];entry=Math.max(entry,a);exit=Math.min(exit,b);if(entry>exit)return null;}
   return entry;

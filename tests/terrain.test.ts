@@ -20,7 +20,11 @@ describe('terrain generation', () => {
       expect(Math.hypot(...sample.normal)).toBeCloseTo(1, 7);
       expect(sample.weights.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 7);
       expect(sample.weights.every(w => w >= -1e-10 && w <= 1)).toBe(true);
-      if (world.coastDistance(x, z) > 300) expect(sample.height).toBeGreaterThan(0);
+      if (world.coastDistance(x, z) > 300) {
+        // Navigable tidal riverbeds can continue inland below sea level.
+        expect(world.terrainHeight(x,z)).toBeGreaterThan(0);
+        if(sample.height<=0)expect(world.surfaceWater(x,z)?.level).toBeGreaterThan(sample.height);
+      }
       maximum = Math.max(maximum, sample.height);
       if (sample.height > 5 && sample.height < 100) lowlands++;
     }
@@ -29,9 +33,9 @@ describe('terrain generation', () => {
     expect(lowlands).toBeGreaterThan(500);
     expect(world.height(config.islandSizeMeters / 2, config.islandSizeMeters / 2)).toBeLessThan(0);
   });
-  it('keeps beaches and the first inland rise gentle for multiple seeds', () => {
+  it('keeps the original gentle beach profile on classic saves for multiple seeds', () => {
     for (const seed of ['island-z', 'coast-test', 'other-island']) {
-      const w = new WorldGenerator({ ...config, seed });
+      const w = new WorldGenerator({ ...config, seed, generatorVersion:'island-v8' });
       for (let i = 0; i < 16; i++) {
         const angle = i / 16 * Math.PI * 2;
         let inner = 0, outer = config.islandSizeMeters / 2;

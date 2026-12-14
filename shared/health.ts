@@ -80,7 +80,7 @@ export function applyDamage(body:BodyHealth,damage:Damage):BodyHealth {
   }
   return result;
 }
-export function advanceHealth(body:BodyHealth,dt:number,options:{allowNaturalHealing?:boolean}={}):BodyHealth {
+export function advanceHealth(body:BodyHealth,dt:number,options:{allowNaturalHealing?:boolean;recovery?:1|2}={}):BodyHealth {
   if(Number.isFinite(dt)&&dt>0&&isUntouchedHealthyBody(body))return body;
   if(!validBodyHealth(body))return healthyBody();
   if(!Number.isFinite(dt)||dt<=0)return clone(body);
@@ -100,7 +100,7 @@ export function advanceHealth(body:BodyHealth,dt:number,options:{allowNaturalHea
         p.hp=Math.max(0,p.hp-BLEED_RATE[p.bleeding]*step);
       } else if(allowNaturalHealing&&(p.injuryTime??0)<=1e-9&&p.hp<100) {
         const rate=(p.bandagedTime??0)>1e-9?1.2:.22,cap=p.healingCap??100;
-        if(p.hp<cap)p.hp=Math.min(cap,p.hp+rate*step);
+        if(p.hp<cap)p.hp=Math.min(cap,p.hp+rate*step*(options.recovery??1));
       }
       for(const timer of TIMED_HEALTH_FIELDS) {
         if(p[timer]!==undefined){p[timer]=Math.max(0,p[timer]!-step);if(p[timer]===0){delete p[timer];if(timer==='healingCapTime')delete p.healingCap;}}

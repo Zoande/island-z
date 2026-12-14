@@ -61,3 +61,34 @@ describe('rock mesh collision',()=>{
     expect(c.feet[0]).toBeGreaterThan(5);expect(c.feet[1]).toBe(0);
   });
 });
+
+describe('overhead stone',()=>{
+  const slab=(clearance:number)=>{
+    const points=rockPoints('island-z',1);
+    const y=clearance-Math.min(...points.map(p=>p[1]))*2;
+    return rockCollider({...base,variant:12,rotation:0,scale:2,z:0,y},points);
+  };
+  it('lets players walk below an arch, bump their heads and stand on top',()=>{
+    const rock=slab(2.4);
+    const c=new Character({surface:()=>({height:0,normal:[0,1,0]}),colliders:()=>[rock]});
+    c.spawn(0,0,0);c.update(1/60,idleInput);
+    expect(c.feet[1]).toBe(0);
+    for(let i=0;i<60;i++){
+      c.update(1/120,{...idleInput,jump:true});
+      expect(c.feet[1]).toBeLessThan(.242);
+    }
+    const top=rockSurface(rock,0,0)!;
+    c.spawn(0,top.height,0);c.update(1/60,idleInput);
+    expect(c.feet[1]).toBeCloseTo(top.height);
+  });
+  it('keeps crouch clearance until the head is clear of the roof',()=>{
+    const rock=slab(1.81);
+    const c=new Character({surface:()=>({height:0,normal:[0,1,0]}),colliders:()=>[rock]});
+    c.spawn(0,0,0);c.update(1/60,{...idleInput,stance:'crouch'});
+    c.update(1/60,{...idleInput,stance:'stand'});
+    expect(c.posture).toBe('crouch');
+    for(let i=0;i<150;i++)c.update(1/60,{...idleInput,stance:'stand',z:1});
+    expect(c.posture).toBe('stand');
+    expect(c.feet[1]).toBeCloseTo(0);
+  });
+});

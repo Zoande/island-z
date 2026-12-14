@@ -20,7 +20,7 @@ export class FrameProfiler {
   }
   get frameId() {return this.enabled?this.current?.id:undefined;}
   mark() {return this.enabled?performance.now():0;}
-  endStage(name:string,start:number) {if(this.enabled&&this.current)this.current.cpu[name]=(this.current.cpu[name]??0)+performance.now()-start;}
+  endStage(name:string,start:number) {if(this.enabled&&this.current&&!this.samples.has(this.current.id))this.current.cpu[name]=(this.current.cpu[name]??0)+performance.now()-start;}
   gpu(id:number,times:Record<string,number>) {const sample=this.samples.get(id);if(sample)sample.gpu=times;}
   finish(counters:Record<string,number>) {
     if(!this.enabled||!this.current)return;

@@ -23,10 +23,15 @@ describe('graphics presets',()=>{
       expect(lodEntries(b.distance,q.treeLod)).toHaveLength(2);
     }
   });
-  it('recreates shadow resources on preset changes and releases the old pair',()=>{
+  it('recreates shadow resources on preset changes and releases the old cascades',()=>{
     const fakeTexture=()=>({destroyed:false,destroy(){this.destroyed=true;},createView(){return {};}}),textures:ReturnType<typeof fakeTexture>[]=[];
     const renderer=new IslandRenderer({}as HTMLCanvasElement,{seed:'quality-test',islandSizeMeters:128})as any;
-    renderer.device={createTexture:()=>{const texture=fakeTexture();textures.push(texture);return texture;},createSampler:()=>({}),createBindGroup:()=>({})};
+    // The direction-independent rain cover map is created during renderer
+    // startup. It should survive changes to the quality of the sun cascades.
+    const overhead=fakeTexture();
+    renderer.shelterMap=overhead;
+    const groups:GPUBindGroupDescriptor[]=[];
+    renderer.device={createTexture:()=>{const texture=fakeTexture();textures.push(texture);return texture;},createSampler:()=>({}),createBindGroup:(group:GPUBindGroupDescriptor)=>{groups.push(group);return group;}};
     const previous=(globalThis as any).GPUTextureUsage;
     (globalThis as any).GPUTextureUsage={RENDER_ATTACHMENT:1,TEXTURE_BINDING:2,COPY_DST:4,COPY_SRC:8};
     try {
@@ -34,8 +39,12 @@ describe('graphics presets',()=>{
         renderer.quality=quality;renderer.updateShadows();expect(renderer.shadowSize).toBe(qualities[quality].shadowSize);
         const count=textures.length;renderer.updateShadows();expect(textures).toHaveLength(count);
       }
-      expect(textures).toHaveLength(8);expect(textures.slice(0,-2).every(t=>t.destroyed)).toBe(true);
-      expect(textures.slice(-2).every(t=>!t.destroyed)).toBe(true);
+      expect(groups).toHaveLength(4);
+      expect(groups.every(g=>Array.from(g.entries).some(e=>e.binding===6))).toBe(true);
+      expect(renderer.shelterMap).toBe(overhead);
+      expect(overhead.destroyed).toBe(false);
+      expect(textures).toHaveLength(12);expect(textures.slice(0,-3).every(t=>t.destroyed)).toBe(true);
+      expect(textures.slice(-3).every(t=>!t.destroyed)).toBe(true);
     }finally{(globalThis as any).GPUTextureUsage=previous;}
   });
 });

@@ -1,3 +1,4 @@
+import {testSurvivor} from './test-survivor';
 import {chromium} from 'playwright';
 import {mkdir,writeFile} from 'node:fs/promises';
 
@@ -9,7 +10,7 @@ const errors:string[]=[];
 try{
   browser=await chromium.launch({headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist'],channel:'chrome'}).catch(()=>chromium.launch({headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist'],executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium'}));
   page=await browser.newPage({viewport:{width:1600,height:900}});
-  page.on('dialog',(dialog:any)=>dialog.accept('GPU benchmark'));
+  await testSurvivor(page,'GPU benchmark');
   page.on('pageerror',(error:Error)=>errors.push(error.message));
   page.on('console',(message:any)=>{if(message.type()==='error')errors.push(message.text());});
   await page.goto(profileUrl.href);await page.waitForTimeout(1500);

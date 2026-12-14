@@ -1,11 +1,16 @@
 import { hash, noise, seedHash } from './noise';
+// The original twelve grounded variants are also available to builders.
+// Later variants are full 3D strata with authored positions and overhangs.
+export const FIRST_STRATUM=12,ROCK_VARIANTS=16;
+const strata:Point3[]=[[1.92,.68,1.08],[1.37,.46,.91],[.78,1.64,.86],[1.04,1.13,.91]];
 export const ROCK_RINGS = 10, ROCK_SEGMENTS = 16;
 export type Point3 = [number, number, number];
 export function rockPoints(seed: string, variant: number): Point3[] {
   const s = seedHash(seed) + variant * 7919, mode = variant % 6;
-  const sx = (.95 + hash(0, 0, s) * .55) * (mode === 3 ? 1.65 : mode === 1 ? 1.35 : 1);
-  const sy = (.72 + hash(1, 0, s) * .48) * (mode === 1 ? .55 : mode === 3 ? 1.15 : 1);
-  const sz = .85 + hash(2, 0, s) * .50;
+  const bed=strata[variant-FIRST_STRATUM];
+  const sx = bed?.[0]?? (.95 + hash(0, 0, s) * .55) * (mode === 3 ? 1.65 : mode === 1 ? 1.35 : 1);
+  const sy = bed?.[1]?? (.72 + hash(1, 0, s) * .48) * (mode === 1 ? .55 : mode === 3 ? 1.15 : 1);
+  const sz = bed?.[2]?? .85 + hash(2, 0, s) * .50;
   // Intersections of fracture planes produce blocks, slabs, wedges, and outcrops.
   // The underside is a broad plane, not the pole of a displaced sphere.
   const planes: [number, number, number, number][] = [

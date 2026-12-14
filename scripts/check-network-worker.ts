@@ -1,3 +1,4 @@
+import {groundTile,GROUND_TILE} from '../shared/ground-regions';
 import {chromium} from 'playwright';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
@@ -20,12 +21,35 @@ const origin='http://127.0.0.1:4118',prefix=resolve('artifacts/network-worker-')
 const fixtureWorld=new BuildStore({seed:'network-worker-check',islandSizeMeters:1024}),fixtureJournal=new WorldJournal(directory,fixtureWorld.worldKey);
 const fixtureCharacter=new Character({} as any);fixtureCharacter.spawn(...worldSpawn(fixtureWorld.scene));fixtureCharacter.damage('leftLeg',80,'heavy');
 let fixtureInventory=emptyInventory();for(const [item,count] of [['wood',10],['sand',4],['dirt',4],['crutches',1],['bandage',2]] as const)fixtureInventory=addItems(fixtureInventory,item,count)!;
-await fixtureJournal.loadWorld();await fixtureJournal.append({kind:'players',players:[{id:'worker-test-client-00001',nickname:'Worker',state:fixtureCharacter.capture(),selectedSlot:8}],inventory:{id:'worker-test-client-00001',state:fixtureInventory}});await fixtureJournal.close();
+await fixtureJournal.loadWorld();await fixtureJournal.append({kind:'players',players:[{id:'worker-test-client-00001',nickname:'Worker',state:fixtureCharacter.capture(),selectedSlot:8}],inventory:{id:'worker-test-client-00001',state:fixtureInventory}});
+const tile=groundTile(fixtureCharacter.feet[0],fixtureCharacter.feet[2]);
+const [tx,tz]=tile.split(':').map(n=>Number(n)*GROUND_TILE);
+const solids=Array.from({length:257},(_,i)=>{
+ const x=tx+(fixtureCharacter.feet[0]-tx<32?40:4)+i%17;
+ const z=tz+(fixtureCharacter.feet[2]-tz<32?40:4)+Math.floor(i/17);
+ const r=fixtureWorld.scene.terrainRecord([x,fixtureWorld.scene.terrain(x+.5,z+.5).height-.07,z]);
+ r.volume.soil=new Int16Array([2456,1,i+15]);r.revision=1;return r;
+});
+await fixtureJournal.append({kind:'edit',patch:{revision:1,solids,removedBuilds:[],leveling:[],openings:[]}});
+await fixtureJournal.close();
 const server=createWorldServer({seed:'network-worker-check',islandSizeMeters:1024},{saveDirectory:directory,origins:[origin]});
 await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
 const api=`http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 let delayedBaselineCount=0,outage=false;
-server.prependListener('request',(req,res)=>{if(req.url?.startsWith('/api/builds?')&&delayedBaselineCount++===0){const end=res.end.bind(res);(res as any).end=(...args:any[])=>{setTimeout(()=>end(...args),1200);return res;};}});
+server.prependListener('request',(req,res)=>{
+ if(!req.url?.startsWith('/api/builds?')||delayedBaselineCount++!==0)return;
+ const end=res.end.bind(res);
+ (res as any).end=(...args:any[])=>{
+   // Supply more reliable events than the old queue could hold. Moving
+   // fragments can skip intermediate poses but all edits must survive.
+   for(const client of proxyClients){
+     for(let i=0;i<200;i++)client.send(encodeMessage({type:'world',marker:i}));
+     for(let tick=0;tick<200;tick++)client.send(encodeMessage({type:'motion',time:tick/30,tick,
+       states:[{id:'fixture-piece',revision:1}]}));
+   }
+   setTimeout(()=>end(...args),1200);return res;
+ };
+});
 const socketProxy=createServer();const proxyWss=new WebSocketServer({noServer:true}),proxyClients=new Set<WebSocket>(),waitingClients=new Set<WebSocket>();
 socketProxy.on('upgrade',(req,socket,head)=>{if(req.url!=='/api/events'){socket.destroy();return;}proxyWss.handleUpgrade(req,socket,head,client=>proxyWss.emit('connection',client));});
 function connectUpstream(client:WebSocket){if(client.readyState!==WebSocket.OPEN)return;const upstream=new WebSocket(api.replace(/^http/,'ws')+'/api/events',{headers:{Origin:origin}});client.on('message',(data,isBinary)=>{if(upstream.readyState===WebSocket.OPEN)upstream.send(data,{binary:isBinary});});upstream.on('message',(data,isBinary)=>{if(client.readyState===WebSocket.OPEN)client.send(data,{binary:isBinary});});client.on('close',()=>upstream.close());upstream.on('close',(code,reason)=>{if(client.readyState===WebSocket.OPEN)client.close(code>=3000&&code<=4999?code:4001,reason.toString());});}
@@ -100,9 +124,34 @@ try{
  const serverTreated=await waitPeer('players',m=>m.players.some((p:any)=>p.id==='worker-test-client-00001'&&p.ack>=stand.players.find((q:any)=>q.id==='worker-test-client-00001').ack&&p.state.health.leftLeg.bleeding==='none'));
  const treatedPlayer=serverTreated.players.find((p:any)=>p.id==='worker-test-client-00001');if(treatedPlayer.state.health.leftLeg.healingCap!==70)throw new Error('Server player snapshot missed the bandage health update');
  report.injury={healthSegments:Object.keys(firstWelcome.state.health).length,leftLegBefore:firstWelcome.state.health.leftLeg,crutchesOffhand:true,walkingWithoutForcedCrawl:true,manualCrawlThenStand:true,bandageConsumed:1,bleedingStopped:true,heavyWoundCap:treatedPlayer.state.health.leftLeg.healingCap};
- await page.evaluate(({cell})=>{const w=(window as any).__worker;w.postMessage({type:'interest',cells:[cell]});w.postMessage({type:'baseline',rpc:1,cells:[cell]});w.postMessage({type:'input',input:{x:0,z:1,sprint:false,jump:false}});}, {cell});
+ if(firstWelcome.fields!==1)throw Error('Missing ground streaming negotiation');
+ await page.evaluate(({cell,tile})=>{const w=(window as any).__worker;w.postMessage({type:'interest',cells:[cell],fields:[tile]});
+   w.postMessage({type:'baseline',rpc:1,cells:[cell],fields:[tile]});w.postMessage({type:'input',input:{x:0,z:1,sprint:false,jump:false}});}, {cell,tile});
  await waitFor(()=>((window as any).__workerMessages??[]).some((m:any)=>m.type==='players'&&m.message.players.some((p:any)=>p.id==='worker-test-client-00001')));
  await waitFor(()=>((window as any).__workerMessages??[]).some((m:any)=>m.rpc===1));const baseline=await page.evaluate(()=>((window as any).__workerMessages as any[]).find(m=>m.rpc===1));if(baseline?.error)throw new Error(baseline.error);
+ const replay=await page.evaluate(()=>{
+   const messages=(window as any).__workerMessages as any[];
+   const start=messages.findIndex(m=>m.type==='world'&&m.message.fields);
+   const end=messages.findIndex(m=>m.type==='world'&&m.message.cells);
+   const snapshots=messages.slice(start+1,end).filter(m=>m.type==='players'&&m.message.players.length===2);
+   const changes=messages.filter(m=>m.type==='world'&&m.message.marker!==undefined);
+   const motion=messages.filter(m=>m.type==='motion');
+   return {snapshots:snapshots.length,edits:changes.length,ordered:changes.every((m,i)=>m.message.marker===i),
+     motions:motion.length,last:motion.at(-1)?.message.tick};
+ });
+ if(replay.snapshots<8||replay.edits!==200||!replay.ordered||replay.motions!==1||replay.last!==199)
+   throw Error('Delayed region replay failed '+JSON.stringify(replay));
+ report.replay=replay;
+ const fields=await page.evaluate(()=>{
+   const messages=(window as any).__workerMessages as any[];
+   const pages=messages.filter(m=>m.type==='world'&&m.message.fields).map(m=>m.message.fields);
+   const payload=pages.flat().map(c=>c[4][2]).sort((a,b)=>a-b);
+   return {pages:pages.length,fields:payload.length,complete:payload.every((v,i)=>v===i+15)};
+ });
+ if(fields.pages!==3||fields.fields!==257||!fields.complete)throw Error('Saved field page missing or duplicated');
+ report.terrainStream=fields;
+ const deliveries=await page.evaluate(()=>((window as any).__workerMessages as any[]).filter(m=>m.type==='world'&&m.message.cells).length);
+ if(deliveries!==1||baseline.value.edits||baseline.value.cells.length)throw Error('Region data was not delivered exactly once');
  const welcomeCount=await page.evaluate(()=>((window as any).__workerMessages as any[]).filter(m=>m.type==='welcome').length);
  if(welcomeCount!==1)throw new Error(`Delayed baseline caused ${welcomeCount} worker welcomes`);
  if(delayedBaselineCount<1)throw new Error('Delayed region baseline was not requested');

@@ -1,19 +1,118 @@
+import {groundSamples,groundSample} from './terrain-field';
 import {simplifyPlanar} from './planar-mesh';
 import type {Point3} from './rocks';
 
+function cutMaterial(material:string,distance:number){
+  // Keep the 20 mm bark layer used by existing contour caches. Finished
+  // planks have a thinner edge and reveal the core at a shallower cut.
+  if(material.endsWith('-bark'))return distance<-.02?'wood-interior':material;
+  if(distance<-.016&&(material==='wall-wood'||material==='deck-cedar'||material.startsWith('wood-shake')||material==='wood-honey'||material==='wood-oiled'))return 'wood-interior';
+  return material;
+}
+
 export const VOLUME_VERSION=1, VOXEL_SIZE=.025, BRICK_SIZE=8, DISTANCE_UNIT=.0001;
-export type SolidPrimitive={type:'box';center:Point3;half:Point3;material:string}|{type:'capsule'|'cylinder';a:Point3;b:Point3;r0:number;r1:number;material:string;branch?:number}|{type:'planes';planes:number[][];bounds:[Point3,Point3];material:string}|{type:'heightfield';heights:number[];grid:number;spacing:number;bounds:[Point3,Point3];material:string;terrain?:boolean;weights?:number[][]};
+export type SolidPrimitive={type:'box';center:Point3;half:Point3;material:string}|{type:'capsule'|'cylinder';a:Point3;b:Point3;r0:number;r1:number;material:string;branch?:number}|{type:'planes';planes:number[][];bounds:[Point3,Point3];material:string}|{type:'heightfield';origin?:Point3;heights:number[];grid:number;spacing:number;bounds:[Point3,Point3];material:string;terrain?:boolean;weights?:number[][]};
 export interface SolidSource {version:1;primitives:SolidPrimitive[];bounds:[Point3,Point3]}
-export interface VolumeState {version:1;bricks:Record<string,Int16Array>;clips?:{normal:Point3;offset:number}[];mask?:Record<string,number[]>}
-export interface EditBrush {center:Point3;axis:Point3;radius:number;depth:number;seed:number;box?:Point3;noiseOrigin?:Point3}
+export interface VolumeState {version:1;soil?:Int16Array;bricks:Record<string,Int16Array>;clips?:{normal:Point3;offset:number}[];mask?:Record<string,number[]>}
+export interface EditBrush {center:Point3;axis:Point3;radius:number;depth:number;seed:number;box?:Point3;noiseOrigin?:Point3;
+  profile?:'scoop'|'point'|'wedge'|'fracture'|'plane';edge?:Point3}
 export interface VolumeMesh {vertices:Float32Array;indices:Uint32Array;material:string;prepared?:VolumeMesh[]}
 export const emptyVolume=():VolumeState=>({version:1,bricks:{}});
 const dot=(a:Point3,b:Point3)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function boxDistance(x:number,y:number,z:number){
+  // Interior and single-face samples have no radial term. Only edges
+  // and corners require a Euclidean distance.
+  if(x<=0&&y<=0||x<=0&&z<=0||y<=0&&z<=0)return Math.max(x,y,z);
+  return Math.hypot(Math.max(0,x),Math.max(0,y),Math.max(0,z));
+}
 export function primitiveDistance(p:Point3,s:SolidPrimitive):number {
-  if(s.type==='box'){const x=Math.abs(p[0]-s.center[0])-s.half[0],y=Math.abs(p[1]-s.center[1])-s.half[1],z=Math.abs(p[2]-s.center[2])-s.half[2];return Math.hypot(Math.max(0,x),Math.max(0,y),Math.max(0,z))+Math.min(0,Math.max(x,y,z));}
+  if(s.type==='box')return boxDistance(Math.abs(p[0]-s.center[0])-s.half[0],
+    Math.abs(p[1]-s.center[1])-s.half[1],Math.abs(p[2]-s.center[2])-s.half[2]);
   if(s.type==='planes'){let d=-Infinity;for(const v of s.planes)d=Math.max(d,v[0]*p[0]+v[1]*p[1]+v[2]*p[2]-v[3]);return d;}
   if(s.type==='heightfield'){const u=Math.max(0,Math.min(s.grid-1e-8,(p[0]-s.bounds[0][0])/s.spacing)),v=Math.max(0,Math.min(s.grid-1e-8,(p[2]-s.bounds[0][2])/s.spacing)),x=Math.floor(u),z=Math.floor(v),f=u-x,g=v-z,n=s.grid+1,a=s.heights[z*n+x],b=s.heights[z*n+x+1],c=s.heights[(z+1)*n+x],d=s.heights[(z+1)*n+x+1],h=f+g<=1?a+(b-a)*f+(c-a)*g:b*(1-g)+d*(f+g-1)+c*(1-f),dx=(f+g<=1?b-a:d-c)/s.spacing,dz=(f+g<=1?c-a:d-b)/s.spacing;if(s.terrain)return (p[1]-h)/Math.hypot(dx,1,dz);return Math.max((p[1]-h)/Math.hypot(dx,1,dz),s.bounds[0][1]-p[1],s.bounds[0][0]-p[0],p[0]-s.bounds[1][0],s.bounds[0][2]-p[2],p[2]-s.bounds[1][2]);}
-  const x=s.b[0]-s.a[0],y=s.b[1]-s.a[1],z=s.b[2]-s.a[2],px=p[0]-s.a[0],py=p[1]-s.a[1],pz=p[2]-s.a[2],length=Math.hypot(x,y,z),raw=(px*x+py*y+pz*z)/Math.max(1e-12,length*length),t=Math.max(0,Math.min(1,raw));if(s.type==='cylinder'){const radial=Math.hypot(px-x*raw,py-y*raw,pz-z*raw)-(s.r0+(s.r1-s.r0)*t),cap=Math.max(-raw,raw-1)*length;return Math.hypot(Math.max(0,radial),Math.max(0,cap))+Math.min(0,Math.max(radial,cap));}return Math.hypot(px-x*t,py-y*t,pz-z*t)-(s.r0+(s.r1-s.r0)*t);
+  const x=s.b[0]-s.a[0],y=s.b[1]-s.a[1],z=s.b[2]-s.a[2],px=p[0]-s.a[0],py=p[1]-s.a[1],pz=p[2]-s.a[2];
+  const length2=x*x+y*y+z*z,raw=(px*x+py*y+pz*z)/Math.max(1e-12,length2),t=Math.max(0,Math.min(1,raw));
+  if(s.type==='cylinder'){const length=Math.sqrt(length2);const radial=Math.hypot(px-x*raw,py-y*raw,pz-z*raw)-(s.r0+(s.r1-s.r0)*t),cap=Math.max(-raw,raw-1)*length;return Math.hypot(Math.max(0,radial),Math.max(0,cap))+Math.min(0,Math.max(radial,cap));}
+  return Math.sqrt((px-x*t)**2+(py-y*t)**2+(pz-z*t)**2)-(s.r0+(s.r1-s.r0)*t);
+}
+/** Bound the minimum distance over an entire sample brick. Projection onto
+ * a segment is non-expansive. A taper adds at most its radial slope to the
+ * distance Lipschitz bound. This also handles a root intersecting a trunk. */
+function brickCandidates(primitives:SolidPrimitive[],x:number,y:number,z:number){
+  const one=primitives.length===1?primitives[0]:undefined;
+  if(!primitives.length||one&&one.type!=='planes')return primitives;
+  const center:Point3=[(8*x+3.5)*VOXEL_SIZE,(8*y+3.5)*VOXEL_SIZE,(8*z+3.5)*VOXEL_SIZE];
+  if(one?.type==='planes'&&one.planes.length>8){
+    // A convex envelope takes the maximum of its plane equations. Compare
+    // each plane with the winner at the brick centre. Their difference is
+    // linear, so its maximum is at a corner. Reject only proven losers.
+    const [u,v,w]=center,planes=one.planes;
+    let best=-Infinity,ref=planes[0];
+    for(const n of planes){
+      const d=n[0]*u+n[1]*v+n[2]*w-n[3];
+      if(d>best){best=d;ref=n;}
+    }
+    const selected=planes.filter(n=>{
+      const a=n[0]-ref[0],b=n[1]-ref[1],c=n[2]-ref[2];
+      const spread=3.5*VOXEL_SIZE*(Math.abs(a)+Math.abs(b)+Math.abs(c));
+      return a*u+b*v+c*w+ref[3]-n[3]+spread>=-1e-8;
+    });
+    return [{...one,planes:selected}];
+  }
+  const radius=3.5*VOXEL_SIZE*Math.sqrt(3);
+  const lower:number[]=[];
+  let upper=Infinity;
+  for(const s of primitives){
+    if(s.type==='heightfield'||s.type==='planes')return primitives;
+    if(s.type==='box'){
+      // Exact bounds over the sample cube. Box distance is monotone in
+      // absolute displacement on each axis, including inside the plank.
+      const r=3.5*VOXEL_SIZE,[hx,hy,hz]=s.half;
+      const dx=Math.abs(center[0]-s.center[0]),dy=Math.abs(center[1]-s.center[1]),dz=Math.abs(center[2]-s.center[2]);
+      lower.push(boxDistance(Math.max(0,dx-r)-hx,Math.max(0,dy-r)-hy,Math.max(0,dz-r)-hz));
+      upper=Math.min(upper,boxDistance(dx+r-hx,dy+r-hy,dz+r-hz));
+      continue;
+    }
+    const spread=radius*(1+Math.abs(s.r1-s.r0)/Math.max(1e-10,Math.hypot(s.b[0]-s.a[0],s.b[1]-s.a[1],s.b[2]-s.a[2])));
+    const d=primitiveDistance(center,s);
+    upper=Math.min(upper,d+spread);
+    lower.push(d-spread);
+  }
+  return primitives.filter((_,i)=>lower[i]<=upper+1e-7);
+}
+// Scan one brick row at a time. Most of the joinery is axis-aligned:
+// a whole row shares a plank's Y/Z distances or a horizontal log's radius.
+// Keep the original grouping of floating-point operations until quantizing.
+function sourceRow(out:Float64Array,parts:SolidPrimitive[],start:number,count:number,spacing:number,p:Point3){
+  out.fill(Infinity);
+  for(let i=0;i<parts.length;i++){
+    const s=parts[i];
+    if(s.type==='box'){
+      const y=Math.abs(p[1]-s.center[1])-s.half[1],z=Math.abs(p[2]-s.center[2])-s.half[2];
+      const cx=s.center[0],hx=s.half[0],yz=Math.max(y,z);
+      if(y<=0&&z<=0){
+        for(let j=0;j<count;j++)out[j]=Math.min(out[j],Math.max(Math.abs((start+j)*spacing-cx)-hx,yz));
+      }else for(let j=0;j<count;j++){
+        if(yz>=out[j])continue;
+        const x=Math.abs((start+j)*spacing-cx)-hx;
+        if(x<out[j])out[j]=Math.min(out[j],boxDistance(x,y,z));
+      }
+    }else if(s.type==='cylinder'&&s.a[1]===s.b[1]&&s.a[2]===s.b[2]&&s.a[0]!==s.b[0]&&s.r0===s.r1){
+      const y=p[1]-s.a[1],z=p[2]-s.a[2],ax=s.a[0],dx=s.b[0]-ax;
+      const den=Math.max(1e-12,dx*dx),length=Math.abs(dx),radius=Math.hypot(0,y,z)-s.r0;
+      for(let j=0;j<count;j++){
+        if(radius>=out[j])continue;
+        const x=(start+j)*spacing-ax,t=x*dx/den,cap=Math.max(-t,t-1)*length;
+        if(cap>=out[j])continue;
+        const residual=x-dx*t;
+        const r=residual===0?radius:Math.hypot(residual,y,z)-s.r0;
+        out[j]=Math.min(out[j],r>0&&cap>0?Math.hypot(r,cap):Math.max(r,cap));
+      }
+    }else for(let j=0;j<count;j++){
+      p[0]=(start+j)*spacing;
+      out[j]=Math.min(out[j],primitiveDistance(p,s));
+    }
+  }
 }
 const sourceIndices=new WeakMap<SolidSource,Map<string,SolidPrimitive[]>>();
 const localBounds=new WeakMap<SolidSource,[Point3,Point3][]>();
@@ -39,37 +138,181 @@ function quantize(v:number){return Math.max(-32767,Math.min(32767,Math.round(v/D
 function integerHash(x:number,y:number,z:number,seed:number){let h=Math.imul(x,374761393)^Math.imul(y,668265263)^Math.imul(z,2147483647)^seed;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967296;}
 export function brushDistance(p:Point3,b:EditBrush):number {
   if(b.box)return primitiveDistance(p,{type:'box',center:b.center,half:b.box,material:''});
-  const x=p[0]-b.center[0],y=p[1]-b.center[1],z=p[2]-b.center[2],t=x*b.axis[0]+y*b.axis[1]+z*b.axis[2],radial=Math.hypot(x-b.axis[0]*t,y-b.axis[1]*t,z-b.axis[2]*t);
+  const x=p[0]-b.center[0],y=p[1]-b.center[1],z=p[2]-b.center[2],t=x*b.axis[0]+y*b.axis[1]+z*b.axis[2],radial=Math.sqrt((x-b.axis[0]*t)**2+(y-b.axis[1]*t)**2+(z-b.axis[2]*t)**2);
   // Coherent, integer-seeded chips; identical in workers and Node.
   const origin=b.noiseOrigin??[0,0,0];
   const jitter=(integerHash(Math.floor((p[0]+origin[0])*32),Math.floor((p[1]+origin[1])*32),Math.floor((p[2]+origin[2])*32),b.seed)-.5)*b.radius*.06;
+  if(b.profile){
+    // A cross-section perpendicular to the swing. 'edge' follows the blade
+    // through object rotation, even on a fallen log.
+    const edge=b.edge;
+    const h=Math.hypot(b.axis[0],b.axis[2]);
+    const across=edge?x*edge[0]+y*edge[1]+z*edge[2]:h>.00001?(x*b.axis[2]-z*b.axis[0])/h:x;
+    const u=Math.abs(across),v=Math.sqrt(Math.max(0,radial*radial-u*u));
+    const r=b.radius,d=b.depth,j=Math.max(0,Math.min(1,t/d));
+    const cap=Math.max(-d*.1-t,t-d);
+    switch(b.profile){
+      case 'scoop':{
+        // A rounded lip and narrower tip leave a sloping floor.
+        const norm=Math.hypot(u/r,v/(r*.84),(t-.16*d)/(.84*d));
+        return Math.max(cap,(norm-1)*Math.min(.84*d,r*.84)-jitter*.35);
+      }
+      case 'point':{
+        const width=r*(1-.83*j);
+        return Math.max(cap,Math.max(u,v,(u+v)*.77)-width-jitter*.72);
+      }
+      case 'wedge':
+        return Math.max(cap,u-r*(.9-.18*j),v-r*(.48-.39*j)-jitter*.55);
+      case 'fracture':{
+        const chip=integerHash(Math.floor(p[0]*15),Math.floor(p[1]*15),Math.floor(p[2]*15),b.seed+3);
+        return Math.max(cap,Math.hypot(u,v*1.14)-r*(.94-.45*j*j-.13*chip)-jitter);
+      }
+      case 'plane':return Math.max(cap,radial-r);
+    }
+  }
   const radialDistance=radial-b.radius-jitter,axialDistance=Math.abs(t-b.depth*.45)-b.depth*.55;return Math.hypot(Math.max(0,radialDistance),Math.max(0,axialDistance))+Math.min(0,Math.max(radialDistance,axialDistance));
 }
 /** Sparse samples are object-local; the source is evaluated only when a sample
  * has not been edited. Bricks have unique ownership, including negative axes. */
 export class SparseVolume {
   readonly state:VolumeState;
-  constructor(readonly source:SolidSource,state:VolumeState=emptyVolume(),readonly local=false){this.state={version:1,bricks:Object.fromEntries(Object.entries(state.bricks).map(([key,values])=>[key,values instanceof Int16Array?values:Int16Array.from(Object.values(values))])),mask:state.mask&&{...state.mask},clips:state.clips?.map(p=>({normal:[...p.normal],offset:p.offset}))};}
+  constructor(readonly source:SolidSource,state:VolumeState=emptyVolume(),readonly local=false){this.state={version:1,soil:state.soil,bricks:Object.fromEntries(Object.entries(state.bricks).map(([key,values])=>[key,values instanceof Int16Array?values:Int16Array.from(Object.values(values))])),mask:state.mask,clips:state.clips?.map(p=>({normal:[...p.normal],offset:p.offset}))};}
   base(p:Point3){let d=this.local?localSourceDistance(this.source,p):sourceDistance(this.source,p);for(const c of this.state.clips??[])d=Math.max(d,dot(p,c.normal)-c.offset);return d;}
-  sample(x:number,y:number,z:number){const c=coordinates(x,y,z),brick=this.state.bricks[c.key];let value=brick?brick[c.index]*DISTANCE_UNIT:quantize(this.base([x*VOXEL_SIZE,y*VOXEL_SIZE,z*VOXEL_SIZE]))*DISTANCE_UNIT;for(const plane of this.state.clips??[])value=Math.max(value,quantize(dot([x*VOXEL_SIZE,y*VOXEL_SIZE,z*VOXEL_SIZE],plane.normal)-plane.offset)*DISTANCE_UNIT);if(value<0&&this.state.mask&&!(this.state.mask[c.key]?.[c.index>>>5]&(1<<(c.index&31))))return VOXEL_SIZE*.5;return value;}
+  sample(x:number,y:number,z:number){if(this.state.soil)return this.distance([x*VOXEL_SIZE,y*VOXEL_SIZE,z*VOXEL_SIZE]);const c=coordinates(x,y,z),brick=this.state.bricks[c.key];let value=brick?brick[c.index]*DISTANCE_UNIT:quantize(this.base([x*VOXEL_SIZE,y*VOXEL_SIZE,z*VOXEL_SIZE]))*DISTANCE_UNIT;for(const plane of this.state.clips??[])value=Math.max(value,quantize(dot([x*VOXEL_SIZE,y*VOXEL_SIZE,z*VOXEL_SIZE],plane.normal)-plane.offset)*DISTANCE_UNIT);if(value<0&&this.state.mask&&!(this.state.mask[c.key]?.[c.index>>>5]&(1<<(c.index&31))))return VOXEL_SIZE*.5;return value;}
   distance(p:Point3):number {
+    if(this.state.soil)return groundSample(groundSamples(this.source,this.state),p);
     const q=p.map(v=>v/VOXEL_SIZE),i=q.map(Math.floor),f=q.map((v,k)=>v-i[k]);let value=0;
     for(let z=0;z<2;z++)for(let y=0;y<2;y++)for(let x=0;x<2;x++)value+=this.sample(i[0]+x,i[1]+y,i[2]+z)*(x?f[0]:1-f[0])*(y?f[1]:1-f[1])*(z?f[2]:1-f[2]);return value;
   }
   normal(p:Point3):Point3 {const h=VOXEL_SIZE*.5,v=[0,1,2].map(i=>{const a=[...p]as Point3,b=[...p]as Point3;a[i]+=h;b[i]-=h;return this.distance(a)-this.distance(b);}),length=Math.hypot(...v)||1;return v.map(n=>n/length)as Point3;}
-  private brick(key:string):Int16Array{const old=this.state.bricks[key];if(old)return old;const [x,y,z]=key.split(':').map(Number),values=new Int16Array(512);for(let k=0;k<8;k++)for(let j=0;j<8;j++)for(let i=0;i<8;i++)values[k*64+j*8+i]=quantize(this.base([(x*8+i)*VOXEL_SIZE,(y*8+j)*VOXEL_SIZE,(z*8+k)*VOXEL_SIZE]));this.state.bricks[key]=values;return values;}
-  edit(brush:EditBrush,repair=false,allowed?:(p:Point3)=>boolean):boolean {
+  private brick(key:string,activate=true):Int16Array{
+    const old=this.state.bricks[key];if(old)return old;
+    const [x,y,z]=key.split(':').map(Number),values=new Int16Array(512);
+    const candidates=brickCandidates(this.source.primitives,x,y,z),p:Point3=[0,0,0];
+    const row=new Float64Array(8);
+    for(let k=0;k<8;k++)for(let j=0;j<8;j++){
+      p[1]=(y*8+j)*VOXEL_SIZE;p[2]=(z*8+k)*VOXEL_SIZE;
+      sourceRow(row,candidates,x*8,8,VOXEL_SIZE,p);
+      for(let i=0;i<8;i++){
+        let d=row[i];
+        if(this.state.clips){
+          p[0]=(x*8+i)*VOXEL_SIZE;
+          for(const c of this.state.clips)d=Math.max(d,dot(p,c.normal)-c.offset);
+        }
+        values[k*64+j*8+i]=quantize(d);
+      }
+    }
+    if(activate)this.state.bricks[key]=values;
+    return values;
+  }
+  /** Remove detached samples without storing a selection for the entire
+   * remaining model. The exposed distance matches a masked-out sample. */
+  discard(samples:Int16Array){
+    const copied=new Set<string>();
+    for(let i=0;i<samples.length;i+=3){
+      const c=coordinates(samples[i],samples[i+1],samples[i+2]);
+      let brick=this.state.bricks[c.key];
+      if(!copied.has(c.key)){
+        brick=this.state.bricks[c.key]=brick?brick.slice():this.brick(c.key,false);
+        copied.add(c.key);
+      }
+      brick[c.index]=Math.max(brick[c.index],quantize(VOXEL_SIZE*.5));
+    }
+  }
+  /** Traverse whole bricks for the frequent unmasked subtractive edit. A
+   * source is sampled lazily and each old snapshot is copied at most once.
+   * Keeping the brick pointer out of the inner loop avoids allocating and
+   * looking up thousands of coordinate strings on a single swing. */
+  private cut(brush:EditBrush,lo:number[],hi:number[],dirty?:VolumeRegion[]){
+    const first=lo.map(n=>Math.floor(n/8)),last=hi.map(n=>Math.floor(n/8));
+    const p:Point3=[0,0,0],bricks=this.state.bricks;
+    let changed=false;
+    let xMin=hi[0],xMax=lo[0],yMin=hi[1],yMax=lo[1],zMin=hi[2],zMax=lo[2];
+    for(let bz=first[2];bz<=last[2];bz++)for(let by=first[1];by<=last[1];by++)for(let bx=first[0];bx<=last[0];bx++){
+      const key=bx+':'+by+':'+bz,old=bricks[key];
+      let values:Int16Array|undefined=old;
+      const x0=bx*8,y0=by*8,z0=bz*8;
+      const x1=Math.min(x0+7,hi[0]),y1=Math.min(y0+7,hi[1]),z1=Math.min(z0+7,hi[2]);
+      for(let z=Math.max(z0,lo[2]);z<=z1;z++){
+        p[2]=z*VOXEL_SIZE;
+        for(let y=Math.max(y0,lo[1]);y<=y1;y++){
+          p[1]=y*VOXEL_SIZE;
+          const row=(z-z0)*64+(y-y0)*8-x0;
+          for(let x=Math.max(x0,lo[0]);x<=x1;x++){
+            p[0]=x*VOXEL_SIZE;
+            const d=brushDistance(p,brush);
+            if(d>VOXEL_SIZE*2)continue;
+            if(!values)values=this.brick(key,false);
+            const next=quantize(-d);
+            if(next<=values[row+x])continue;
+            if(values===old)values=old.slice();
+            values[row+x]=next;
+            bricks[key]=values;
+            changed=true;
+            if(dirty){
+              xMin=Math.min(xMin,x);xMax=Math.max(xMax,x);
+              yMin=Math.min(yMin,y);yMax=Math.max(yMax,y);
+              zMin=Math.min(zMin,z);zMax=Math.max(zMax,z);
+            }
+          }
+        }
+      }
+    }
+    // A changed distance can move a vertex in every adjacent cell and
+    // alter faces reaching one further cell. Match that entire halo.
+    if(dirty&&changed)dirty.push([
+      [(xMin-2)*VOXEL_SIZE,(yMin-2)*VOXEL_SIZE,(zMin-2)*VOXEL_SIZE],
+      [(xMax+2)*VOXEL_SIZE,(yMax+2)*VOXEL_SIZE,(zMax+2)*VOXEL_SIZE]
+    ]);
+    return changed;
+  }
+  edit(brush:EditBrush,repair=false,allowed?:(p:Point3)=>boolean,dirty?:VolumeRegion[]):boolean {
+    if(this.state.soil)throw Error('Use a world-space terrain edit for ground');
     const extent=brush.box??brush.axis.map(v=>Math.abs(v)*brush.depth+brush.radius+VOXEL_SIZE)as Point3;
     const lo=brush.center.map((v,i)=>Math.floor((v-extent[i]-VOXEL_SIZE)/VOXEL_SIZE)),hi=brush.center.map((v,i)=>Math.ceil((v+extent[i]+VOXEL_SIZE)/VOXEL_SIZE));
-    const copied=new Set<string>();let changed=false;
+    if(brush.profile==='wedge'&&brush.edge&&!brush.box){
+      // A blade is a short rectangular prism. Project its three extents on
+      // each world axis, including the complete two-sample smoothing halo.
+      const halo=VOXEL_SIZE*2;
+      for(let k=0;k<3;k++){
+        const a=brush.axis[k],u=brush.edge[k],v=Math.sqrt(Math.max(0,1-a*a-u*u));
+        const mid=brush.center[k]+a*brush.depth*.45;
+        const radius=Math.abs(a)*(brush.depth*.55+halo)+Math.abs(u)*(brush.radius*.9+halo)+v*(brush.radius*.5+halo)+1e-5;
+        lo[k]=Math.floor((mid-radius)/VOXEL_SIZE);
+        hi[k]=Math.ceil((mid+radius)/VOXEL_SIZE);
+      }
+    }
+    const copied=new Set<string>(),fresh=new Map<string,Int16Array>();
+    const plain=!repair&&!this.state.mask&&!this.state.clips?.length;
+    if(plain&&!allowed)return this.cut(brush,lo,hi,dirty);
+    let changed=false;
+    const p:Point3=[0,0,0];
     for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
-      const p:[number,number,number]=[x*VOXEL_SIZE,y*VOXEL_SIZE,z*VOXEL_SIZE],d=brushDistance(p,brush);if(d>VOXEL_SIZE*2||allowed&&!allowed(p))continue;
-      const before=this.sample(x,y,z),after=repair?Math.max(this.base(p),Math.min(before,d)):Math.max(before,-d),value=quantize(after);if(value===quantize(before))continue;
-      const c=coordinates(x,y,z);if(!copied.has(c.key)){this.state.bricks[c.key]=this.brick(c.key).slice();copied.add(c.key);}this.state.bricks[c.key][c.index]=value;changed=true;
-      if(repair&&this.state.mask){if(!copied.has('mask:'+c.key)){this.state.mask[c.key]=(this.state.mask[c.key]??new Array(16).fill(0)).slice();copied.add('mask:'+c.key);}this.state.mask[c.key][c.index>>>5]|=1<<(c.index&31);}
+      p[0]=x*VOXEL_SIZE;p[1]=y*VOXEL_SIZE;p[2]=z*VOXEL_SIZE;
+      const d=brushDistance(p,brush);
+      if(d>VOXEL_SIZE*2||allowed&&!allowed(p))continue;
+      const c=coordinates(x,y,z);
+      let samples=this.state.bricks[c.key]??fresh.get(c.key);
+      if(!samples){samples=this.brick(c.key,false);fresh.set(c.key,samples);}
+      const before=plain?samples[c.index]*DISTANCE_UNIT:this.sample(x,y,z);
+      const after=repair?Math.max(this.base(p),Math.min(before,d)):Math.max(before,-d),value=quantize(after);
+      if(value===quantize(before))continue;
+      if(!copied.has(c.key)){
+        this.state.bricks[c.key]=fresh.has(c.key)?samples:samples.slice();
+        copied.add(c.key);
+      }
+      this.state.bricks[c.key][c.index]=value;changed=true;
+      if(repair&&this.state.mask){
+        // Mining only changes distances. Keep immutable fragment membership
+        // shared across rays, previews and subsequent hits on the same log.
+        if(!copied.has('mask')){this.state.mask={...this.state.mask};copied.add('mask');}
+        if(!copied.has('mask:'+c.key)){this.state.mask[c.key]=(this.state.mask[c.key]??new Array(16).fill(0)).slice();copied.add('mask:'+c.key);}this.state.mask[c.key][c.index>>>5]|=1<<(c.index&31);}
     }
     // A fully repaired brick returns to the implicit source, keeping saves small.
-    if(repair)for(const key of copied){if(key.startsWith('mask:'))continue;const old=this.state.bricks[key];delete this.state.bricks[key];const base=this.brick(key);if(base.every((v,i)=>v===old[i]))delete this.state.bricks[key];else this.state.bricks[key]=old;}
+    if(repair)for(const key of copied){if(key==='mask'||key.startsWith('mask:'))continue;const old=this.state.bricks[key];delete this.state.bricks[key];const base=this.brick(key);if(base.every((v,i)=>v===old[i]))delete this.state.bricks[key];else this.state.bricks[key]=old;}
+    if(dirty&&changed)dirty.push([
+      lo.map(x=>(x-2)*VOXEL_SIZE)as Point3,hi.map(x=>(x+2)*VOXEL_SIZE)as Point3
+    ]);
     return changed;
   }
   ray(origin:Point3,direction:Point3,limit:number):{distance:number;point:Point3;normal:Point3}|null {
@@ -145,7 +388,7 @@ export function meshVolume(source:SolidSource,state:VolumeState):VolumeMesh[] {
     // sourceDistance falls back to all primitives only when every local signed
     // distance is outside the half-meter band. Reuse that exact signed minimum.
     if(candidates&&base>.5)for(const primitive of source.primitives)base=Math.min(base,primitiveDistance(point,primitive));
-    const normal=gradient(q);updatedCells.add(`${x}:${y}:${z}`);setCell(`${x}:${y}:${z}`,{point,normal,material:closest.material.endsWith("-bark")&&base<-.02?"wood-interior":closest.material});
+    const normal=gradient(q);updatedCells.add(`${x}:${y}:${z}`);setCell(`${x}:${y}:${z}`,{point,normal,material:cutMaterial(closest.material,base)});
   }}
   if(state.clips?.length)for(const [key,c]of cells)if(state.clips.some(p=>dot(c.point,p.normal)>p.offset+.025))cells.delete(key);
   if(pristine&&!cached){contourCache.set(cacheKey,{cells:new Map(cells),samples:new Map(samples)});trimContourCache();}
@@ -170,11 +413,18 @@ function localGradient(d:Float32Array,u:number,v:number,w:number):Point3{
     y=(d[2]-d[0])*(1-u)*(1-w)+(d[3]-d[1])*u*(1-w)+(d[6]-d[4])*(1-u)*w+(d[7]-d[5])*u*w,
     z=(d[4]-d[0])*(1-u)*(1-v)+(d[5]-d[1])*u*(1-v)+(d[6]-d[2])*(1-u)*v+(d[7]-d[3])*u*v,l=Math.hypot(x,y,z)||1;return [x/l,y/l,z/l];
 }
+// The signs of the eight corners determine which edges cross the
+// surface. Keep their original order for identical QEF accumulation.
+const crossings=Array.from({length:256},(_,mask)=>Uint8Array.from(
+  EDGES.filter(([a,b])=>((mask>>a)^(mask>>b))&1).flat()));
 /** The same regularized QEF as the full mesher, accumulated without per-edge
  * point lists or nested matrices on the input event's critical path. */
-function localQef(d:Float32Array):Point3{
+function localQef(d:Float32Array,signs:number):Point3{
   let xx=0,xy=0,xz=0,yy=0,yz=0,zz=0,bx=0,by=0,bz=0,mx=0,my=0,mz=0,count=0;
-  for(let i=0;i<12;i++){const [a,b]=EDGES[i];if((d[a]<0)===(d[b]<0))continue;const t=d[a]/(d[a]-d[b]),ca=CORNERS[a],cb=CORNERS[b],u=ca[0]+(cb[0]-ca[0])*t,v=ca[1]+(cb[1]-ca[1])*t,w=ca[2]+(cb[2]-ca[2])*t,n=localGradient(d,u,v,w),h=n[0]*u+n[1]*v+n[2]*w;
+  const edges=crossings[signs];
+  for(let i=0;i<edges.length;i+=2){
+    const a=edges[i],b=edges[i+1];
+    const t=d[a]/(d[a]-d[b]),ca=CORNERS[a],cb=CORNERS[b],u=ca[0]+(cb[0]-ca[0])*t,v=ca[1]+(cb[1]-ca[1])*t,w=ca[2]+(cb[2]-ca[2])*t,n=localGradient(d,u,v,w),h=n[0]*u+n[1]*v+n[2]*w;
     xx+=n[0]*n[0];xy+=n[0]*n[1];xz+=n[0]*n[2];yy+=n[1]*n[1];yz+=n[1]*n[2];zz+=n[2]*n[2];bx+=n[0]*h;by+=n[1]*h;bz+=n[2]*h;mx+=u;my+=v;mz+=w;count++;
   }
   xx+=.001;yy+=.001;zz+=.001;bx+=.001*mx/count;by+=.001*my/count;bz+=.001*mz/count;
@@ -184,56 +434,142 @@ function localQef(d:Float32Array):Point3{
 }
 /** Native-spacing local surface extraction for interactive predictions. This
  * never builds, copies, or waits for an entire object's contour template. */
-export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:VolumeRegion,timing?:number[]):VolumeMesh[]{
-  const start=performance.now(),lo=bounds[0].map(v=>Math.floor(v/VOXEL_SIZE)-2),hi=bounds[1].map(v=>Math.ceil(v/VOXEL_SIZE)+2),nx=hi[0]-lo[0]+2,ny=hi[1]-lo[1]+2,nz=hi[2]-lo[2]+2,samples=new Float32Array(nx*ny*nz),cells=new Array<ContourCell|undefined>(samples.length);
+export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:VolumeRegion,timing?:number[],stride:1|2=1):VolumeMesh[]{
+  const spacing=VOXEL_SIZE*stride,edge=BRICK_SIZE/stride;
+  const start=performance.now(),lo=bounds[0].map(v=>Math.floor(v/spacing)-2),hi=bounds[1].map(v=>Math.ceil(v/spacing)+2),nx=hi[0]-lo[0]+2,ny=hi[1]-lo[1]+2,nz=hi[2]-lo[2]+2,samples=new Float32Array(nx*ny*nz),cells=new Array<ContourCell|undefined>(samples.length);
   // Only primitives within the local surface halo can own a zero crossing.
   // Distant branches need no spatial-index construction on a first hit.
-  const primitives=source.primitives.filter(s=>{const b=primitiveBounds(s);return [0,1,2].every(k=>b[0][k]<=hi[k]*VOXEL_SIZE+.1&&b[1][k]>=lo[k]*VOXEL_SIZE-.1);});
+  const primitives=source.primitives.filter(s=>{const b=primitiveBounds(s);return [0,1,2].every(k=>b[0][k]<=hi[k]*spacing+.1&&b[1][k]>=lo[k]*spacing-.1);});
   const sampleIndex=(x:number,y:number,z:number)=>(z-lo[2])*ny*nx+(y-lo[1])*nx+x-lo[0];
   // Read each edited brick once rather than allocating a coordinate/key per
   // sample. Unedited samples retain the same quantization as SparseVolume.
-  const point:Point3=[0,0,0];
-  for(let bz=Math.floor(lo[2]/8);bz<=Math.floor((hi[2]+1)/8);bz++)for(let by=Math.floor(lo[1]/8);by<=Math.floor((hi[1]+1)/8);by++)for(let bx=Math.floor(lo[0]/8);bx<=Math.floor((hi[0]+1)/8);bx++){
+  const point:Point3=[0,0,0],row=new Float64Array(8);
+  for(let bz=Math.floor(lo[2]/edge);bz<=Math.floor((hi[2]+1)/edge);bz++)for(let by=Math.floor(lo[1]/edge);by<=Math.floor((hi[1]+1)/edge);by++)for(let bx=Math.floor(lo[0]/edge);bx<=Math.floor((hi[0]+1)/edge);bx++){
     const key=`${bx}:${by}:${bz}`,brick=state.bricks[key],mask=state.mask?.[key];
-    for(let z=Math.max(lo[2],bz*8);z<=Math.min(hi[2]+1,bz*8+7);z++)for(let y=Math.max(lo[1],by*8);y<=Math.min(hi[1]+1,by*8+7);y++)for(let x=Math.max(lo[0],bx*8);x<=Math.min(hi[0]+1,bx*8+7);x++){
-      const index=(z-bz*8)*64+(y-by*8)*8+x-bx*8;point[0]=x*VOXEL_SIZE;point[1]=y*VOXEL_SIZE;point[2]=z*VOXEL_SIZE;
-      let d=Infinity;if(brick)d=brick[index]*DISTANCE_UNIT;else{for(const s of primitives)d=Math.min(d,primitiveDistance(point,s));d=quantize(d)*DISTANCE_UNIT;}
-      for(const c of state.clips??[])d=Math.max(d,quantize(dot(point,c.normal)-c.offset)*DISTANCE_UNIT);
-      if(d<0&&state.mask&&!((mask?.[index>>>5]??0)&(1<<(index&31))))d=VOXEL_SIZE*.5;
-      samples[sampleIndex(x,y,z)]=d;
+    const candidates=brick?primitives:brickCandidates(primitives,bx,by,bz);
+    const x0=Math.max(lo[0],bx*edge),count=Math.min(hi[0]+2,(bx+1)*edge)-x0;
+    for(let z=Math.max(lo[2],bz*edge);z<=Math.min(hi[2]+1,bz*edge+edge-1);z++)for(let y=Math.max(lo[1],by*edge);y<=Math.min(hi[1]+1,by*edge+edge-1);y++){
+      const index=((z-bz*edge)*64+(y-by*edge)*8+x0-bx*edge)*stride,at=sampleIndex(x0,y,z);
+      point[1]=y*spacing;point[2]=z*spacing;
+      if(!brick)sourceRow(row,candidates,x0,count,spacing,point);
+      for(let j=0;j<count;j++){
+        const i=index+j*stride;
+        let d=(brick?brick[i]:quantize(row[j]))*DISTANCE_UNIT;
+        if(state.clips){
+          point[0]=(x0+j)*spacing;
+          for(const c of state.clips)d=Math.max(d,quantize(dot(point,c.normal)-c.offset)*DISTANCE_UNIT);
+        }
+        if(d<0&&state.mask&&!((mask?.[i>>>5]??0)&(1<<(i&31))))d=spacing*.5;
+        samples[at+j]=d;
+      }
     }
   }
   const sampled=performance.now();
-  const d=new Float32Array(8),offsets=[0,1,nx,nx+1,nx*ny,nx*ny+1,nx*ny+nx,nx*ny+nx+1];
-  for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
-    const id=sampleIndex(x,y,z);let signs=0;for(let i=0;i<8;i++){d[i]=samples[id+offsets[i]];if(d[i]<0)signs|=1<<i;}if(!signs||signs===255)continue;
-    const q=localQef(d),point:Point3=[(q[0]+x)*VOXEL_SIZE,(q[1]+y)*VOXEL_SIZE,(q[2]+z)*VOXEL_SIZE];let closest=primitives[0],distance=Infinity,base=Infinity;for(const primitive of primitives){const signed=primitiveDistance(point,primitive);base=Math.min(base,signed);if(Math.abs(signed)<distance){closest=primitive;distance=Math.abs(signed);}}
-    cells[id]={point,normal:localGradient(d,q[0],q[1],q[2]),material:closest.material.endsWith('-bark')&&base<-.02?'wood-interior':closest.material};
+  const first=primitives[0]?.material;
+  const uniform=primitives.length===1&&cutMaterial(first,-1)===first;
+  const plane=nx*ny,d=new Float32Array(8),offsets=[0,1,nx,nx+1,plane,plane+1,plane+nx,plane+nx+1];
+  // This cell owns the three edges leaving corner 0 along +X, +Y, +Z.
+  const ownerMask=1|(1<<1)|(1<<2)|(1<<4);
+  const faces:number[]=[];
+  // Adjacent cells share a YZ face. Retain four sign bits from the
+  // previous column. Only surface cells need all eight actual distances.
+  const side=(i:number)=>(samples[i]<0?1:0)|(samples[i+nx]<0?4:0)|
+    (samples[i+plane]<0?16:0)|(samples[i+plane+nx]<0?64:0);
+  for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++){
+    let id=sampleIndex(lo[0],y,z),left=side(id);
+    for(let x=lo[0];x<=hi[0];x++,id++){
+      const right=side(id+1),signs=left|(right<<1);
+      left=right;
+      if(!signs||signs===255)continue;
+      if(x>lo[0]&&x<hi[0]&&y>lo[1]&&y<hi[1]&&z>lo[2]&&z<hi[2]&&
+        (signs&ownerMask)!==0&&(signs&ownerMask)!==ownerMask)faces.push(id);
+      for(let i=0;i<8;i++)d[i]=samples[id+offsets[i]];
+      const q=localQef(d,signs),point:Point3=[(q[0]+x)*spacing,(q[1]+y)*spacing,(q[2]+z)*spacing];
+      let closest=primitives[0],distance=Infinity,base=Infinity;
+      if(!uniform)for(const primitive of primitives){
+        let signed:number;
+        if(primitive.type==='box'){
+          const [cx,cy,cz]=primitive.center,[hx,hy,hz]=primitive.half;
+          const u=Math.abs(point[0]-cx)-hx,v=Math.abs(point[1]-cy)-hy,w=Math.abs(point[2]-cz)-hz;
+          if(Math.max(u,v,w)>=distance)continue;
+          signed=boxDistance(u,v,w);
+        }else signed=primitiveDistance(point,primitive);
+        base=Math.min(base,signed);
+        if(Math.abs(signed)<distance){closest=primitive;distance=Math.abs(signed);}
+      }
+      cells[id]={point,normal:localGradient(d,q[0],q[1],q[2]),material:cutMaterial(closest.material,base)};
+    }
   }
   const extracted=performance.now();
-  const groups=new Map<string,{vertices:number[];indices:number[]}>();
-  const packed=new WeakMap<ContourCell,number[]>(),ids=new Map<string,Map<ContourCell,number>>();
-  const pack=(c:ContourCell)=>{let p=packed.get(c);if(p)return p;const n=c.normal,axis=Math.abs(n[1])>=Math.max(Math.abs(n[0]),Math.abs(n[2]))?1:Math.abs(n[0])>Math.abs(n[2])?0:2,uv=axis===1?[c.point[0],c.point[2]]:axis===0?[c.point[2],c.point[1]]:[c.point[0],c.point[1]];p=[...c.point,...n,...uv,0,0,0,0,0,0,0,0];packed.set(c,p);return p;};
-  const triangle=(corners:ContourCell[])=>{
-    let contained=true;for(let k=0;k<3;k++){const a=corners[0].point[k],b=corners[1].point[k],c=corners[2].point[k];if(Math.max(a,b,c)<bounds[0][k]||Math.min(a,b,c)>bounds[1][k])return;if(Math.min(a,b,c)<bounds[0][k]||Math.max(a,b,c)>bounds[1][k])contained=false;}
-    const material=corners[0].material;let group=groups.get(material);if(!group){group={vertices:[],indices:[]};groups.set(material,group);}
-    if(contained){let index=ids.get(material);if(!index){index=new Map();ids.set(material,index);}for(const c of corners){let id=index.get(c);if(id===undefined){id=group.vertices.length/16;group.vertices.push(...pack(c));index.set(c,id);}group.indices.push(id);}return;}
-    let polygon=corners.map(pack);
+  type Group={vertices:number[];indices:number[];ids:Map<ContourCell,number>};
+  const groups=new Map<string,Group>();
+  // Each cell is shared by up to six faces. Only material boundaries need
+  // separate indices. Emit packed vertices directly for interior triangles.
+  const append=(out:number[],c:ContourCell)=>{
+    const p=c.point,n=c.normal,axis=Math.abs(n[1])>=Math.max(Math.abs(n[0]),Math.abs(n[2]))?1:Math.abs(n[0])>Math.abs(n[2])?0:2;
+    out.push(p[0],p[1],p[2],n[0],n[1],n[2],axis===0?p[2]:p[0],axis===1?p[2]:p[1],0,0,0,0,0,0,0,0);
+    return out;
+  };
+  const emit=(g:Group,c:ContourCell)=>{
+    let id=g.ids.get(c);
+    if(id===undefined){
+      id=g.vertices.length/16;
+      append(g.vertices,c);
+      g.ids.set(c,id);
+    }
+    g.indices.push(id);
+  };
+  const triangle=(u:ContourCell,v:ContourCell,w:ContourCell)=>{
+    let contained=true;
+    for(let k=0;k<3;k++){
+      const lo=Math.min(u.point[k],v.point[k],w.point[k]),hi=Math.max(u.point[k],v.point[k],w.point[k]);
+      if(hi<bounds[0][k]||lo>bounds[1][k])return;
+      if(lo<bounds[0][k]||hi>bounds[1][k])contained=false;
+    }
+    const material=u.material;
+    let group=groups.get(material);
+    if(!group){group={vertices:[],indices:[],ids:new Map()};groups.set(material,group);}
+    if(contained){emit(group,u);emit(group,v);emit(group,w);return;}
+    let polygon=[append([],u),append([],v),append([],w)];
     // Clip at the same bounds used to suppress the old skin in the GPU. No
     // duplicate surfaces or holes at overlapping prediction-region edges.
-    if(!contained)for(let axis=0;axis<3;axis++)for(const side of [0,1]){const edge=bounds[side][axis],output:number[][]=[];for(let i=0;i<polygon.length;i++){const a=polygon[i],b=polygon[(i+1)%polygon.length],inside=(p:number[])=>side?p[axis]<=edge:p[axis]>=edge,ai=inside(a),bi=inside(b);if(ai)output.push(a);if(ai!==bi){const t=(edge-a[axis])/(b[axis]-a[axis]),p=a.map((v,k)=>v+(b[k]-v)*t);p[axis]=edge;output.push(p);}}polygon=output;}
-    if(polygon.length<3)return;const first=group.vertices.length/16;for(const p of polygon)group.vertices.push(...p);for(let i=1;i<polygon.length-1;i++)group.indices.push(first,first+i,first+i+1);
+    for(let axis=0;axis<3;axis++)for(let side=0;side<2;side++){
+      const edge=bounds[side][axis];
+      if(polygon.every(p=>side?p[axis]<=edge:p[axis]>=edge))continue;
+      const out:number[][]=[];
+      for(let i=0;i<polygon.length;i++){
+        const a=polygon[i],b=polygon[(i+1)%polygon.length];
+        const ai=side?a[axis]<=edge:a[axis]>=edge,bi=side?b[axis]<=edge:b[axis]>=edge;
+        if(ai)out.push(a);
+        if(ai!==bi){
+          const t=(edge-a[axis])/(b[axis]-a[axis]),p=a.map((val,k)=>val+(b[k]-val)*t);
+          p[axis]=edge;out.push(p);
+        }
+      }
+      polygon=out;
+      if(!polygon.length)return;
+    }
+    if(polygon.length<3)return;
+    const first=group.vertices.length/16;
+    for(const p of polygon)group.vertices.push(...p);
+    for(let i=1;i<polygon.length-1;i++)group.indices.push(first,first+i,first+i+1);
   };
-  const quad=(ids:number[],inside:boolean)=>{const c=ids.map(k=>cells[k]);if(c.some(v=>!v))return;const order=inside?[0,1,2,0,2,3]:[0,2,1,0,3,2];triangle(order.slice(0,3).map(i=>c[i]!));triangle(order.slice(3).map(i=>c[i]!));};
-  for(let z=lo[2]+1;z<hi[2];z++)for(let y=lo[1]+1;y<hi[1];y++)for(let x=lo[0]+1;x<hi[0];x++){const id=sampleIndex(x,y,z),d=samples[id];
-    if((d<0)!==(samples[id+1]<0))quad([id-nx-nx*ny,id-nx*ny,id,id-nx],d<0);
-    if((d<0)!==(samples[id+nx]<0))quad([id-1-nx*ny,id-1,id,id-nx*ny],d<0);
-    if((d<0)!==(samples[id+nx*ny]<0))quad([id-1-nx,id-nx,id,id-1],d<0);
+  const quad=(i:number,j:number,k:number,l:number,inside:boolean)=>{
+    const a=cells[i],b=cells[j],c=cells[k],d=cells[l];
+    if(!a||!b||!c||!d)return;
+    if(inside){triangle(a,b,c);triangle(a,c,d);}
+    else{triangle(a,c,b);triangle(a,d,c);}
+  };
+  for(const id of faces){
+    const inside=samples[id]<0;
+    if(inside!==(samples[id+1]<0))quad(id-nx-plane,id-plane,id,id-nx,inside);
+    if(inside!==(samples[id+nx]<0))quad(id-1-plane,id-1,id,id-plane,inside);
+    if(inside!==(samples[id+plane]<0))quad(id-1-nx,id-nx,id,id-1,inside);
   }
   if(timing)timing.push(sampled-start,extracted-sampled,performance.now()-extracted);
   return [...groups].map(([material,g])=>({material,vertices:new Float32Array(g.vertices),indices:new Uint32Array(g.indices)}));
 }
-export function brushRegion(brush:EditBrush):VolumeRegion{const extent=brush.box??brush.axis.map(v=>Math.abs(v)*brush.depth*.55+Math.sqrt(Math.max(0,1-v*v))*brush.radius*1.03)as Point3,center=brush.box?brush.center:brush.center.map((v,k)=>v+brush.axis[k]*brush.depth*.45);return [center.map((v,k)=>Math.floor((v-extent[k])/VOXEL_SIZE)*VOXEL_SIZE-VOXEL_SIZE*2)as Point3,center.map((v,k)=>Math.ceil((v+extent[k])/VOXEL_SIZE)*VOXEL_SIZE+VOXEL_SIZE*2)as Point3];}
+export function brushRegion(brush:EditBrush):VolumeRegion{const extent=brush.box??brush.axis.map(v=>Math.abs(v)*brush.depth*.55+Math.sqrt(Math.max(0,1-v*v))*brush.radius*(brush.profile?1.1:1.03))as Point3,center=brush.box?brush.center:brush.center.map((v,k)=>v+brush.axis[k]*brush.depth*.45);return [center.map((v,k)=>Math.floor((v-extent[k])/VOXEL_SIZE)*VOXEL_SIZE-VOXEL_SIZE*2)as Point3,center.map((v,k)=>Math.ceil((v+extent[k])/VOXEL_SIZE)*VOXEL_SIZE+VOXEL_SIZE*2)as Point3];}
 /** Local surface regions touched by existing sparse bricks. Rebuilding them
  * alongside pending brushes preserves accepted cuts during later predictions. */
 export function volumeBrickRegions(state:VolumeState,padding=VOXEL_SIZE*2):VolumeRegion[]{return Object.keys(state.bricks).map(key=>{const b=key.split(':').map(Number),lo=b.map(v=>v*BRICK_SIZE*VOXEL_SIZE-padding)as Point3,hi=b.map(v=>(v*BRICK_SIZE+BRICK_SIZE)*VOXEL_SIZE+padding)as Point3;return [lo,hi];});}

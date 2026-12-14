@@ -1,4 +1,10 @@
-import type { WorldConfig } from './config';
+import {windfallPatches} from './windfall';
+import {vaults,waterfallBeds,galleryMaterials,galleryDebris} from './vaults';
+import {CLASSIC_GENERATOR_VERSION,type WorldConfig} from './config';
+import {treeSpecies,isForestSpecies,type TreeKind} from './species';
+import {habitat,forestTree,landingGrove} from './ecology';
+import {acceptsCover,coverVariant,shrubVariant} from './flora';
+import {coveOutcrops,IslandRelief} from './landforms';
 import { fbm, hash, noise, seedHash, smooth } from './noise';
 import { rockPoints, rockFootprintRadius } from './rocks';
 import { WaterNetwork } from './water';
@@ -6,15 +12,18 @@ import type {CharacterWater} from './character';
 import {oceanWaveHeight} from './waves';
 /** Material order: sand, meadow, litter, bedrock, mud, gravel, moss, dry meadow. */
 export interface SurfaceSample { height: number; normal: [number, number, number]; forest: number; weights: [number, number, number, number, number, number, number, number] }
-export type PropKind = 'terrain' | 'oak' | 'birch' | 'palm' | 'rock' | 'grass' | 'bush' | 'pebble' | 'algae' | import('./object-registry').BuiltKind;
+export type PropKind = 'terrain' | 'windfall' | TreeKind | 'rock' | 'grass' | 'bush' | 'pebble' | 'algae' | import('./object-registry').BuiltKind;
 export interface Prop { kind: PropKind; x: number; y: number; z: number; scale: number; rotation: number; variant: number; normal?: [number, number, number];aperture?:'door'|'window' }
 interface MountainRange { x: number; z: number; angle: number; length: number; width: number; height: number; salt: number }
 export class WorldGenerator {
   readonly seed: number;
+  readonly relief?:IslandRelief;
   private readonly ranges: MountainRange[];
   private readonly featureScale: number;
   private readonly rockRadii: number[];
   readonly water: WaterNetwork;
+  private readonly beds:Prop[];
+  private readonly welcome=new Map<string,Prop>();
   private treeCache=new Map<string,Prop|null>();
   constructor(readonly config: WorldConfig) {
     this.seed = seedHash(config.seed);
@@ -30,10 +39,39 @@ export class WorldGenerator {
       height: (780 + hash(i, 5, this.seed + 406) * 570) * Math.min(1.4, config.islandSizeMeters / 16384),
       salt: this.seed + 500 + i * 71,
     }));
-    this.water = new WaterNetwork(this.seed, config.islandSizeMeters, (x,z)=>this.terrainHeight(x,z), (x,z)=>this.coastDistance(x,z));
+    if(config.generatorVersion!==CLASSIC_GENERATOR_VERSION){
+      this.relief=new IslandRelief(this.seed,config.islandSizeMeters,(x,z)=>this.outerCoast(x,z));
+    }
+    this.beds=this.relief?vaults(this.relief.cove):[];
+    this.water = new WaterNetwork(this.seed, config.islandSizeMeters, (x,z)=>this.terrainHeight(x,z), (x,z)=>this.coastDistance(x,z),this.relief?.cove);
+    if(this.relief&&this.relief.cove.scale>.70){
+      if(this.water.spring)this.beds.push(...waterfallBeds(this.water.spring,this.relief.cove.scale));
+      const [lx,lz]=this.relief.landing;
+      for(const [u,v,kind,variant,scale,rotation] of landingGrove){
+        const x=lx+u,z=lz+v,key=Math.floor(x/11)+':'+Math.floor(z/11);
+        const s=this.sample(x,z);
+        if(!this.welcome.has(key)&&s.height>.90&&s.normal[1]>.84&&!this.surfaceWater(x,z))
+          this.welcome.set(key,{kind,variant,scale,rotation,x,y:s.height-.18,z});
+      }
+    }
   }
   /** Signed inland distance used to keep lowlands and mountains away from beaches. */
-  coastDistance(x: number, z: number): number {
+  coastDistance(x:number,z:number){
+    const old=this.outerCoast(x,z);
+    return this.relief?.coast(x,z,old)??old;
+  }
+  /** One landing agreed by the server, generation workers and initial camera. */
+  landing():[number,number]{
+    if(this.relief)return [...this.relief.landing];
+    const x=this.config.islandSizeMeters*.08,offset=Math.min(140,this.config.islandSizeMeters*.04);
+    let inner=0,outer=this.config.islandSizeMeters*.5;
+    for(let i=0;i<28;i++){
+      const z=(inner+outer)/2;
+      if(this.coastDistance(x,z)>offset)inner=z;else outer=z;
+    }
+    return [x,(inner+outer)/2];
+  }
+  private outerCoast(x: number, z: number): number {
     const radius = this.config.islandSizeMeters * .5, nx = x / radius, nz = z / radius, s = this.seed;
     const wx = nx + (noise(nx * 2.1 + 23, nz * 2.1, s + 4) - .5) * .14;
     const wz = nz + (noise(nx * 2.1, nz * 2.1 - 17, s + 5) - .5) * .14;
@@ -47,7 +85,14 @@ export class WorldGenerator {
   surfaceWater(x:number,z:number,time?:number):CharacterWater|null {
     const water=this.water.sample(x,z);
     if(water) {
-      const ground=this.terrainHeight(x,z),bed=ground+(Math.min(ground,water.bed)-ground)*water.bank;
+      const ground=this.terrainHeight(x,z);
+      const floor=water.spring?water.bed:Math.min(ground,water.bed);
+      const bed=ground+(floor-ground)*water.bank;
+      if(water.spring&&(!water.shore||water.level===0||water.bank<.99)){
+        const inland=this.coastDistance(x,z);
+        if(inland<0)return {level:time===undefined?0:oceanWaveHeight(x,z,time),kind:'ocean',offshoreMeters:-inland};
+        return null;
+      }
       if(bed<water.level-.02)return {level:water.level,kind:water.kind};
     }
     const inland=this.coastDistance(x,z);
@@ -59,7 +104,8 @@ export class WorldGenerator {
     const scale = this.featureScale, shelf = Math.max(.06, Math.min(1, scale));
     if (inland < 0) {
       const offshore=-inland;
-      return -28*(1-Math.exp(-offshore/(450*shelf)))-offshore*.055*smooth(100*shelf,900*shelf,offshore);
+      const original=-28*(1-Math.exp(-offshore/(450*shelf)))-offshore*.055*smooth(100*shelf,900*shelf,offshore);
+      return this.relief?.offshore(x,z,offshore,original)??original;
     }
     // The coast is a long, shallow shelf, not a short ramp into a mountain mask.
     const beach = 5 * shelf * (1 - Math.exp(-inland / (110 * shelf)));
@@ -107,8 +153,9 @@ export class WorldGenerator {
     const rolledHeight = lowlands + rolling;
     // Smooth valley floors keep inland depressions above sea without a flat clamped shelf.
     const positiveRolledHeight = .5 * (rolledHeight + Math.sqrt(rolledHeight ** 2 + (8 * shelf) ** 2));
-    return beach + lowlandBlend * (lowlands + groundDetail) + rollBlend * (positiveRolledHeight - lowlands)
+    const base=beach + lowlandBlend * (lowlands + groundDetail) + rollBlend * (positiveRolledHeight - lowlands)
       + foothillBlend * hills + mountain + mountainDetail;
+    return this.relief?.height(x,z,inland,base)??base;
   }
   sample(x: number, z: number): SurfaceSample {
     const height = this.height(x, z), e = 1;
@@ -118,7 +165,9 @@ export class WorldGenerator {
     const forestScale = Math.max(.12, Math.min(1, this.featureScale));
     const forest = smooth(.38, .65, fbm(x / (680 * forestScale) + 31, z / (680 * forestScale) - 12, this.seed + 81, 3))
       * (1 - smooth(.18, .45, slope)) * (1 - smooth(650 * forestScale, 1150 * forestScale, height));
-    const sand = (1 - smooth(75 * forestScale, 210 * forestScale, this.coastDistance(x, z))) * (1 - smooth(.1, .3, slope));
+    const sand = this.relief
+      ? (1-smooth(1.05,3.8,height/this.relief.cove.scale))*(1-smooth(.04,.22,slope))
+      : (1 - smooth(75 * forestScale, 210 * forestScale, this.coastDistance(x, z))) * (1 - smooth(.1, .3, slope));
     const altitudeRock = smooth(700 * forestScale, 1250 * forestScale, height) * .65;
     const rock = Math.max(smooth(.08, .36, slope), altitudeRock) * (1 - sand);
     const patch = fbm(x / 95 + 7, z / 95 - 11, this.seed + 86, 3);
@@ -137,6 +186,7 @@ export class WorldGenerator {
     const soil = (remainder - moss - dry) * forest * .45;
     const grass = remainder - moss - dry - soil;
     const weights: SurfaceSample['weights'] = [sand, grass, soil, rock, mud, gravel, moss, dry];
+    if(this.relief&&this.relief.cove.scale>.7)galleryMaterials(this.relief.cove,x,z,this.seed,weights);
     const water = this.water.sample(x,z);
     if(water && height < water.level + .5) {
       const blend=water.bank*.85, material=water.kind==='river'?5:4;
@@ -144,6 +194,18 @@ export class WorldGenerator {
       weights[material]+=blend;
     }
     return { height, normal: [-dx / len, 1 / len, -dz / len], forest, weights };
+  }
+  region(x:number,z:number,s=this.sample(x,z)):string{
+    const water=this.water.sample(x,z);
+    if(water?.spring&&water.bank>.35)return 'Twin Falls';
+    if(water&&water.bank>.6)return water.kind==='lake'?'Inland lake':'Flowing stream';
+    if(this.relief){
+      const c=this.relief.cove;
+      if(this.relief.nearVault(x,z,2))return x>c.x+40?'Echo Grotto':'Keyhole Arch';
+      if(Math.hypot(x-c.x,z-c.z+127*c.scale)<235*c.scale)return 'Split Rock Cove';
+      return habitat(x,z,this.seed,this.config.islandSizeMeters,s,this.coastDistance(x,z)).region;
+    }
+    return s.height<0?'Ocean shore':s.height<7?'Sandy coast':s.weights[3]>.45?'Rocky highlands':s.forest>.5?'Temperate forest':'Open grassland';
   }
   // Stable jittered candidates have global cell ownership, independent of chunks and load order.
   treeCandidate(cx: number, cz: number): Prop | null {
@@ -158,6 +220,24 @@ export class WorldGenerator {
     const x = (cx + 0.15 + hash(cx, cz, s + 102) * 0.7) * spacing;
     const z = (cz + 0.15 + hash(cx, cz, s + 103) * 0.7) * spacing;
     const inland = this.coastDistance(x,z);
+    if(this.relief){
+      const landmark=this.welcome.get(cx+':'+cz);
+      if(landmark)return landmark;
+      const chance=hash(cx,cz,s+104);
+      if(inland<4||chance>.875||this.relief.trailDistance(x,z)<2.05||this.relief.nearVault(x,z,4))return null;
+      const [lx,lz]=this.relief.landing;
+      if(Math.abs(x-lx)<5&&z>lz-30&&z<lz+5)return null;
+      if(this.welcome.size&&Math.abs(x-lx)<40&&Math.abs(z-lz)<52){
+        for(const p of this.welcome.values())if((p.x-x)**2+(p.z-z)**2<32)return null;
+      }
+      const surface=this.sample(x,z),water=this.water.sample(x,z);
+      if(water&&water.level>surface.height&&water.bank>.25)return null;
+      const kind=forestTree(x,z,s,this.config.islandSizeMeters,surface,inland,chance,hash(cx,cz,s+105));
+      if(!kind)return null;
+      const variants=isForestSpecies(kind)?treeSpecies[kind].variants:kind==='palm'?3:6;
+      return {kind,x,y:surface.height-.18,z,scale:.72+hash(cx,cz,s+106)*.57,
+        rotation:hash(cx,cz,s+107)*Math.PI*2,variant:Math.floor(hash(cx,cz,s+108)*variants)};
+    }
     // Exact early rejection: no non-palm tree can exceed this acceptance rate.
     if((inland<=35||inland>=240)&&hash(cx,cz,s+104)>.62)return null;
     const surface = this.sample(x, z);
@@ -170,6 +250,10 @@ export class WorldGenerator {
     const kind = hash(cx, cz, s + 105) < 0.68 ? 'oak' : 'birch';
     return { kind, x, y: surface.height - 0.18, z, scale: 0.75 + hash(cx, cz, s + 106) * 0.65,
       rotation: hash(cx, cz, s + 107) * Math.PI * 2, variant: Math.floor(hash(cx, cz, s + 108) * 6) };
+  }
+  strata(x0:number,z0:number,extent:number){
+    const x1=x0+extent,z1=z0+extent;
+    return this.beds.filter(p=>p.x>=x0&&p.x<x1&&p.z>=z0&&p.z<z1);
   }
   treeProps(x0:number,z0:number,extent:number):Prop[] {
     const props:Prop[]=[],endX=x0+extent,endZ=z0+extent;
@@ -193,7 +277,7 @@ export class WorldGenerator {
       }
     return props;
   }
-  props(x0: number, z0: number, extent: number, includeGrass = true): Prop[] {
+  props(x0: number, z0: number, extent: number, includeGrass = true, gridSample?:(x:number,z:number)=>SurfaceSample|undefined): Prop[] {
     const props: Prop[] = [], endX = x0 + extent, endZ = z0 + extent;
     const trees = new Map<string, Prop | null>();
     const treeAt = (x: number, z: number) => {
@@ -205,15 +289,45 @@ export class WorldGenerator {
       const tree = treeAt(x, z);
       if (tree && tree.x >= x0 && tree.x < endX && tree.z >= z0 && tree.z < endZ) props.push(tree);
     }
+    // Ground cover is decorative. Reuse the native mesh's 4 m habitat
+    // samples and project a local plane for the acceptance test. Final roots
+    // attach to the exact rendered triangle, including stitched boundaries.
+    // The global lattice also works in independently queried subregions.
+    const patches=new Map<number,SurfaceSample>();
+    const groundPatch=(x:number,z:number):SurfaceSample=>{
+      const px=Math.round(x/4)*4,pz=Math.round(z/4)*4;
+      const key=px*1_000_000+pz;
+      let patch=gridSample?.(px,pz)??patches.get(key);
+      if(!patch){
+        patch=this.sample(px,pz);
+        patches.set(key,patch);
+      }
+      const n=patch.normal;
+      const height=patch.height-((x-px)*n[0]+(z-pz)*n[2])/Math.max(.5,n[1]);
+      return {height,normal:n,forest:patch.forest,weights:patch.weights};
+    };
     const addCandidates = (kind: 'rock' | 'grass' | 'bush', spacing: number, salt: number) => {
       for (let cz = Math.floor(z0 / spacing); cz < Math.ceil(endZ / spacing); cz++) for (let cx = Math.floor(x0 / spacing); cx < Math.ceil(endX / spacing); cx++) {
         const x = (cx + 0.1 + hash(cx, cz, this.seed + salt) * 0.8) * spacing;
         const z = (cz + 0.1 + hash(cx, cz, this.seed + salt + 1) * 0.8) * spacing;
         if (x < x0 || x >= endX || z < z0 || z >= endZ) continue;
-        const surface = this.sample(x, z), chance = hash(cx, cz, this.seed + salt + 2);
+        if(this.relief&&this.relief.trailDistance(x,z)<(kind==='grass'?1.04:kind==='bush'?1.95:3.5))continue;
+        if(this.relief?.nearVault(x,z,kind==='rock'?6:kind==='grass'?-1:1))continue;
+        const surface = kind==='grass'&&this.relief?groundPatch(x,z):this.sample(x,z);
+        const chance = hash(cx, cz, this.seed + salt + 2);
         const water = this.water.sample(x,z);
-        if (water && water.level > surface.height && water.bank > .25) continue;
-        if (kind === 'grass' ? surface.height < 5 || surface.weights[0] > .3 || surface.normal[1] < .85
+        if(water&&water.bank>.25){
+          const bed=this.relief&&kind==='grass'?this.height(x,z):surface.height;
+          if(bed<water.level)continue;
+        }
+        if(this.relief&&kind==='grass'){
+          if(!acceptsCover(x,z,this.seed,surface,chance))continue;
+        }else if(this.relief&&kind==='bush'){
+          if(surface.height<1.88||surface.normal[1]<.90||surface.weights[0]>.72||surface.weights[3]>.45
+            ||chance>(.26+surface.forest*.34)*smooth(.26,.64,noise(x/53,z/53,this.seed+461)))continue;
+          const [lx,lz]=this.relief.landing;
+          if(Math.abs(x-lx)<4&&z>lz-22&&z<lz+4)continue;
+        }else if (kind === 'grass' ? surface.height < 5 || surface.weights[0] > .3 || surface.normal[1] < .85
           || chance > (.74 - surface.forest * .32) * (1 - surface.weights[4]) * (1 - surface.weights[5])
           : kind === 'bush' ? surface.height < 7 || surface.normal[1] < .90 || surface.weights[0] > .25
           || chance > (.08 + surface.forest * .25) * smooth(.32, .60, noise(x / 70, z / 70, this.seed + 461))
@@ -222,11 +336,17 @@ export class WorldGenerator {
         const sizeRoll = kind === 'rock' ? hash(cx * 3 + 17, cz * 5 - 23, this.seed + salt + 701) : hash(cx, cz, this.seed + salt + 3);
         const large = kind === 'rock' && sizeRoll > .978 && surface.normal[1] > .65;
         const variant = kind === 'rock' ? large ? (hash(cx, cz, this.seed + salt + 5) < .5 ? 3 : 9) : Math.floor(hash(cx, cz, this.seed + salt + 5) * 12)
+          : this.relief?kind==='grass'?coverVariant(x,z,this.seed,this.config.islandSizeMeters,surface,hash(cx,cz,this.seed+salt+5)):
+            shrubVariant(x,z,this.seed,this.config.islandSizeMeters,surface,this.coastDistance(x,z),hash(cx,cz,this.seed+salt+5))
           : kind === 'bush' ? Math.floor(hash(cx, cz, this.seed + salt + 5) * 4)
           : surface.weights[7] > .20 ? 2 : surface.forest > .5 ? 3 : sizeRoll > .66 ? 1 : 0;
-        const scale = kind === 'grass' ? .75 + sizeRoll * .70 : kind === 'bush' ? .70 + sizeRoll * .65 : (large ? 3.6 + (sizeRoll - .978) / .022 * 2.4
+        const scale = kind === 'grass' ? this.relief?.61+sizeRoll*.74:.75+sizeRoll*.70 : kind === 'bush' ? .70 + sizeRoll * .65 : (large ? 3.6 + (sizeRoll - .978) / .022 * 2.4
           : sizeRoll > .78 ? 1.65 + (sizeRoll - .78) / .22 * 1.85 : .55 + sizeRoll / .78 * .95) * (.60 + surface.normal[1] * .40);
-        const clearance = kind === 'rock' ? this.rockRadii[variant] * scale + 1.5 : kind === 'bush' ? 2.3 * scale : 1.1;
+        if(this.relief&&kind==='rock'&&this.relief.cove.scale>.70){
+          const [lx,lz]=this.relief.landing;
+          if(Math.hypot(x-lx,z-lz)<14+scale*this.rockRadii[variant])continue;
+        }
+        const clearance = kind === 'rock' ? this.rockRadii[variant] * scale + 1.5 : kind === 'bush' ? 2.3 * scale : this.relief?.61:1.1;
         let blocked = false;
         const treeX = Math.floor(x / 11), treeZ = Math.floor(z / 11);
         const reach = Math.ceil(clearance / 11);
@@ -239,14 +359,27 @@ export class WorldGenerator {
           scale,
           rotation: hash(cx, cz, this.seed + salt + 4) * Math.PI * 2,
           variant,
-          normal: kind === 'rock' ? surface.normal : undefined });
+          normal: kind === 'rock'||this.relief&&kind==='grass' ? surface.normal : undefined });
       }
     };
+    if(this.relief&&this.relief.cove.scale>.70){
+      const [lx,lz]=this.relief.landing;
+      for(const [u,v,variant,scale,rotation] of coveOutcrops){
+        const x=lx+u,z=lz+v;
+        if(x<x0||x>=endX||z<z0||z>=endZ)continue;
+        const s=this.sample(x,z);
+        if(s.height>.42&&s.normal[1]>.6&&!this.surfaceWater(x,z))
+          props.push({kind:'rock',x,y:s.height-.28,z,normal:s.normal,variant,scale,rotation});
+      }
+    }
+    props.push(...this.strata(x0,z0,extent));
+    if(this.relief)windfallPatches(this,x0,z0,extent,includeGrass,props);
     addCandidates('rock', 16, 201);
     addCandidates('bush', 9, 451);
     if (includeGrass) {
       props.push(...this.algaeProps(x0,z0,extent));
-      addCandidates('grass', 3.2, 301);
+      addCandidates('grass', this.relief?1.68:3.2, 301);
+      if(this.relief)galleryDebris(this.relief.cove,this.seed,x0,z0,extent,(x,z)=>this.sample(x,z),props);
       // Sparse global patch owners scatter small angular stones without a visible grid.
       // Include a margin so patches crossing chunk boundaries keep identical ownership.
       const spacing = 18, radius = 3;

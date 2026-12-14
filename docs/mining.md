@@ -1,46 +1,47 @@
 # Terrain mining
 
-Hold right-click while looking at ground within four metres. The existing stroke
-interval is 250 ms; terrain strokes have a 32 cm radius and 40 cm depth. The
-same action can continue downward into a pit or sideways into a tunnel. R still
-repairs built structures and cannot restore terrain.
+Capture the mouse and hold right-click while aiming at ground within four
+metres. An empty hand scrapes material. The [tool catalogue](../shared/tools.ts)
+sets each shape and cadence.
 
-The procedural terrain remains the initial solid shape. Its existing two metre
-triangles define the surface, including mountains, slopes, valleys, and seabeds.
-The original surface materials form a thin skin; the blend becomes entirely
-stone 24 cm inside that local surface, measured along its normal. There is no
-global altitude that separates grass from stone.
+| Tool | Shape | Nominal radius | Depth | Swing interval |
+| --- | --- | ---: | ---: | ---: |
+| Shovel | Rounded scoop | 47 cm | 37 cm | 385 ms |
+| Pickaxe | Tapered point | 25.5 cm | 68 cm | 435 ms |
+| Hammer | Chipped fracture | 31 cm | 26.5 cm | 410 ms |
+| Hoe | Flat terrace | 53 cm | Follows the held height | 320 ms |
 
-Only touched one metre cells allocate edited distance samples. Each cell uses
-the existing 2.5 cm sparse voxel format, with a heightfield continuing through
-its ownership boundaries. Strokes are mirrored into neighbouring sample halos;
-roughness uses world coordinates so seams share the same values. Unmined ground
-does not require a voxel allocation or a mesh rebuild.
+The scoop makes a practical entrance to a mine. Aim the pickaxe into the exposed
+bank to extend it horizontally. A successful dig can yield dirt, sand or stone.
+Hold **R** over missing ground to pack it back toward its initial shape. Backfill
+spends one unit of dirt or sand on success. A selected stack has priority,
+then dirt, then sand. Occupied ground cannot be filled through a player.
 
-The server validates reach, revision, and cadence using the authoritative
-player pose. Its existing geometry worker edits all affected cells and cooks
-bounded collision boxes at 10 cm resolution. It checks every cell revision,
-saves one journal patch, then activates and broadcasts that patch. Reconnects
-and region loads reuse the existing reliable world state channel and journal.
-Player movement and build placement query the excavated volume and select a
-floor beneath their reference position, preserving overhead surfaces.
+## Field and surface
 
-Client geometry workers mesh individual cells and assign their surface/stone
-weights. Finished cells replace the procedural skin in the terrain and shadow
-passes. Clip lists are local to each terrain tile. Grass, pebbles, algae, and
-bushes disappear where their supporting surface has been removed. Mining
-waits for accepted geometry rather than predicting terrain removal ahead of
-the server's collision state. Existing object destruction retains prediction.
+The seed defines the original surface. Only touched one-metre cells need a
+mutable signed distance field. Each axis has 16 intervals and 17 sample
+positions, including the shared boundary. Distances use 0.1 mm units.
+The same world-space brush and seeded irregularities reach both sides of
+a cell boundary. Changed runs are stored relative to the original field.
 
-Mining now grants dirt, sand, or stone directly to the player inventory after a
-successful edit; no pickup drops or ore are added. See
-[inventory and crafting](inventory-and-crafting.md). Terrain
-does not collapse, and mining does not automatically destabilize existing
-trees or buildings. Water keeps its existing surface rules rather than flowing
-through excavations. Falling debris still uses its existing coarse ground
-surface; precise voxel cave collision currently applies to players. Already
-mined cells retain their captured surface profile during later floor grading.
+A worker extracts the surface with a tetrahedral case table. Background
+simplification locks borders and respects normals and material weights.
+The renderer stages affected cells together, masks the corresponding base
+terrain and batches nearby meshes. Changes to a plant's root update its
+visibility and shadow. The terrain field still controls collision, including
+the roof of a tunnel, even after mesh simplification.
 
-Validation is deliberately limited: `npm run typecheck` and the focused
-`tests/mining.test.ts` suite with one test worker. No full game build, live
-browser session, load test, or multiple-player test is required for this pass.
+## Multiplayer
+
+A client worker predicts the stroke immediately. The server validates the
+action and recomputes overlapping edits against the latest committed cells.
+The journal records the result before the player receives confirmation.
+Peers reconstruct the stroke and compare per-cell digests. A missing or
+divergent baseline initiates regional recovery. Ground streams through
+`/api/ground` separately from the larger building regions. The network
+worker keeps movement and remote poses flowing while pages arrive.
+
+Run `npm run check:ground-preview -- --check` to measure worker latency.
+Use `npm run benchmark:settlement -- --tiled --readers=8 --trust` to test
+rejoining a populated region while another player digs.

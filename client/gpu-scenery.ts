@@ -1,6 +1,8 @@
+import {CANDIDATE_BYTES,INSTANCE_BYTES,INDIRECT_BYTES,SELECTION_BYTES,WORKGROUP_SIZE,
+  planSceneryPages,type SceneryPage} from './scenery-pages';
 import type { LodBoundary } from './lod';
 
-/** One immutable scenery candidate. Every position is relative to the same
+/** One static transform with patchable root visibility. Every position is relative to the same
  * scene origin as the frame camera and frustum planes. */
 export interface GpuSceneryCandidate {
   /** Translation xyz, scale, quaternion xyzw. */
@@ -16,6 +18,7 @@ export interface GpuSceneryCandidate {
   boundaries?: readonly LodBoundary[];
   /** Natural props follow the 1000m per-prop and chunk range limits. */
   natural: boolean;
+  hidden?: boolean;
   /** Bounds of the source chunk, with its conservative full sphere. */
   chunk?: {
     x: number;
@@ -50,10 +53,9 @@ export interface GpuSceneryFrame {
   naturalRange?: number;
 }
 
-export const GPU_SCENERY_CANDIDATE_BYTES = 128;
-export const GPU_SCENERY_INSTANCE_BYTES = 44;
+export const GPU_SCENERY_CANDIDATE_BYTES = CANDIDATE_BYTES;
+export const GPU_SCENERY_INSTANCE_BYTES = INSTANCE_BYTES;
 export const GPU_SCENERY_FRAME_BYTES = 224;
-const WORKGROUP_SIZE = 64;
 const MAX_BOUNDARIES = 3;
 
 export const gpuSceneryCullShader = /* wgsl */ `
@@ -67,14 +69,15 @@ struct Config {
   selection: vec4f,  // mode, mesh level, boundary count, tree
   rangeBin: vec4f,   // range, min distance, max distance, shadow LOD offset
   boundaries: array<vec4f, 3>, // fallback distance, width
-  counts: vec4f,       // candidate count
+  offsets: vec4u,     // end of selector range, start of compacted instances
 };
-struct DrawArgs { indexCount: u32, instanceCount: atomic<u32>, firstIndex: u32, baseVertex: i32, firstInstance: u32 };
+struct DrawArgs { indexCount: u32, instanceCount: u32, firstIndex: u32, baseVertex: i32, firstInstance: u32, selector: u32 };
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> candidates: array<u32>;
 @group(0) @binding(2) var<storage, read_write> instances: array<u32>;
-@group(0) @binding(3) var<uniform> config: Config;
-@group(0) @binding(4) var<storage, read_write> args: DrawArgs;
+@group(0) @binding(3) var<storage, read> configs: array<Config>;
+@group(0) @binding(4) var<storage, read_write> args: array<DrawArgs>;
+@group(0) @binding(5) var<storage, read_write> counts: array<atomic<u32>>;
 
 fn f(word: u32) -> f32 { return bitcast<f32>(word); }
 fn planeVisible(planes: ptr<uniform, array<vec4f, 6>>, p: vec3f, radius: f32) -> bool {
@@ -84,11 +87,11 @@ fn planeVisible(planes: ptr<uniform, array<vec4f, 6>>, p: vec3f, radius: f32) ->
   }
   return true;
 }
-fn lodThreshold(distance: f32, targetLevel: u32, boundaryCount: u32, candidateBase: u32) -> vec2f {
+fn lodThreshold(distance: f32, targetLevel: u32, boundaryCount: u32, candidateBase: u32, selector: u32) -> vec2f {
   // Returns threshold and outgoing flag; a negative threshold means this mesh
   // is not one of the active entries for this distance.
   for (var i = 0u; i < boundaryCount; i++) {
-    var b = config.boundaries[i];
+    var b = configs[selector].boundaries[i];
     if (f(candidates[candidateBase + 24u]) >= 0.0) {
       b = vec4f(f(candidates[candidateBase + 26u + i * 2u]), f(candidates[candidateBase + 27u + i * 2u]), 0.0, 0.0);
     }
@@ -114,8 +117,7 @@ fn rangeFade(distance: f32, range: f32) -> f32 {
 @compute @workgroup_size(${WORKGROUP_SIZE})
 fn cull(@builtin(global_invocation_id) id: vec3u) {
   let index = id.x;
-  let count = u32(config.counts.x);
-  if (index >= count) { return; }
+  if (index >= arrayLength(&candidates) / 32u) { return; }
   let base = index * 32u;
   let position = vec3f(f(candidates[base]), f(candidates[base + 1u]), f(candidates[base + 2u]));
   let scale = f(candidates[base + 3u]);
@@ -124,16 +126,11 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
   let horizontal = vec2f(f(candidates[base + 12u]), f(candidates[base + 13u]));
   let maxRange = f(candidates[base + 14u]);
   let flags = candidates[base + 15u];
+  if ((flags & 4u) != 0u) { return; }
   let natural = (flags & 1u) != 0u;
   let hasChunk = (flags & 2u) != 0u;
-  var propRange = config.rangeBin.x;
-  if (f(candidates[base + 23u]) >= 0.0) { propRange = f(candidates[base + 23u]); }
   let distance = length(horizontal - frame.camera.xz);
-  if (distance < config.rangeBin.y || distance >= config.rangeBin.z) { return; }
   if (natural && distance > frame.limits.y) { return; }
-  if (config.selection.x < 0.5) {
-    if (distance > min(propRange, maxRange)) { return; }
-  } else if (distance >= frame.limits.x + sphere.w) { return; }
   if (hasChunk) {
     let chunkSphere = vec4f(f(candidates[base + 16u]), f(candidates[base + 17u]), f(candidates[base + 18u]), f(candidates[base + 19u]));
     let inChunkView = planeVisible(&frame.viewPlanes, chunkSphere.xyz - frame.camera.xyz, chunkSphere.w);
@@ -151,30 +148,50 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
   let centerRelative = sphere.xyz - frame.camera.xyz;
   let visible = planeVisible(&frame.viewPlanes, centerRelative, sphere.w);
   let caster = distance < frame.limits.x + sphere.w && planeVisible(&frame.lightPlanes, centerRelative, sphere.w);
-  if (config.selection.x < 0.5) {
-    if (!visible) { return; }
-  } else if (!caster) { return; }
-  var boundaryCount = u32(config.selection.z);
-  if (f(candidates[base + 24u]) >= 0.0) { boundaryCount = u32(f(candidates[base + 24u])); }
-  let selectedLevel = u32(config.selection.y);
-  let selectorLevel = select(selectedLevel, selectedLevel - u32(config.rangeBin.w), config.selection.x > 0.5);
-  let lod = lodThreshold(distance, selectorLevel, boundaryCount, base);
-  if (lod.x < 0.0) { return; }
-  if (config.selection.x < 0.5 && config.selection.w > 0.5 && selectorLevel == 3u) { return; }
-  let fade = select(select(rangeFade(distance, propRange), 1.0, config.selection.w > 0.5), 1.0, config.selection.x > 0.5);
-  let slot = atomicAdd(&args.instanceCount, 1u);
-  let output = slot * 11u;
-  instances[output] = bitcast<u32>(position.x - frame.camera.x);
-  instances[output + 1u] = bitcast<u32>(position.y - frame.camera.y);
-  instances[output + 2u] = bitcast<u32>(position.z - frame.camera.z);
-  instances[output + 3u] = bitcast<u32>(scale);
-  instances[output + 4u] = bitcast<u32>(q.x);
-  instances[output + 5u] = bitcast<u32>(q.y);
-  instances[output + 6u] = bitcast<u32>(q.z);
-  instances[output + 7u] = bitcast<u32>(q.w);
-  instances[output + 8u] = bitcast<u32>(lod.x);
-  instances[output + 9u] = bitcast<u32>(lod.y);
-  instances[output + 10u] = bitcast<u32>(fade);
+  if (!visible && !caster) { return; }
+  let first = candidates[base + 25u];
+  let end = configs[first].offsets.x;
+  for (var selector = first; selector < end; selector++) {
+    let config = configs[selector];
+    let shadow = config.selection.x > 0.5;
+    let tree = config.selection.w > 0.5;
+    if (distance < config.rangeBin.y || distance >= config.rangeBin.z) { continue; }
+    var propRange = config.rangeBin.x;
+    if (f(candidates[base + 23u]) >= 0.0) { propRange = f(candidates[base + 23u]); }
+    if (shadow) {
+      if (!caster) { continue; }
+    } else if (!visible || distance > min(propRange, maxRange)) { continue; }
+    var boundaryCount = u32(config.selection.z);
+    if (f(candidates[base + 24u]) >= 0.0) { boundaryCount = u32(f(candidates[base + 24u])); }
+    let level = u32(config.selection.y) - select(0u, u32(config.rangeBin.w), shadow);
+    if (!shadow && tree && level == 3u) { continue; }
+    let lod = lodThreshold(distance, level, boundaryCount, base, selector);
+    if (lod.x < 0.0) { continue; }
+    let fade = select(rangeFade(distance, propRange), 1.0, tree || shadow);
+    let slot = config.offsets.y + atomicAdd(&counts[selector], 1u);
+    let output = slot * 11u;
+    instances[output] = bitcast<u32>(position.x - frame.camera.x);
+    instances[output + 1u] = bitcast<u32>(position.y - frame.camera.y);
+    instances[output + 2u] = bitcast<u32>(position.z - frame.camera.z);
+    instances[output + 3u] = bitcast<u32>(scale);
+    instances[output + 4u] = bitcast<u32>(q.x);
+    instances[output + 5u] = bitcast<u32>(q.y);
+    instances[output + 6u] = bitcast<u32>(q.z);
+    instances[output + 7u] = bitcast<u32>(q.w);
+    instances[output + 8u] = bitcast<u32>(lod.x);
+    instances[output + 9u] = bitcast<u32>(lod.y);
+    instances[output + 10u] = bitcast<u32>(fade);
+  }
+}
+
+// A dispatch boundary makes every selector count available. Give each
+// material its own indexed command while retaining a shared instance range.
+@compute @workgroup_size(${WORKGROUP_SIZE})
+fn commands(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i < arrayLength(&args)) {
+    args[i].instanceCount = atomicLoad(&counts[args[i].selector]);
+  }
 }
 `;
 /** Alias kept explicit for shader compilation diagnostics and test harnesses. */
@@ -199,17 +216,17 @@ export function writeGpuSceneryFrame(device: GPUDevice, buffer: GPUBuffer, frame
 }
 
 function finiteRange(v: number): number { return Number.isFinite(v) ? v : 1e20; }
-function packCandidates(values: readonly GpuSceneryCandidate[]): Uint32Array {
-  const words = new Uint32Array(values.length * 32);
-  const floats = new Float32Array(words.buffer);
+function packCandidates(values:readonly GpuSceneryCandidate[],words:Uint32Array,first:number,selector:number){
+  const floats=new Float32Array(words.buffer);
   for (let i = 0; i < values.length; i++) {
-    const c = values[i], at = i * 32;
+    const c=values[i],at=(first+i)*32;
+    words[at+25]=selector;
     if (c.transform.length !== 8) throw new Error(`Scenery candidate ${i} needs an 8-float transform`);
     for (let k = 0; k < 8; k++) floats[at + k] = c.transform[k];
     floats.set(c.sphere, at + 8);
     floats[at + 12] = c.horizontal[0]; floats[at + 13] = c.horizontal[1];
     floats[at + 14] = finiteRange(c.maxRange);
-    words[at + 15] = (c.natural ? 1 : 0) | (c.chunk ? 2 : 0);
+    words[at + 15] = candidateFlags(c);
     if (c.chunk) {
       floats.set(c.chunk.sphere, at + 16);
       floats[at + 20] = c.chunk.x; floats[at + 21] = c.chunk.z; floats[at + 22] = c.chunk.extent;
@@ -224,24 +241,18 @@ function packCandidates(values: readonly GpuSceneryCandidate[]): Uint32Array {
       }
     }
   }
-  return words;
 }
 
-interface CandidateSource {
-  key: readonly GpuSceneryCandidate[];
-  buffer: GPUBuffer;
-  count: number;
-  bytes: number;
-  refs: number;
+function candidateFlags(c:GpuSceneryCandidate){
+  return (c.natural?1:0)|(c.chunk?2:0)|(c.hidden?4:0);
 }
-
-function packConfig(c: GpuSceneryConfig, candidateCount: number): Float32Array {
+function packConfig(c: GpuSceneryConfig,end:number,start:number):Float32Array {
   if (c.boundaries.length > MAX_BOUNDARIES) throw new Error(`Scenery supports at most ${MAX_BOUNDARIES} LOD boundaries per batch`);
   const packed = new Float32Array(24);
   packed.set([c.mode === 'view' ? 0 : 1, c.level, c.boundaries.length, c.tree ? 1 : 0], 0);
   packed.set([finiteRange(c.range), c.distanceMin ?? 0, finiteRange(c.distanceMax ?? Infinity), c.shadowLodOffset ?? 0], 4);
   for (let i = 0; i < c.boundaries.length; i++) packed.set([c.boundaries[i].distance, c.boundaries[i].width, 0, 0], 8 + i * 4);
-  packed[20] = candidateCount;
+  new Uint32Array(packed.buffer).set([end,start],20);
   return packed;
 }
 
@@ -251,170 +262,203 @@ function assertConfig(c: GpuSceneryConfig): void {
   if (c.mode === 'shadow' && c.level < (c.shadowLodOffset ?? 0)) throw new Error('Tree shadow mesh LOD precedes the shadow LOD offset');
 }
 
+/** A draw is a logical slice of a page. All slices have valid byte offsets
+ * after encode, including those sharing a selector with another material. */
 export class GpuSceneryBatch {
-  instances: GPUBuffer;
-  indirect: GPUBuffer;
-  candidateCount: number;
-  capacity: number;
-  readonly estimatedBytes: number;
-  private source: CandidateSource;
-  private readonly configBuffer: GPUBuffer;
-  private group?: GPUBindGroup;
-  private boundFrameBuffer?: GPUBuffer;
-  private disposed = false;
-  private config: GpuSceneryConfig;
-
-  constructor(private readonly owner: GpuSceneryCuller, candidates: readonly GpuSceneryCandidate[], config: GpuSceneryConfig, reserveFactor = 1.2) {
+  instances!:GPUBuffer;
+  indirect!:GPUBuffer;
+  instanceOffset=0;
+  indirectOffset=0;
+  readonly capacity:number;
+  private disposed=false;
+  constructor(private readonly owner:GpuSceneryCuller,public candidates:readonly GpuSceneryCandidate[],
+    public config:GpuSceneryConfig,reserveFactor:number,readonly stream:number){
     assertConfig(config);
-    this.config = config;
-    this.candidateCount = candidates.length;
-    const requestedCapacity = candidates.length;
-    const reservedCapacity = Math.ceil(requestedCapacity * reserveFactor);
-    const reservedBytes = Math.max(4, reservedCapacity * GPU_SCENERY_INSTANCE_BYTES);
-    const outputFits = reservedBytes <= owner.device.limits.maxStorageBufferBindingSize && reservedBytes <= owner.device.limits.maxBufferSize;
-    this.capacity = outputFits ? reservedCapacity : requestedCapacity;
-    const outBytes = Math.max(4, this.capacity * GPU_SCENERY_INSTANCE_BYTES);
-    owner.assertStorageSize(Math.max(4, candidates.length * GPU_SCENERY_CANDIDATE_BYTES), outBytes);
-    const device = owner.device;
-    this.source = owner.acquireCandidates(candidates);
-    this.instances = device.createBuffer({ label: 'Scenery compacted instances', size: outBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
-    this.indirect = device.createBuffer({ label: 'Scenery indexed indirect args', size: 20, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-    this.configBuffer = device.createBuffer({ label: 'Scenery batch selection', size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(this.configBuffer, 0, packConfig(config, candidates.length).buffer as ArrayBuffer);
-    const args = new Uint32Array([config.indexCount, 0, config.firstIndex ?? 0, config.baseVertex ?? 0, 0]);
-    device.queue.writeBuffer(this.indirect, 0, args);
-    this.estimatedBytes = outBytes + 116;
+    const limits=owner.device.limits,max=Math.min(limits.maxStorageBufferBindingSize,limits.maxBufferSize);
+    if(candidates.length*CANDIDATE_BYTES>max||candidates.length>limits.maxComputeWorkgroupsPerDimension*WORKGROUP_SIZE)
+      throw Error('Scenery candidates exceed portable GPU limits');
+    const reserved=Math.ceil(candidates.length*reserveFactor);
+    this.capacity=reserved*INSTANCE_BYTES<=max?reserved:candidates.length;
   }
-
-  /** Replaces static candidates. A larger replacement rebuilds this batch's GPU buffers. */
-  replace(candidates: readonly GpuSceneryCandidate[], config = this.config): void {
-    if (this.disposed) throw new Error('Cannot replace a disposed scenery batch');
-    if (candidates.length > this.capacity) throw new Error('Replacement exceeds batch capacity; create a new batch');
+  get candidateCount(){return this.candidates.length;}
+  get estimatedBytes(){return this.capacity*INSTANCE_BYTES+INDIRECT_BYTES+SELECTION_BYTES+4;}
+  replace(candidates:readonly GpuSceneryCandidate[],config=this.config){
+    if(this.disposed)throw Error('Cannot replace a disposed scenery batch');
+    if(candidates.length>this.capacity)throw Error('Replacement exceeds batch capacity; create a new batch');
     assertConfig(config);
-    if (config.mode !== this.config.mode || config.level !== this.config.level || config.boundaries.length !== this.config.boundaries.length) {
-      throw new Error('Changing scenery mode, LOD level, or boundary count requires a replacement batch');
-    }
-    if (candidates !== this.source.key) {
-      const next = this.owner.acquireCandidates(candidates);
-      this.owner.releaseCandidates(this.source);
-      this.source = next;
-      this.group = undefined;
-      this.boundFrameBuffer = undefined;
-    }
-    this.owner.device.queue.writeBuffer(this.configBuffer, 0, packConfig(config, candidates.length).buffer as ArrayBuffer);
-    this.owner.device.queue.writeBuffer(this.indirect, 0, new Uint32Array([config.indexCount, 0, config.firstIndex ?? 0, config.baseVertex ?? 0, 0]));
-    this.config = config;
-    this.candidateCount = candidates.length;
+    if(config.mode!==this.config.mode||config.level!==this.config.level||config.boundaries.length!==this.config.boundaries.length)
+      throw Error('Changing scenery mode, LOD level, or boundary count requires a replacement batch');
+    this.candidates=candidates;this.config=config;
+    this.owner.invalidate(this.stream);
   }
-
-  /** Clears instanceCount in this encoder, then compacts visible candidates. */
-  encode(encoder: GPUCommandEncoder, frameBuffer: GPUBuffer): void {
-    if (this.disposed) throw new Error('Cannot encode a disposed scenery batch');
-    this.owner.encode(encoder, [this], frameBuffer);
+  encode(encoder:GPUCommandEncoder,frame:GPUBuffer){
+    this.owner.encode(encoder,[this],frame);
   }
-
-  resetIndirect(encoder: GPUCommandEncoder): void {
-    if (this.disposed) throw new Error('Cannot encode a disposed scenery batch');
-    encoder.clearBuffer(this.indirect, 4, 4);
-  }
-
-  dispatch(pass: GPUComputePassEncoder, frameBuffer: GPUBuffer): void {
-    if (!this.candidateCount) return;
-    if (this.boundFrameBuffer !== frameBuffer || !this.group) {
-      this.boundFrameBuffer = frameBuffer;
-      this.group = this.owner.device.createBindGroup({ layout: this.owner.bindGroupLayout, entries: [
-        { binding: 0, resource: { buffer: frameBuffer } },
-      { binding: 1, resource: { buffer: this.source.buffer } },
-        { binding: 2, resource: { buffer: this.instances } },
-        { binding: 3, resource: { buffer: this.configBuffer } },
-        { binding: 4, resource: { buffer: this.indirect } },
-      ] });
-    }
-    pass.setBindGroup(0, this.group);
-    pass.dispatchWorkgroups(Math.ceil(this.candidateCount / WORKGROUP_SIZE));
-  }
-
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.owner.releaseCandidates(this.source); this.configBuffer.destroy(); this.instances.destroy(); this.indirect.destroy(); this.owner.unregister(this);
+  dispose(){
+    if(this.disposed)return;
+    this.disposed=true;this.owner.unregister(this);
   }
 }
 
+class GpuSceneryPage {
+  private buffers:GPUBuffer[]=[];
+  private group?:GPUBindGroup;
+  private boundFrame?:GPUBuffer;
+  private locations=new Map<readonly GpuSceneryCandidate[],number>();
+  readonly counters:GPUBuffer;
+  readonly candidates:GPUBuffer;
+  readonly estimatedBytes:number;
+  constructor(private owner:GpuSceneryCuller,readonly plan:SceneryPage<GpuSceneryBatch>){
+    const create=(label:string,size:number,usage:number,mappedAtCreation=false)=>{
+      const buffer=owner.device.createBuffer({label,size:Math.max(4,size),usage:GPUBufferUsage.STORAGE|usage,mappedAtCreation});
+      this.buffers.push(buffer);
+      return buffer;
+    };
+    try{
+      const data=this.candidates=create('Scenery transforms',plan.candidates*CANDIDATE_BYTES,GPUBufferUsage.COPY_DST,true);
+      const instances=create('Scenery compacted instances',plan.instances*INSTANCE_BYTES,GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_SRC);
+      const selectors=create('Scenery visibility rules',plan.selections*SELECTION_BYTES,0,true);
+      const indirect=create('Scenery commands',plan.draws*INDIRECT_BYTES,GPUBufferUsage.INDIRECT|GPUBufferUsage.COPY_SRC,true);
+      this.counters=create('Scenery visibility counters',plan.selections*4,GPUBufferUsage.COPY_DST);
+      const candidates=new Uint32Array(data.getMappedRange()),configs=new Float32Array(selectors.getMappedRange());
+      const commands=new Uint32Array(indirect.getMappedRange());
+      let first=0,selector=0,instance=0,draw=0;
+      for(const source of plan.sources){
+        this.locations.set(source.candidates,first);
+        packCandidates(source.candidates,candidates,first,selector);
+        first+=source.candidates.length;
+        const end=selector+source.selections.length;
+        for(const selection of source.selections){
+          configs.set(packConfig(selection.draws[0].config,end,instance),selector*SELECTION_BYTES/4);
+          for(const batch of selection.draws){
+            const config=batch.config;
+            batch.instances=instances;
+            batch.indirect=indirect;
+            batch.instanceOffset=instance*INSTANCE_BYTES;
+            batch.indirectOffset=draw++*INDIRECT_BYTES;
+            commands.set([config.indexCount,0,config.firstIndex??0,config.baseVertex??0,0,selector],batch.indirectOffset/4);
+          }
+          instance+=selection.capacity;
+          selector++;
+        }
+      }
+      data.unmap();selectors.unmap();indirect.unmap();
+      this.estimatedBytes=this.buffers.reduce((bytes,b)=>bytes+b.size,0);
+    }catch(error){this.dispose();throw error;}
+  }
+  updateFlags(candidates:readonly GpuSceneryCandidate[],index:number,flags:Uint32Array){
+    const first=this.locations.get(candidates);
+    if(first!==undefined)this.owner.device.queue.writeBuffer(this.candidates,(first+index)*CANDIDATE_BYTES+60,flags.buffer as ArrayBuffer);
+  }
+  dispatch(pass:GPUComputePassEncoder,frame:GPUBuffer){
+    if(!this.group||this.boundFrame!==frame){
+      this.group=this.owner.device.createBindGroup({layout:this.owner.bindGroupLayout,
+        entries:[frame,...this.buffers].map((buffer,binding)=>({binding,resource:{buffer}}))});
+      this.boundFrame=frame;
+    }
+    pass.setBindGroup(0,this.group);
+    if(this.plan.candidates){
+      pass.setPipeline(this.owner.pipeline);
+      pass.dispatchWorkgroups(Math.ceil(this.plan.candidates/WORKGROUP_SIZE));
+    }
+    pass.setPipeline(this.owner.commands);
+    pass.dispatchWorkgroups(Math.ceil(this.plan.draws/WORKGROUP_SIZE));
+  }
+  dispose(){for(const buffer of this.buffers)buffer.destroy();}
+}
+
+interface StreamPages {batches:GpuSceneryBatch[];pages:GpuSceneryPage[]}
+
 export class GpuSceneryCuller {
-  readonly bindGroupLayout: GPUBindGroupLayout;
-  readonly pipeline: GPUComputePipeline;
-  private candidateSources = new WeakMap<readonly GpuSceneryCandidate[], CandidateSource>();
-  private activeSources = new Set<CandidateSource>();
-  private batches = new Set<GpuSceneryBatch>();
+  private batches=new Set<GpuSceneryBatch>();
+  private streams=new Map<number,StreamPages>();
+  private flags=new Uint32Array(1);
+  private lastBatches?:readonly GpuSceneryBatch[];
+  private pages:GpuSceneryPage[]=[];
+  private constructor(readonly device:GPUDevice,readonly bindGroupLayout:GPUBindGroupLayout,
+    readonly pipeline:GPUComputePipeline,readonly commands:GPUComputePipeline){}
 
-  private constructor(readonly device: GPUDevice, layout: GPUBindGroupLayout, pipeline: GPUComputePipeline) {
-    this.bindGroupLayout = layout; this.pipeline = pipeline;
+  static async create(device:GPUDevice):Promise<GpuSceneryCuller>{
+    const module=device.createShaderModule({label:'Scenery candidate culling',code:gpuSceneryCullShader});
+    const types:GPUBufferBindingType[]=['uniform','read-only-storage','storage','read-only-storage','storage','storage'];
+    const bindGroupLayout=device.createBindGroupLayout({entries:types.map((type,binding)=>({
+      binding,visibility:GPUShaderStage.COMPUTE,buffer:{type}
+    }))});
+    const layout=device.createPipelineLayout({bindGroupLayouts:[bindGroupLayout]});
+    const compile=(entryPoint:string)=>device.createComputePipelineAsync({
+      label:'Scenery '+entryPoint,layout,compute:{module,entryPoint}
+    });
+    const [pipeline,commands]=await Promise.all([compile('cull'),compile('commands')]);
+    return new GpuSceneryCuller(device,bindGroupLayout,pipeline,commands);
   }
-
-  static async create(device: GPUDevice): Promise<GpuSceneryCuller> {
-    const module = device.createShaderModule({ label: 'Scenery candidate culling', code: gpuSceneryCullShader });
-    const pipeline = await device.createComputePipelineAsync({ label: 'Scenery candidate compaction', layout: 'auto', compute: { module, entryPoint: 'cull' } });
-    const layout = pipeline.getBindGroupLayout(0);
-    return new GpuSceneryCuller(device, layout, pipeline);
-  }
-
-  createBatch(candidates: readonly GpuSceneryCandidate[], config: GpuSceneryConfig, reserveFactor = 1.2): GpuSceneryBatch {
-    if (!Number.isFinite(reserveFactor) || reserveFactor < 1) throw new Error('Scenery output reserve factor must be finite and at least 1');
-    const batch = new GpuSceneryBatch(this, candidates, config, reserveFactor);
+  createBatch(candidates:readonly GpuSceneryCandidate[],config:GpuSceneryConfig,reserveFactor=1.2,stream=0){
+    if(!Number.isFinite(reserveFactor)||reserveFactor<1)throw Error('Scenery output reserve factor must be finite and at least 1');
+    const batch=new GpuSceneryBatch(this,candidates,config,reserveFactor,stream);
     this.batches.add(batch);
     return batch;
   }
-
-  /** Resets every indirect count, then dispatches all nonempty batches in one pass. */
-  encode(encoder: GPUCommandEncoder, batches: readonly GpuSceneryBatch[], frameBuffer: GPUBuffer, timestampWrites?: GPUComputePassTimestampWrites): void {
-    for (const batch of batches) batch.resetIndirect(encoder);
-    const hasCandidates = batches.some(batch => batch.candidateCount > 0);
-    if (!hasCandidates && !timestampWrites) return;
-    const pass = encoder.beginComputePass({ label: 'Cull scenery candidates', timestampWrites });
-    if (hasCandidates) {
-      pass.setPipeline(this.pipeline);
-      for (const batch of batches) batch.dispatch(pass, frameBuffer);
+  invalidate(stream:number){
+    const previous=this.streams.get(stream);
+    if(!previous)return;
+    for(const page of previous.pages)page.dispose();
+    this.streams.delete(stream);
+    this.lastBatches=undefined;
+    this.pages=[];
+  }
+  private prepare(batches:readonly GpuSceneryBatch[]){
+    if(this.lastBatches===batches)return;
+    const groups=new Map<number,GpuSceneryBatch[]>();
+    for(const b of batches){
+      if(!this.batches.has(b))throw Error('Cannot encode an unknown or disposed scenery batch');
+      const list=groups.get(b.stream);
+      if(list)list.push(b);else groups.set(b.stream,[b]);
     }
+    for(const stream of this.streams.keys())if(!groups.has(stream))this.invalidate(stream);
+    for(const [stream,list]of groups){
+      const old=this.streams.get(stream);
+      if(old&&old.batches.length===list.length&&list.every((b,i)=>old.batches[i]===b))continue;
+      this.invalidate(stream);
+      const pages:GpuSceneryPage[]=[];
+      try{
+        for(const plan of planSceneryPages(list,this.device.limits))pages.push(new GpuSceneryPage(this,plan));
+      }catch(error){for(const page of pages)page.dispose();throw error;}
+      this.streams.set(stream,{batches:list,pages});
+    }
+    this.pages=[...this.streams.values()].flatMap(stream=>stream.pages);
+    this.lastBatches=batches;
+  }
+  /** One count reset per page, then two dispatches irrespective of how
+   * many meshes use that page. Buildings and landscape rebuild separately. */
+  encode(encoder:GPUCommandEncoder,batches:readonly GpuSceneryBatch[],frame:GPUBuffer,timestampWrites?:GPUComputePassTimestampWrites){
+    if(!batches.length&&!timestampWrites)return;
+    if(batches.length){
+      this.prepare(batches);
+      for(const page of this.pages)encoder.clearBuffer(page.counters);
+    }
+    const pass=encoder.beginComputePass({label:'Cull scenery candidates',timestampWrites});
+    if(batches.length)for(const page of this.pages)page.dispatch(pass,frame);
     pass.end();
   }
-
-  acquireCandidates(candidates: readonly GpuSceneryCandidate[]): CandidateSource {
-    const found = this.candidateSources.get(candidates);
-    if (found) { found.refs++; return found; }
-    const packed = packCandidates(candidates), bytes = Math.max(4, packed.byteLength);
-    this.assertStorageSize(bytes, 4);
-    const buffer = this.device.createBuffer({ label: 'Shared scenery static candidates', size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    if (packed.byteLength) this.device.queue.writeBuffer(buffer, 0, packed.buffer as ArrayBuffer);
-    const source: CandidateSource = { key: candidates, buffer, count: candidates.length, bytes, refs: 1 };
-    this.candidateSources.set(candidates, source); this.activeSources.add(source);
-    return source;
+  setHidden(candidates:readonly GpuSceneryCandidate[],index:number,hidden:boolean){
+    const c=candidates[index];
+    if(!!c.hidden===hidden)return;
+    c.hidden=hidden;
+    this.flags[0]=candidateFlags(c);
+    for(const stream of this.streams.values())for(const page of stream.pages)page.updateFlags(candidates,index,this.flags);
   }
-
-  releaseCandidates(source: CandidateSource): void {
-    if (--source.refs > 0) return;
-    source.buffer.destroy(); this.activeSources.delete(source); this.candidateSources.delete(source.key);
+  unregister(batch:GpuSceneryBatch){this.batches.delete(batch);this.invalidate(batch.stream);}
+  get estimatedBytes(){return this.pages.reduce((bytes,p)=>bytes+p.estimatedBytes,0);}
+  get stats(){
+    let candidates=0,selections=0,draws=0,dispatches=0;
+    for(const {plan}of this.pages){
+      candidates+=plan.candidates;selections+=plan.selections;draws+=plan.draws;
+      dispatches+=plan.candidates?2:1;
+    }
+    return {candidates,selections,draws,dispatches,pages:this.pages.length};
   }
-
-  unregister(batch: GpuSceneryBatch): void { this.batches.delete(batch); }
-
-  get estimatedBytes(): number {
-    let bytes = 0;
-    for (const source of this.activeSources) bytes += source.bytes;
-    for (const batch of this.batches) bytes += batch.estimatedBytes;
-    return bytes;
-  }
-
-  assertStorageSize(inputBytes: number, outputBytes: number): void {
-    const max = Math.min(this.device.limits.maxStorageBufferBindingSize, this.device.limits.maxBufferSize);
-    if (inputBytes > max || outputBytes > max) throw new Error(`Scenery batch exceeds portable GPU buffer limits (${max}); split it into smaller batches`);
-    if (Math.ceil(Math.max(1, inputBytes / GPU_SCENERY_CANDIDATE_BYTES) / WORKGROUP_SIZE) > this.device.limits.maxComputeWorkgroupsPerDimension) throw new Error('Scenery batch exceeds the portable compute dispatch limit; split it into smaller batches');
-  }
-
-  dispose(): void {
-    for (const batch of [...this.batches]) batch.dispose();
+  dispose(){
+    for(const batch of this.batches)batch.dispose();
     this.batches.clear();
-    /* pipelines and layouts are released with the device */
   }
 }
 
@@ -446,6 +490,7 @@ export function gpuSceneryReference(candidates: readonly GpuSceneryCandidate[], 
   const minDistance = config.distanceMin ?? 0, maxDistance = config.distanceMax ?? Infinity;
   for (let index = 0; index < candidates.length; index++) {
     const c = candidates[index], [x, y, z, scale, qx, qy, qz, qw] = c.transform;
+    if(c.hidden)continue;
     const distance = Math.hypot(c.horizontal[0] - frame.camera[0], c.horizontal[1] - frame.camera[2]);
     if (distance < minDistance || distance >= maxDistance) continue;
     if (c.natural && distance > (frame.naturalRange ?? 1000)) continue;

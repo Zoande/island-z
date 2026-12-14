@@ -1,3 +1,5 @@
+import {PlantRoots} from '../client/plant-roots';
+import {SceneEdits} from '../shared/scene-edits';
 import {describe,it,expect} from 'vitest';
 import {IslandRenderer} from '../client/renderer';
 import {gpuSceneryReference,type GpuSceneryCandidate,type GpuSceneryConfig} from '../client/gpu-scenery';
@@ -34,8 +36,8 @@ for(const kind of ['oak','rock','wall-wood'])models.set(kind,[0,1,2].map(level=>
 const meshParts=(kind:string)=>kind==='wall-wood'?[models.get(kind)![0]]:models.get(kind)!;
 function makeRenderer(naturalProps:Prop[]=[],builtProps:Prop[]=[]) {
   const instance=Object.create(IslandRenderer.prototype) as any, culler=new FakeCuller();
-  const scene:any={revision:1,terrainRevision:1,miningRevision:0,edits:new Map(),placed:{values:()=>builtProps.map((value,index)=>({id:`built-${index}`,prop:value}))},groundDistance:()=>-1,terrain:()=>({height:0})};
-  Object.assign(instance,{gpuCuller:culler,gpuNaturalDraws:[],gpuBuiltDraws:[],gpuDraws:[],gpuBatches:[],gpuOrigin:[NaN,0,NaN],gpuNaturalSignature:'',gpuBuiltSignature:'',gpuRebuilds:0,
+  const scene:any={revision:1,terrainRevision:1,miningRevision:0,edits:new SceneEdits(),placed:{values:()=>builtProps.map((value,index)=>({id:`built-${index}`,prop:value}))},groundDistance:()=>-1,terrain:()=>({height:0})};
+  Object.assign(instance,{plantRoots:new PlantRoots(),gpuCuller:culler,gpuNaturalDraws:[],gpuBuiltDraws:[],gpuDraws:[],gpuBatches:[],gpuOrigin:[NaN,0,NaN],gpuNaturalSignature:'',gpuBuiltSignature:'',gpuRebuilds:0,
     buildScene:scene,damaged:new Map(),quality:'medium',propInfoSignature:'900/medium',frontToBack:true,size:[1600,900],
     renderInfo:(p:Prop,settings:QualitySettings,built=false)=>{
       const tree=['oak','birch','palm'].includes(p.kind),rock=p.kind==='rock'||p.kind==='pebble',structure=p.kind==='wall-wood';
@@ -74,6 +76,8 @@ describe('renderer persistent GPU scenery cache',()=>{
     const {instance:renderer,culler,chunk}=makeRenderer([prop('oak',80,60),prop('rock',130,90,2)]);
     const drawn=chunk();invoke(renderer,drawn);
     const uploads=culler.candidateUploads,allocations=culler.outputAllocations,batches=[...renderer.gpuNaturalDraws],candidateLists=batches.map((draw:any)=>draw.batch.candidates),outputs=batches.map((draw:any)=>draw.batch.output);
+    const views=batches.filter(draw=>!draw.shadow);
+    expect(views.map(d=>d.mesh.key).sort()).toEqual(['oak-lod0','oak-lod1','oak-lod2','rock-lod0','rock-lod1','rock-lod2']);
     for(let i=1;i<=1000;i++)invoke(renderer,drawn,'topology:1','removed:none',i%1024,(i*13)%1024);
     expect(culler.candidateUploads).toBe(uploads);expect(culler.outputAllocations).toBe(allocations);
     expect(renderer.gpuNaturalDraws).toHaveLength(batches.length);
@@ -86,8 +90,13 @@ describe('renderer persistent GPU scenery cache',()=>{
     const drawn=chunk();invoke(renderer,drawn);let naturalRebuilds=renderer.gpuRebuilds;
     const originalNatural=renderer.gpuNaturalDraws[0].batch,originalBuilt=renderer.gpuBuiltDraws[0].batch;
 
-    scene.terrainRevision++;invoke(renderer,drawn);expect(renderer.gpuRebuilds).toBe(naturalRebuilds+1);expect(renderer.gpuNaturalDraws[0].batch).toBe(originalNatural);expect(renderer.gpuBuiltDraws[0].batch).toBe(originalBuilt);naturalRebuilds++;
-    scene.edits.set(naturalId(oak),{removed:true});invoke(renderer,drawn,'topology:1','removed:oak');
+    const uploads=culler.candidateUploads;
+    scene.terrainRevision++;scene.miningRevision++;scene.revision++;invoke(renderer,drawn);
+    expect(renderer.gpuRebuilds).toBe(naturalRebuilds);
+    expect(culler.candidateUploads).toBe(uploads);
+    expect(renderer.gpuNaturalDraws[0].batch).toBe(originalNatural);
+    expect(renderer.gpuBuiltDraws[0].batch).toBe(originalBuilt);
+    scene.edits.set(naturalId(oak),{id:naturalId(oak),prop:oak,removed:true,volume:{bricks:{}}});invoke(renderer,drawn,'topology:1','removed:oak');
     expect(renderer.gpuRebuilds).toBe(naturalRebuilds+2);expect(renderer.gpuNaturalDraws.some((draw:any)=>draw.mesh.key.startsWith('oak-'))).toBe(false);expect(renderer.gpuBuiltDraws[0].batch).toBe(originalBuilt);naturalRebuilds+=2;
 
     const afterRemovalNatural=renderer.gpuNaturalDraws[0].batch;
@@ -106,7 +115,7 @@ describe('renderer persistent GPU scenery cache',()=>{
     const drawn=chunk();invoke(renderer,drawn);
     const initial=renderer.gpuNaturalDraws.filter((draw:any)=>draw.mesh.key==='rock-lod0'&&!draw.shadow&&draw.bin===0);
     expect(initial).toHaveLength(2);expect(new Set(initial.map((draw:any)=>draw.batch)).size).toBe(2);
-    scene.terrainRevision++;invoke(renderer,drawn);
+    invoke(renderer,drawn,'topology:2');
     const rebuilt=renderer.gpuNaturalDraws.filter((draw:any)=>draw.mesh.key==='rock-lod0'&&!draw.shadow&&draw.bin===0);
     expect(rebuilt).toHaveLength(2);expect(new Set(rebuilt.map((draw:any)=>draw.batch)).size).toBe(2);
     expect(rebuilt.map((draw:any)=>draw.batch.candidates[0].transform[0]).sort((a:number,b:number)=>a-b)).toEqual([rock.x,pebble.x]);

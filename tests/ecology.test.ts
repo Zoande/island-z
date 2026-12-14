@@ -40,3 +40,22 @@ describe('ecology', () => {
     }
   });
 });
+
+it('seeds all 30 tree models as ordinary editable candidates across the island',()=>{
+  const models=new Set<string>();
+  for(let iz=-46;iz<=46;iz++)for(let ix=-46;ix<=46;ix++){
+    const cx=Math.floor(ix*world.config.islandSizeMeters/(110*11));
+    const cz=Math.floor(iz*world.config.islandSizeMeters/(110*11));
+    const tree=world.treeCandidate(cx,cz);
+    if(!tree)continue;
+    expect(Math.floor(tree.x/11)).toBe(cx);expect(Math.floor(tree.z/11)).toBe(cz);
+    models.add(tree.kind+'/'+tree.variant);
+  }
+  expect(models.size).toBe(30);
+  const [x,z]=world.landing();
+  expect(world.region(x,z)).toBe('Split Rock Cove');
+  const grove=world.treeProps(x-45,z-45,90);
+  expect(grove.map(p=>p.kind)).toEqual(expect.arrayContaining(['pine','aspen','birch','cedar']));
+  expect(grove.some(p=>Math.abs(p.x-x)<5&&p.z>=z-29&&p.z<=z+4)).toBe(false);
+  for(const p of grove)expect(world.treeCandidate(Math.floor(p.x/11),Math.floor(p.z/11))).toEqual(p);
+},15000);

@@ -1,27 +1,292 @@
-import {chromium} from 'playwright';
-import {spawn} from 'node:child_process';
+import {chromium,type Browser,type Page} from 'playwright';
+import {createServer} from 'vite';
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
-import {resolve,join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import type {AddressInfo} from 'node:net';
-import {createWorldServer} from '../server/app';
+import type {Duplex} from 'node:stream';
 import {WebSocket} from 'ws';
-import {decodeMessage,encodeMessage,PROTOCOL_VERSION} from '../shared/network';
-mkdirSync('artifacts',{recursive:true});const prefix=resolve('artifacts/multiplayer-'),directory=mkdtempSync(prefix),origin='http://127.0.0.1:4117';
-const server=createWorldServer({seed:'multiplayer-check',islandSizeMeters:1024},{saveDirectory:directory,origins:[origin]});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const api=`http://127.0.0.1:${(server.address()as AddressInfo).port}`;let delayedBaselineCount=0;server.prependListener('request',(req,res)=>{if(req.url?.startsWith('/api/builds?')&&delayedBaselineCount++===0){const end=res.end.bind(res);(res as any).end=(...args:any[])=>{setTimeout(()=>end(...args),1200);return res;};}});
-const vite=spawn(process.execPath,['node_modules/vite/bin/vite.js','--host','127.0.0.1','--port','4117','--strictPort'],{env:{...process.env,VITE_API_URL:api},stdio:'pipe'});let output='';vite.stdout.on('data',b=>output+=b);vite.stderr.on('data',b=>output+=b);
-let browser:Awaited<ReturnType<typeof chromium.launch>>|undefined,peer:WebSocket|undefined;const errors:string[]=[],peerEvents:any[]=[],report:any={clients:2,renderedClients:1,protocolClients:1,liveMultiplayerTested:false};
+import {createWorldServer} from '../server/app';
+import {BuildStore} from '../server/build-store';
+import {WorldJournal} from '../server/journal';
+import {decodeMessage,encodeMessage,PROTOCOL_VERSION,packLook} from '../shared/network';
+import {addItems,emptyInventory} from '../shared/inventory';
+import {buildCell} from '../shared/object-registry';
+import {replayGround} from '../shared/terrain-stroke';
+
+const config={seed:'multiplayer-check',islandSizeMeters:1024};
+const identity='browser-single-test-00001',partner='browser-second-test-00002';
+const strict=!process.argv.includes('--trust');
+const output=strict?'artifacts/multiplayer':'artifacts/multiplayer-trust';
+mkdirSync('artifacts',{recursive:true});
+const directory=mkdtempSync(join(tmpdir(),'island-playtest-'));
+const store=new BuildStore(config);
+const server=createWorldServer(config,{saveDirectory:directory,antiCheatEnabled:strict});
+let browser:Browser|undefined,frontend:Awaited<ReturnType<typeof createServer>>|undefined;
+let page:Page|undefined,peer:WebSocket|undefined;
+const errors:string[]=[],peerEvents:any[]=[];
+const report:any={clients:2,renderedClients:1,protocolClients:1,strict,liveMultiplayerTested:false};
+const stage=(name:string)=>{report.stage=name;console.log(name);};
+const separation=(a:number[],b:number[])=>Math.hypot(a[0]-b[0],a[2]-b[2]);
+const waitPeer=async(type:string,predicate:(m:any)=>boolean=()=>true)=>{
+  const deadline=Date.now()+25_000;
+  do{
+    const event=peerEvents.find(m=>m.type===type&&predicate(m));
+    if(event)return event;
+    await new Promise(r=>setTimeout(r,25));
+  }while(Date.now()<deadline);
+  throw Error('Protocol peer missed '+type);
+};
+
 try{
- for(let i=0;i<200;i++){try{if((await fetch(origin)).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));if(i===199)throw new Error('Vite failed: '+output);}
- try{browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist']});}catch{browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist']});}const page=await browser.newPage({viewport:{width:1280,height:720}});page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>d.accept('Explorer'));await page.addInitScript(()=>localStorage.setItem('island-z-player-v1',JSON.stringify({id:'browser-single-test-00001',nickname:'Explorer'})));
- await page.goto(origin);const ready=async()=>page.waitForFunction(()=>{const a=(window as any).__island;if(a?.failed)throw new Error(document.getElementById('message')!.textContent!);return a?.multiplayer.connected&&a.player.ready&&a.building.connection==='Connected';},{},{timeout:120000});await ready();
- peer=new WebSocket(api.replace(/^http/,'ws')+'/api/events',{headers:{Origin:origin}});peer.on('message',data=>{try{peerEvents.push(decodeMessage(new Uint8Array(data as Buffer)));}catch(e){errors.push(`protocol peer: ${String(e)}`);}});await new Promise<void>((r,j)=>{peer!.once('open',r);peer!.once('error',j);});const waitPeer=async(type:string,predicate:(m:any)=>boolean=()=>true)=>{for(let i=0;i<1500;i++){const m=peerEvents.find(m=>m.type===type&&predicate(m));if(m)return m;await new Promise(r=>setTimeout(r,10));}throw new Error(`Protocol peer missed ${type}`);};await waitPeer('hello');peer.send(encodeMessage({type:'join',version:PROTOCOL_VERSION,identity:'browser-second-test-00002',nickname:'Partner'}));const peerWelcome=await waitPeer('welcome');const peerCell=`${Math.floor(peerWelcome.state.feet[0]/512)}:${Math.floor(peerWelcome.state.feet[2]/512)}`;peer.send(encodeMessage({type:'subscribe',cells:[peerCell],generation:1}));await waitPeer('subscribed');
- const initialRoster=await waitPeer('players',m=>m.players.some((p:any)=>p.id==='browser-single-test-00001'));await page.waitForFunction(()=>{const a=(window as any).__island;return !!a?.multiplayer?.remoteTimeline?.previous?.players?.some((p:any)=>p.id==='browser-second-test-00002');},{},{timeout:30000}).catch(async e=>{report.remoteDebug=await page.evaluate(()=>{const a=(window as any).__island;return {remote:a?.renderer?.remotePlayers,frames:a?.multiplayer?.remoteTimeline?.previous?.players,identity:a?.multiplayer?.identity};});throw e;});const startFeet=peerWelcome.state.feet;peer.send(encodeMessage({type:'inputs',steps:Array.from({length:24},(_,i)=>({seq:i+1,input:{x:0,z:1,sprint:false,jump:false}}))}));peer.send(encodeMessage({type:'inputs',steps:Array.from({length:24},(_,i)=>({seq:i+25,input:{x:0,z:1,sprint:false,jump:false}}))}));const moved=await waitPeer('players',m=>m.players.some((p:any)=>p.id==='browser-second-test-00002'&&Math.hypot(p.state.feet[0]-startFeet[0],p.state.feet[2]-startFeet[2])>.2));const peerState=moved.players.find((p:any)=>p.id==='browser-second-test-00002');await page.waitForFunction((p:any)=>{const a=(window as any).__island,q=a?.renderer?.remotePlayers.find((v:any)=>v.id==='browser-second-test-00002');return !!q&&Math.hypot(q.feet[0]-p.state.feet[0],q.feet[2]-p.state.feet[2])<1.5;},peerState,{timeout:30000});report.liveMultiplayerTested=true;report.graphicsStatus=await page.evaluate(()=>({rendererErrors:(window as any).__island.renderer.errors,overlay:document.getElementById('message')?.textContent}));report.protocolPeerMovement={startFeet,afterFeet:peerState.state.feet,peerSawBrowser:initialRoster.players.some((p:any)=>p.id==='browser-single-test-00001')};
- const before=await page.evaluate(()=>[...(window as any).__island.player.feet]);await page.locator('#world').click({position:{x:100,y:100}});await page.keyboard.press('9');await page.keyboard.down('w');await page.waitForTimeout(1000);await page.keyboard.up('w');await page.waitForTimeout(400);const after=await page.evaluate(()=>[...(window as any).__island.player.feet]);if(Math.hypot(after[0]-before[0],after[2]-before[2])<.2)throw new Error('Authoritative movement did not progress');report.movement={before,after};
- const authoritativeBeforeDisconnect=[...peerEvents].reverse().find(m=>m.type==='players')?.players.find((p:any)=>p.id==='browser-single-test-00001')?.state.feet;if(!authoritativeBeforeDisconnect)throw new Error('Could not capture authoritative state before disconnect');await page.context().setOffline(true);await page.waitForFunction(()=>!(window as any).__island.multiplayer.connected,{},{timeout:10000});await page.keyboard.down('w');await page.waitForTimeout(700);const offlineMoved=await page.evaluate(()=>[...(window as any).__island.player.feet]);if(Math.hypot(offlineMoved[0]-after[0],offlineMoved[2]-after[2])<.1)throw new Error('Local prediction did not continue during disconnect');await page.waitForTimeout(1500);const graceExpired=await page.evaluate(()=>[...(window as any).__island.player.feet]);await page.waitForTimeout(300);const stillFrozen=await page.evaluate(()=>[...(window as any).__island.player.feet]);if(Math.hypot(stillFrozen[0]-graceExpired[0],stillFrozen[2]-graceExpired[2])>.02)throw new Error('Local prediction continued beyond disconnect grace');await page.keyboard.up('w');await page.context().setOffline(false);await page.waitForFunction(()=>{const a=(window as any).__island;return a.multiplayer.connected&&a.building.connection==='Connected';},{},{timeout:30000});const reconciled=await page.evaluate(()=>[...(window as any).__island.player.feet]);if(Math.hypot(reconciled[0]-authoritativeBeforeDisconnect[0],reconciled[2]-authoritativeBeforeDisconnect[2])>1.5)throw new Error('Reconnect did not restore authoritative server state');report.reconnect={authoritativeBeforeDisconnect,offlineMoved,graceExpired,reconciled};
- const previousBuildIds=await page.evaluate(()=>[...(window as any).__island.building.scene.placed.values()].map((s:any)=>s.id));const valid=await page.evaluate(()=>{const a=(window as any).__island,b=a.building;b.select(2);for(const pitch of [-.5,-.65,-.8])for(let i=0;i<16;i++){a.camera.yaw=i*Math.PI/8;a.camera.pitch=pitch;b.update(0);if(b.preview?.valid){b.place();return true;}}return false;});if(!valid)throw new Error('No valid local wall placement');await page.waitForFunction(()=>{const b=(window as any).__island.building;return b.pending.size===0&&b.scene.placed.size>0;},{},{timeout:30000});const browserObjectIds=await page.evaluate((ids:string[])=>[...(window as any).__island.building.scene.placed.values()].map((s:any)=>s.id).filter((id:string)=>!ids.includes(id)),previousBuildIds);if(!browserObjectIds.length)throw new Error('Browser placement did not add a new build');const peerBuild=await waitPeer('world',m=>(m.objects??[]).some((o:any)=>browserObjectIds.includes(o.id)));const peerObjectIds=peerBuild.objects.map((o:any)=>o.id);if(!browserObjectIds.every((id:string)=>peerObjectIds.includes(id)))throw new Error('Protocol peer did not receive the browser build');
- report.build=await page.evaluate(()=>{const a=(window as any).__island;return {objects:a.building.scene.placed.values().map((s:any)=>s.object),metrics:a.multiplayer.metrics};});
- await page.evaluate(async()=>{const a=(window as any).__island,b=a.building,w=b.scene.placed.values()[0].object,p=a.camera.position,dx=w.position[0]-p[0],dy=w.position[1]+1.2-p[1],dz=w.position[2]-p[2];a.camera.yaw=Math.atan2(dx,-dz);a.camera.pitch=Math.atan2(dy,Math.hypot(dx,dz));b.select(8);await b.destruction.stroke();});
- await page.waitForFunction(()=>{const d=(window as any).__island.building.destruction;return d.pending.size===0&&[...d.authoritative.values()].some((r:any)=>r.revision>0);},{},{timeout:30000});await page.waitForFunction(()=>{const d=(window as any).__island.building.destruction;return !d.workerBusy&&[...d.authoritative.values()].every((r:any)=>r.removed||d.generated.get(r.id)===r.revision);},{},{timeout:30000});const browserCut=await page.evaluate(()=>[...(window as any).__island.building.destruction.authoritative.values()].filter((r:any)=>r.revision>0).map((r:any)=>({id:r.id,revision:r.revision,bricks:Object.entries(r.volume.bricks).map(([k,v]:any)=>[k,Array.from(v as Int16Array)])})));const peerWorld=await waitPeer('world',m=>(m.patch?.solids??[]).some((r:any)=>r.revision>0));const peerRecords=peerWorld.patch.solids.filter((r:any)=>r.revision>0).map((r:any)=>({id:r.id,revision:r.revision,bricks:Object.entries(r.volume.bricks).map(([k,v]:any)=>[k,Array.from(v as Int16Array)])}));const digest=(v:any)=>JSON.stringify(v.map((r:any)=>({id:r.id,revision:r.revision,bricks:r.bricks})).sort((a:any,b:any)=>a.id.localeCompare(b.id)));if(digest(browserCut)!==digest(peerRecords))throw new Error('Browser and protocol peer destruction records differ');report.cut={records:browserCut.map((r:any)=>({id:r.id,revision:r.revision,brickCount:r.bricks.length})),peerRecords:peerRecords.map((r:any)=>({id:r.id,revision:r.revision,brickCount:r.bricks.length})),performance:await page.evaluate(()=>((window as any).__island.building.destruction.performanceReport()))};
- await page.screenshot({path:'artifacts/multiplayer.png'});await page.keyboard.press('Escape');await page.reload();await ready();await page.waitForFunction(()=>[...(window as any).__island.building.destruction.authoritative.values()].some((r:any)=>r.revision>0),{},{timeout:30000});report.reload=await page.evaluate(()=>{const a=(window as any).__island;return {feet:[...a.player.feet],objects:a.building.scene.placed.size,oxygen:a.player.oxygen,stamina:a.player.stamina};});const gpuErrors=await page.evaluate(()=>(window as any).__island.renderer.errors);if(gpuErrors.length)throw new Error(gpuErrors.join('\n'));if(errors.length)throw new Error(errors.join('\n'));report.server=await(await fetch(api+'/api/performance',{headers:{Origin:origin}})).json();report.delayedBaselineMs=1200;report.delayedBaselineObserved=delayedBaselineCount>0;report.passed=true;
-}finally{report.errors=errors;writeFileSync('artifacts/multiplayer-validation.json',JSON.stringify(report,null,2));peer?.close();await browser?.close();vite.kill();server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));if(!directory.startsWith(prefix))throw new Error('Unexpected test save path');rmSync(directory,{recursive:true,force:true});}
+  stage('Prepare disposable inventory and delayed region load');
+  const journal=new WorldJournal(directory,store.worldKey);
+  let pack=emptyInventory();
+  for(const item of ['shovel','hammer','wall-wood','bench','sea-chest'])pack=addItems(pack,item,1)!;
+  await journal.loadWorld();await journal.append({kind:'inventory',inventory:{id:identity,state:pack}});await journal.close();
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const api='http://127.0.0.1:'+(server.address()as AddressInfo).port;
+  let loads=0;
+  server.prependListener('request',(req,res)=>{
+    if(req.url?.startsWith('/api/builds?')&&loads++===0){
+      const end=res.end.bind(res);
+      (res as any).end=(...args:any[])=>{setTimeout(()=>end(...args),1200);return res;};
+    }
+  });
+  // Only the rendered client traverses this proxy. Hold its replacement
+  // connections closed during the outage. The observer remains online.
+  const sockets=new Set<Duplex>();
+  let outage=false;
+  frontend=await createServer({configFile:false,server:{hmr:false,watch:null,port:0,host:'127.0.0.1',
+    proxy:{'/api':{target:api,ws:true}}},logLevel:'error'});
+  frontend.httpServer!.on('upgrade',(req,socket)=>{
+    if(req.url!=='/api/events')return;
+    if(outage){socket.destroy();return;}
+    sockets.add(socket);socket.once('close',()=>sockets.delete(socket));
+  });
+  await frontend.listen();
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH??'/usr/bin/chromium',
+    args:['--enable-unsafe-webgpu','--ignore-gpu-blocklist','--disable-gpu-watchdog','--disable-dev-shm-usage']});
+  const p=page=await browser.newPage({viewport:{width:1000,height:630}});
+  p.on('pageerror',e=>errors.push(e.message));p.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
+  await p.addInitScript('window.__name = fn => fn');
+  await p.addInitScript(id=>localStorage.setItem('island-z-player-v1',JSON.stringify({id,nickname:'Explorer'})),identity);
+  const ready=async()=>{
+    await p.waitForFunction(()=>{
+      const a=(window as any).__island;
+      if(a?.failed)throw Error(document.getElementById('message')!.textContent!);
+      return a?.multiplayer.connected&&a.player.ready&&a.building.connection==='Connected';
+    },null,{timeout:160000});
+    await p.evaluate(()=>{(window as any).__island.renderer.quality='low';});
+  };
+  await p.goto(frontend.resolvedUrls!.local[0]);
+  await ready();
+  if(!loads)throw Error('Missing delayed baseline');
+  report.delayedBaselineMs=1200;
+  stage('Exchange remote motion and view angles');
+  peer=new WebSocket(api.replace(/^http/,'ws')+'/api/events');
+  peer.on('message',data=>{
+    const bytes=new Uint8Array(data as Buffer),m=decodeMessage(bytes);
+    peerEvents.push({...m,bytes:bytes.length});
+    if(m.type==='error')errors.push(m.error);
+  });
+  await waitPeer('hello');
+  peer.send(encodeMessage({type:'join',version:PROTOCOL_VERSION,identity:partner,nickname:'Partner'}));
+  const {state:initial}=await waitPeer('welcome');
+  const [x,,z]=initial.feet;
+  const cells=[-512,0,512].flatMap(u=>[-512,0,512].map(v=>buildCell(x+u,z+v)));
+  peer.send(encodeMessage({type:'subscribe',cells,generation:1}));await waitPeer('subscribed');
+  await waitPeer('players',m=>m.players.some((v:any)=>v.id===identity));
+  const steps=Array.from({length:24},(_,i)=>({seq:i+1,input:{x:0,z:1,sprint:false,jump:false}}));
+  const state={...initial,feet:[x,initial.feet[1],z+.8]};
+  peer.send(encodeMessage({type:'inputs',look:packLook(.66,.32),steps,...(strict?{}:{state,stateSeq:24})}));
+  const moved=await waitPeer('players',m=>m.players.some((v:any)=>v.id===partner&&v.ack===24&&separation(v.state.feet,initial.feet)>.16));
+  const peerFeet=moved.players.find((v:any)=>v.id===partner).state.feet;
+  await p.waitForFunction(({partner,peerFeet})=>{
+    const q=(window as any).__island.renderer.remotePlayers.find((v:any)=>v.id===partner);
+    return q&&Math.abs(q.yaw-.66)<.01&&Math.hypot(q.feet[0]-peerFeet[0],q.feet[2]-peerFeet[2])<1.5;
+  },{partner,peerFeet});
+  report.liveMultiplayerTested=true;report.protocolPeerMovement={startFeet:initial.feet,afterFeet:peerFeet};
+  const feet=()=>p.evaluate(()=>[...(window as any).__island.player.feet] as number[]);
+  const before=await feet();
+  await p.locator('#world').click({position:{x:90,y:120}});
+  await p.waitForFunction(()=>document.pointerLockElement===document.querySelector('#world'));
+  await p.keyboard.down('w');await p.waitForTimeout(600);await p.keyboard.up('w');await p.waitForTimeout(420);
+  const after=await feet();
+  if(separation(before,after)<.2)throw Error('Authoritative movement did not progress');
+  report.movement={before,after};
+
+  stage('Disconnect one client and verify prediction, grace limit and convergence');
+  if(!sockets.size)throw Error('Missing browser socket');
+  outage=true;for(const socket of sockets)socket.destroy();
+  await p.waitForFunction(()=>!(window as any).__island.multiplayer.connected);
+  await p.keyboard.down('a');await p.waitForTimeout(760);
+  const offline=await feet();
+  if(separation(offline,after)<.1)throw Error('Local prediction did not advance');
+  // A turn keeps the two legs distinguishable even if frame pacing
+  // shifts the first key release by a few hundred milliseconds.
+  await p.keyboard.up('a');await p.waitForTimeout(810);
+  await p.keyboard.down('w');await p.waitForTimeout(740);
+  const stopped=await feet();
+  await p.waitForTimeout(340);
+  if(separation(stopped,await feet())>.025)throw Error('Prediction did not stop at grace limit');
+  await p.keyboard.up('w');outage=false;
+  await ready();await p.waitForTimeout(500);
+  const reconciled=await feet();
+  const serverFeet=peerEvents.filter(m=>m.type==='players').at(-1).players.find((v:any)=>v.id===identity)?.state.feet;
+  const {resumeReason,resumeInputCount}=await p.evaluate(()=>(window as any).__island.multiplayer.metrics);
+  report.reconnect={offline,stopped,reconciled,serverFeet,resumeReason,resumeInputCount};
+  if(strict&&(resumeReason!=='accepted'||!resumeInputCount))throw Error('Server rejected offline inputs: '+resumeReason);
+  if(!serverFeet||separation(reconciled,serverFeet)>.7)throw Error('Reconnected client did not converge');
+  if(strict&&separation(reconciled,after)<.16)throw Error('Server did not replay offline inputs');
+  if(!strict&&separation(reconciled,after)>1.5)throw Error('Trusted position did not restore');
+
+  const place=async(item:string,slot:number)=>{
+    const placed=await p.evaluate(({item,slot})=>{
+      const a=(window as any).__island,b=a.building;
+      b.select(slot);
+      if(b.definitionId!==item)throw Error('Missing fixture item '+item);
+      const old=new Set(b.pending.keys()),reasons=new Set();
+      for(const pitch of [-.79,-.935,-.71,-1.07,-.63,-.52])for(let i=0;i<32;i++){
+        a.camera.yaw=i*Math.PI/16;a.camera.pitch=pitch;b.update(0);
+        if(!b.preview?.valid){reasons.add(b.preview?.reason);continue;}
+        const center=b.preview.object.position;
+        if(item==='bench'&&(b.preview.object.normal[1]<.93||Math.abs(center[1]-a.player.feet[1])>.63))continue;
+        const d=Math.hypot(center[0]-a.camera.position[0],center[2]-a.camera.position[2]);
+        if(d>2.65||d<1.17)continue;
+        b.place();
+        return [...b.pending.keys()].find(id=>!old.has(id));
+      }
+      throw Error('Could not place '+item+' · '+[...reasons].join(', '));
+    },{item,slot});
+    if(!placed)throw Error('No valid local placement for '+item);
+    const world=await waitPeer('world',m=>m.objects?.some((o:any)=>o.id===placed));
+    await p.waitForFunction(id=>{
+      const b=(window as any).__island.building;
+      return !b.pending.size&&b.scene.placed.get(id)?.object;
+    },placed);
+    return world.objects.find((o:any)=>o.id===placed);
+  };
+  const face=async(id:string,height:number,slot:number)=>{
+    await p.evaluate(({id,height,slot})=>{
+      const {building:b,camera:c}=(window as any).__island;
+      const [x,y,z]=b.scene.placed.get(id).object.position;
+      const [ax,ay,az]=c.position,dx=x-ax,dz=z-az;
+      c.yaw=Math.atan2(dx,-dz);c.pitch=Math.atan2(y+height-ay,Math.hypot(dx,dz));
+      b.select(slot);b.update(0);
+      if(b.scene.raycast([...c.position],c.forward,4)?.solid?.id!==id)throw Error('Placed object obstructed');
+    },{id,height,slot});
+  };
+  stage('Place a shared bench, sit and stand through the game controls');
+  const bench=await place('bench',3);
+  await face(bench.id,.465,8);
+  await p.keyboard.press('f');
+  await p.waitForFunction(()=>(window as any).__island.camera.rest?.kind==='sit');
+  await waitPeer('players',m=>m.players.some((v:any)=>v.id===identity&&v.rest?.kind==='sit'));
+  await p.keyboard.press('f');
+  await p.waitForFunction(()=>{const c=(window as any).__island.camera;return !c.rest&&!c.settling;});
+  report.bench=bench.id;
+  stage('Build and carve a wall, then compare the authoritative voxels');
+  const wall=await place('wall-wood',2);
+  report.client=await p.evaluate(()=>{
+    const {renderer:r,stream:s}=(window as any).__island;
+    return {software:!!r.software,workers:s.workers.length,cores:navigator.hardwareConcurrency,loading:s.loading};
+  });
+  report.build={wall,metrics:await p.evaluate(()=>(window as any).__island.multiplayer.metrics)};
+  const waitEdited=(id:string)=>p.waitForFunction(id=>{
+    const d=(window as any).__island.building.destruction,r=d.authoritative.get(id);
+    return r?.revision>0&&!d.pending.size&&!d.workerBusy&&(r.removed||d.generated.get(id)===r.revision);
+  },id,{timeout:45000});
+  const readBricks=()=>p.evaluate(id=>{
+    const r=(window as any).__island.building.destruction.authoritative.get(id);
+    return Object.entries(r.volume.bricks).map(([k,v])=>[k,Array.from(v as Int16Array)]).sort();
+  },wall.id);
+  let expected:unknown,revision=0;
+  for(const height of [1.2,1.68]){
+    if(revision){
+      await p.waitForTimeout(500);
+      const base=await p.evaluate(id=>{
+        const {building,renderer}=(window as any).__island;
+        return renderer.solidPatchBase(building.destruction.authoritative.get(id));
+      },wall.id);
+      if(base!==revision)throw Error('Confirmed wall unavailable for a local second strike');
+    }
+    await face(wall.id,height,1);
+    await p.evaluate(async()=>{await (window as any).__island.building.destruction.stroke();});
+    const wallEvent=await waitPeer('world',m=>m.patch?.solids?.some((r:any)=>r.id===wall.id&&r.revision>revision));
+    const canonical=wallEvent.patch.solids.find((r:any)=>r.id===wall.id);
+    await waitEdited(wall.id);
+    const bricks=await readBricks();
+    expected=Object.entries(canonical.volume.bricks).map(([k,v])=>[k,Array.from(v as Int16Array)]).sort();
+    if(!bricks.length||JSON.stringify(bricks)!==JSON.stringify(expected))throw Error('Browser and peer wall volumes differ');
+    revision=canonical.revision;
+    report.cut={id:wall.id,revision,brickCount:bricks.length};
+  }
+
+  stage('Excavate across cell boundaries and compare every soil sample');
+  await p.waitForTimeout(500);
+  await p.evaluate(async()=>{
+    const a=(window as any).__island,b=a.building,c=a.camera;b.select(0);
+    for(let i=0;i<24;i++){
+      c.yaw=i*Math.PI/12;c.pitch=-.936;
+      const hit=b.scene.raycast([...c.position],c.forward,4,false,true);
+      if(hit?.solid?.prop.kind!=='terrain')continue;
+      b.update(0);await b.destruction.stroke();return;
+    }
+    throw Error('Could not find a patch of open terrain');
+  });
+  const dig=await waitPeer('world',m=>!!m.excavation);
+  const cellsDug=replayGround(dig.excavation,xyz=>store.scene.terrainRecord(xyz));
+  if(!cellsDug?.length)throw Error('Peer could not replay the ground stroke');
+  const soil=(array:any[])=>array.map(r=>[r.id,r.revision,Array.from(r.volume.soil as Int16Array)]).sort();
+  const readSoil=()=>p.evaluate(()=>[...(window as any).__island.building.destruction.authoritative.values()]
+    .filter((r:any)=>r.prop.kind==='terrain'&&r.revision).map((r:any)=>[r.id,r.revision,Array.from(r.volume.soil as Int16Array)]).sort());
+  const checkSoil=async()=>{
+    await p.waitForFunction(ids=>{
+      const d=(window as any).__island.building.destruction;
+      return !d.pending.size&&ids.every(id=>d.authoritative.get(id)?.revision>0);
+    },cellsDug.map(r=>r.id));
+    if(JSON.stringify(await readSoil())!==JSON.stringify(soil(cellsDug)))throw Error('Browser and peer soil samples differ');
+  };
+  await checkSoil();
+  if(dig.bytes>2048)throw Error('Single shovel stroke exceeded the event budget');
+  report.ground={cells:cellsDug.length,bytes:dig.bytes};
+  // Inspect the frame after staging. Software adapters can spend several
+  // seconds on a frame and an acknowledged cut may outlive its preview.
+  await p.waitForFunction(()=>{
+    const {renderer:r,building:b}=(window as any).__island;
+    const d=b.destruction;
+    return !r.editObservers.length&&!d.tasks.size&&!d.workerBusy;
+  },null,{timeout:60000});
+  report.performance=await p.evaluate(()=>(window as any).__island.building.destruction.performanceReport());
+  await p.screenshot({path:output+'.png',timeout:60000});
+  stage('Reload and verify the persisted excavation, wall and bench');
+  await p.keyboard.press('Escape');
+  await p.reload();await ready();await waitEdited(wall.id);await checkSoil();
+  if(JSON.stringify(await readBricks())!==JSON.stringify(expected))throw Error('Reload changed wall geometry');
+  report.reload=await p.evaluate(benchId=>{
+    const a=(window as any).__island;
+    return {feet:[...a.player.feet],bench:!!a.building.scene.placed.get(benchId),
+      oxygen:a.player.oxygen,stamina:a.player.stamina,gpuErrors:a.renderer.errors};
+  },bench.id);
+  if(!report.reload.bench||report.reload.gpuErrors?.length||errors.length)throw Error('Reload or renderer failed');
+  report.server=await(await fetch(api+'/api/performance')).json();
+  report.passed=true;
+}catch(error){
+  if(page&&!page.isClosed())report.debug=await page.evaluate(()=>{
+    const a=(window as any).__island,b=a?.building;
+    return {failed:a?.failed,overlay:document.getElementById('message')?.textContent,
+      status:b?.connection,notice:b?.notice,feet:a&&[...a.player.feet],network:a?.multiplayer.metrics,
+      controls:document.getElementById('build-controls')?.textContent,gpu:a?.renderer.errors,
+      frames:b?.destruction.debugReport()};
+  }).catch(()=>null);
+  report.error=String(error);
+  throw error;
+}finally{
+  report.errors=errors;
+  writeFileSync(output+'-validation.json',JSON.stringify(report,null,2));
+  peer?.terminate();await browser?.close();await frontend?.close();
+  server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
+  rmSync(directory,{recursive:true,force:true});
+}
 console.log(JSON.stringify(report,null,2));

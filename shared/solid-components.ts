@@ -1,35 +1,128 @@
-import {SparseVolume,primitiveBounds,primitiveDistance,VOXEL_SIZE,type SolidSource,type VolumeState} from './volume';
+import {VOXEL_SIZE,type SolidSource,type VolumeState} from './volume';
+import {solidRuns} from './solid-runs';
 import type {Point3} from './rocks';
+
 export interface SolidComponent {mask:Record<string,number[]>;points:Point3[];bounds:[Point3,Point3];count:number}
-/** Connectivity is a solid-material query, independent of placement ancestry.
- * Structures use native samples; broad natural solids use a 5cm support grid. */
+type Brick={samples?:Int16Array;bits?:number[]};
+type Piece={part:SolidComponent;bricks:Map<number,number[]>;seen:number;next:number;low:number};
+
+/** Native six-neighbour connectivity. One node is a whole contiguous row of
+ * solid material. Intersections with adjacent rows are exactly the same edges
+ * as a voxel flood. Even a single remaining sample can carry the load. */
 export function solidComponents(source:SolidSource,state:VolumeState,step=VOXEL_SIZE):SolidComponent[]{
-  const ratio=Math.round(step/VOXEL_SIZE),lo=source.bounds[0].map(v=>Math.floor(v/step)),hi=source.bounds[1].map(v=>Math.ceil(v/step)),nx=hi[0]-lo[0]+1,ny=hi[1]-lo[1]+1,plane=nx*ny;
-  // Numeric sparse keys avoid millions of temporary strings and Point3 arrays.
-  // This is sparse even for a wide, branching tree: no bounding-box voxel array.
-  const occupied=new Set<number>();
-  for(const primitive of source.primitives){const [a,b]=primitiveBounds(primitive),start=a.map(v=>Math.floor(v/step)),end=b.map(v=>Math.ceil(v/step));
-    for(let z=start[2];z<=end[2];z++)for(let y=start[1];y<=end[1];y++)for(let x=start[0];x<=end[0];x++){
-      const key=(z-lo[2])*plane+(y-lo[1])*nx+x-lo[0];if(occupied.has(key))continue;
-      const p:Point3=[x*step,y*step,z*step],d=primitiveDistance(p,primitive);if(Math.round(d/.0001)*.0001>=-.001)continue;
-      const sx=x*ratio,sy=y*ratio,sz=z*ratio,bx=Math.floor(sx/8),by=Math.floor(sy/8),bz=Math.floor(sz/8),brick=`${bx}:${by}:${bz}`,index=(sz-bz*8)*64+(sy-by*8)*8+sx-bx*8;
-      if(state.mask&&!(state.mask[brick]?.[index>>>5]&(1<<(index&31))))continue;
-      if(state.bricks[brick]&&state.bricks[brick][index]*.0001>=-.001)continue;
-      if(state.clips?.some(c=>Math.round((p[0]*c.normal[0]+p[1]*c.normal[1]+p[2]*c.normal[2]-c.offset)/.0001)*.0001>=-.001))continue;
-      occupied.add(key);
+  const ratio=Math.round(step/VOXEL_SIZE);
+  if(ratio<1||Math.abs(ratio*VOXEL_SIZE-step)>1e-8)throw Error('Support spacing must follow the material lattice');
+  const {minY,minZ,pitch,rows}=solidRuns(source,step);
+  const xWidth=Math.ceil((source.bounds[1][0]-source.bounds[0][0])/VOXEL_SIZE/8)+4;
+  const yWidth=Math.ceil((source.bounds[1][1]-source.bounds[0][1])/VOXEL_SIZE/8)+4;
+  const brickId=(x:number,y:number,z:number)=>(z*yWidth+y)*xWidth+x;
+  const changed=new Map<number,Brick>(),changedRows=new Set<number>();
+  for(const key of new Set([...Object.keys(state.bricks),...Object.keys(state.mask??{})])){
+    const [x,y,z]=key.split(':').map(Number);
+    changed.set(brickId(x,y,z),{samples:state.bricks[key],bits:state.mask?.[key]});
+    changedRows.add(z*yWidth+y);
+  }
+  const row:number[]=[],left:number[]=[],right:number[]=[],parent:number[]=[];
+  const root=(i:number)=>{
+    while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}
+    return i;
+  };
+  // Both cursors only advance. No dense XYZ volume or per-voxel hash table.
+  let previousY=0,previousZ=0;
+  const connect=(i:number,neighbour:number,first:number)=>{
+    while(first<i&&(row[first]<neighbour||row[first]===neighbour&&right[first]<left[i]))first++;
+    for(let j=first;j<i&&row[j]===neighbour&&left[j]<=right[i];j++){
+      const a=root(i),b=root(j);
+      if(a!==b)parent[Math.max(a,b)]=Math.min(a,b);
+    }
+    return first;
+  };
+  const emit=(key:number,a:number,b:number)=>{
+    const i=parent.length;
+    parent.push(i);row.push(key);left.push(a);right.push(b);
+    previousY=connect(i,key-1,previousY);previousZ=connect(i,key-pitch,previousZ);
+  };
+  outer:for(let i=0;i<rows.length;i+=3){
+    const key=rows[i],y=key%pitch+minY,z=Math.floor(key/pitch)+minZ;
+    let a=rows[i+1],b=rows[i+2];
+    for(const c of state.clips??[]){
+      const [nx,ny,nz]=c.normal,d=c.offset-.00105-y*step*ny-z*step*nz;
+      if(nx>0)b=Math.min(b,Math.ceil(d/(nx*step))-1);
+      else if(nx<0)a=Math.max(a,Math.floor(d/(nx*step))+1);
+      else if(d<=0)continue outer;
+      if(b<a)continue outer;
+    }
+    const sy=y*ratio,sz=z*ratio,by=sy>>3,bz=sz>>3;
+    if(!changedRows.has(bz*yWidth+by)){
+      if(!state.mask)emit(key,a,b);
+      continue;
+    }
+    let from=a;
+    const base=(sz&7)*64+(sy&7)*8;
+    for(let x=a;x<=b;){
+      const bx=(x*ratio)>>3,tile=changed.get(brickId(bx,by,bz)),end=Math.min(b+1,Math.ceil((bx*8+8)/ratio));
+      if(!tile&&!state.mask){x=end;continue;}
+      if(state.mask&&!tile?.bits){
+        if(from<x)emit(key,from,x-1);
+        from=x=end;continue;
+      }
+      for(;x<end;x++){
+        const index=base+((x*ratio)&7);
+        if((!tile?.samples||tile.samples[index]<-10)&&(!tile?.bits||tile.bits[index>>>5]&(1<<(index&31))))continue;
+        if(from<x)emit(key,from,x-1);
+        from=x+1;
+      }
+    }
+    if(from<=b)emit(key,from,b);
+  }
+  const pieces=new Map<number,Piece>();
+  for(let i=0;i<row.length;i++){
+    const id=parent[i]=root(i),y=(row[i]%pitch+minY)*step,z=(Math.floor(row[i]/pitch)+minZ)*step;
+    const a=left[i]*step,b=right[i]*step;
+    let piece=pieces.get(id);
+    if(!piece){
+      piece={part:{mask:{},points:[],bounds:[[a,y,z],[b,y,z]],count:0},bricks:new Map(),seen:0,next:0,low:0};
+      pieces.set(id,piece);
+    }
+    const {part}=piece,[lo,hi]=part.bounds;
+    lo[0]=Math.min(lo[0],a);lo[1]=Math.min(lo[1],y);lo[2]=Math.min(lo[2],z);
+    hi[0]=Math.max(hi[0],b);hi[1]=Math.max(hi[1],y);hi[2]=Math.max(hi[2],z);
+    part.count+=right[i]-left[i]+1;
+  }
+  for(let i=0;i<row.length;i++){
+    const y=row[i]%pitch+minY,z=Math.floor(row[i]/pitch)+minZ;
+    const piece=pieces.get(parent[i])!,{part,bricks}=piece;
+    const count=right[i]-left[i]+1,stride=Math.ceil(part.count/2000);
+    // Include contact at the component's lowest layer even for giant crowns.
+    if(y*step===part.bounds[0][1]&&piece.low++<64){
+      part.points.push([left[i]*step,y*step,z*step],[right[i]*step,y*step,z*step]);
+    }
+    while(piece.next<piece.seen+count){
+      part.points.push([(left[i]+piece.next-piece.seen)*step,y*step,z*step]);
+      piece.next+=stride;
+    }
+    piece.seen+=count;
+    // Fill an entire native 8-sample X line by ORing a byte into its brick.
+    for(let dz=0;dz<ratio;dz++)for(let dy=0;dy<ratio;dy++){
+      const sy=y*ratio+dy,sz=z*ratio+dz,by=sy>>3,bz=sz>>3;
+      const base=(sz&7)*64+(sy&7)*8,last=(right[i]+1)*ratio-1;
+      for(let x=left[i]*ratio;x<=last;){
+        const bx=x>>3,key=brickId(bx,by,bz),end=Math.min(last,bx*8+7);
+        let bits=bricks.get(key);
+        if(!bits){
+          bits=new Array<number>(16).fill(0);
+          bricks.set(key,bits);part.mask[bx+':'+by+':'+bz]=bits;
+        }
+        bits[base>>>5]|=((1<<(end-x+1))-1)<<((base&31)+(x&7));
+        x=end+1;
+      }
     }
   }
-  const components:SolidComponent[]=[],offsets=[1,-1,nx,-nx,plane,-plane];
-  while(occupied.size){const first=occupied.values().next().value!,queue=[first];occupied.delete(first);const mask:Record<string,number[]>={},maskBricks=new Map<number,number[]>(),lower:Point3=[Infinity,Infinity,Infinity],upper:Point3=[-Infinity,-Infinity,-Infinity],points:Point3[]=[];
-    const nativeLo=lo.map(v=>Math.floor(v*ratio/8)),nativeNx=Math.floor(hi[0]*ratio/8)-nativeLo[0]+2,nativeNy=Math.floor(hi[1]*ratio/8)-nativeLo[1]+2,nativePlane=nativeNx*nativeNy;
-    for(let i=0;i<queue.length;i++){const key=queue[i],gx=key%nx,gy=Math.floor(key/nx)%ny,gz=Math.floor(key/plane),x=gx+lo[0],y=gy+lo[1],z=gz+lo[2];
-      for(let direction=0;direction<6;direction++){if(direction===0&&gx===nx-1||direction===1&&!gx||direction===2&&gy===ny-1||direction===3&&!gy||direction===4&&gz===hi[2]-lo[2]||direction===5&&!gz)continue;const q=key+offsets[direction];if(occupied.delete(q))queue.push(q);}
-      lower[0]=Math.min(lower[0],x*step);lower[1]=Math.min(lower[1],y*step);lower[2]=Math.min(lower[2],z*step);upper[0]=Math.max(upper[0],x*step);upper[1]=Math.max(upper[1],y*step);upper[2]=Math.max(upper[2],z*step);
-      for(let dz=0;dz<ratio;dz++)for(let dy=0;dy<ratio;dy++)for(let dx=0;dx<ratio;dx++){const sx=x*ratio+dx,sy=y*ratio+dy,sz=z*ratio+dz,bx=Math.floor(sx/8),by=Math.floor(sy/8),bz=Math.floor(sz/8),brickId=(bz-nativeLo[2])*nativePlane+(by-nativeLo[1])*nativeNx+bx-nativeLo[0],index=(sz-bz*8)*64+(sy-by*8)*8+sx-bx*8;let values=maskBricks.get(brickId);if(!values){values=new Array(16).fill(0);maskBricks.set(brickId,values);mask[`${bx}:${by}:${bz}`]=values;}values[index>>>5]|=1<<(index&31);}
-    }
-    const stride=Math.max(1,Math.ceil(queue.length/2000));for(let i=0;i<queue.length;i+=stride){const key=queue[i];points.push([(key%nx+lo[0])*step,(Math.floor(key/nx)%ny+lo[1])*step,(Math.floor(key/plane)+lo[2])*step]);}
-    components.push({mask,points,bounds:[lower,upper],count:queue.length});
-  }
-  return components.sort((a,b)=>b.count-a.count);
+  return [...pieces.values()].map(p=>p.part).sort((a,b)=>b.count-a.count);
 }
-export function maskContains(component:SolidComponent,p:Point3){const q=p.map(v=>Math.round(v/VOXEL_SIZE)),b=q.map(v=>Math.floor(v/8)),index=(q[2]-b[2]*8)*64+(q[1]-b[1]*8)*8+q[0]-b[0]*8;return !!(component.mask[b.join(':')]?.[index>>>5]&(1<<(index&31)));}
+
+export function maskContains(component:SolidComponent,p:Point3){
+  const q=p.map(v=>Math.round(v/VOXEL_SIZE)),b=q.map(v=>Math.floor(v/8));
+  const index=(q[2]-b[2]*8)*64+(q[1]-b[1]*8)*8+q[0]-b[0]*8;
+  return !!(component.mask[b.join(':')]?.[index>>>5]&(1<<(index&31)));
+}

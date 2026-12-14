@@ -1,3 +1,4 @@
+import {isTreeKind} from '../shared/species';
 import {describe,it,expect} from 'vitest';
 import {mat4} from 'gl-matrix';
 import {FrameProfiler} from '../client/performance';
@@ -119,7 +120,7 @@ describe('performance foundations',()=>{
   it('uses identical tree candidates in distant tiles and detailed ecology',()=>{
     const world=new WorldGenerator({seed:'island-z',islandSizeMeters:1024});
     const trees=world.treeProps(-128,-128,256);
-    const detailed=world.props(-128,-128,256,false).filter(p=>['oak','birch','palm'].includes(p.kind));
+    const detailed=world.props(-128,-128,256,false).filter(p=>isTreeKind(p.kind));
     expect(trees).toEqual(detailed);
     const divided=[[-128,-128],[0,-128],[-128,0],[0,0]].flatMap(([x,z])=>world.treeProps(x,z,128));
     const sorted=(v:typeof trees)=>v.sort((a,b)=>a.x-b.x||a.z-b.z);

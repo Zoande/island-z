@@ -1,12 +1,23 @@
-# Island Z — World Lab
+# Island Z • Split Rock Cove
 
 A TypeScript cooperative island explorer with a direct WebGPU/WGSL renderer,
 authoritative player simulation, and persistent building and destruction.
 Players join by nickname with a remembered anonymous browser identity.
 
+Start on the shore with empty hands. Right-click a tree or a rock to gather
+wood and stone. Press **B** to craft a field shovel (3 wood and 1 stone) or
+a stone pickaxe (3 wood and 4 stone). Put it on the hotbar and select it with
+**1–9**. Try digging a sloped entrance with the shovel, then aim into the
+exposed face with the pickaxe. Hold **R** to backfill with dirt or sand.
+
+Use **E** for the pack, a nearby crafting desk or a sea chest. Press **F**
+to operate a lantern, door, shutter or hatch, sit down or rest. Use **Space**
+to climb a ladder and **Shift + Space** to descend. **F1** opens settings
+and **F2** hides the HUD.
+
 ## Run
 
-Install dependencies with `npm install`, then use two terminals in this folder:
+Use Node 24 and run `npm ci`. Start the server and client in separate terminals.
 
 ```powershell
 npm run server
@@ -31,8 +42,8 @@ while swimming forward also keeps you afloat. Settings contains render quality,
 time of day, natural day/night cycling, frame rate and controls.
 The flying camera, vertical flight, wheel speed control and flight diagnostics are removed.
 
-Your own capsule is invisible in first person. Other players use simple capsule
-figures with nicknames; contact blocks/slides without stacking. Eye height is 1.968 m, walking speed is 5.175 m/s, sprinting
+Teammates have animated outfits, visible tools, postures and nicknames.
+Player collision uses sliding capsules without stacking. Eye height is 1.968 m, walking speed is 5.175 m/s, sprinting
 tops out at 10.465 m/s with a 4.5 m/s² acceleration ramp, and the jump rises
 about 0.66 meters (30% higher than the original jump). Each takeoff costs 4 stamina
 and insufficient stamina prevents jumping. Gravity, step handling, steep-slope limits, trunk collision
@@ -129,8 +140,8 @@ Placing a door or window automatically cuts an opening in an existing wall.
 One opening fits each wall; its frame, ray casts, movement collision and torch
 light occlusion all use the same cut. **F** opens/closes a door within 3 m.
 Blocked swings are rejected; door state is saved. Wall torches mount on either
-face, beside openings. Campfires remain lit. Beds, tables and chairs are decorative
-and colliding; sleeping, sitting, fuel and crafting are not introduced.
+face, beside openings. Campfires remain lit. Beds allow resting, chairs and benches provide seats, and the crafting
+desk unlocks additional recipes. Sea chests hold twelve persistent stacks.
 
 Furniture, doors, windows, hearths and log walls have editable Blender sources
 in `assets/sources/building-catalogue.blend` and static shared-material GLBs.
@@ -144,13 +155,10 @@ They stay lit, without fuel or extinguishing in this pass.
 
 ## Daylight and night lighting
 
-The automatic cycle gives **3 real hours from sunrise to sunset** (06:00–18:00)
-and **1½ real hours from sunset to sunrise**. Settings has a time slider, Dawn/Noon/
-Night buttons, and a natural-cycle toggle. Changing time keeps the cycle running
-unless paused. Time and pause state are remembered in this browser; an automatic
-clock continues across reloads and time away. First visits start at 09:00.
-These are local rendering settings; shared multiplayer time can later use the
-renderer-independent clock in `shared/daylight.ts` with a server anchor.
+The shared island clock controls the natural cycle and weather. Each day
+has three real hours of daylight and 90 minutes of night. Use the local
+time controls in settings for a private lighting override. Rejoin the island
+clock to synchronize with the crew again.
 
 Sun direction/color, sky fill, haze, water reflections, foam, underwater light,
 and exposure follow the clock. Night has a star field, a procedural moon, cool
@@ -169,15 +177,18 @@ Placement appears locally before confirmation. The server recomputes support,
 ray visibility, snapping and overlap using shared rules, and saves accepted
 objects before responding. Rejections undo the placement (and dependent pending
 walls). Nearby changes arrive over WebSocket; bulk regions load on entry or
-reconnect. Placement is unlimited and open to
-everyone; no ownership, resource costs or removal is added. Terrain changes are
-limited to the small saved floor excavation stamps.
+reconnect. Placement spends a crafted item. Removing support from a post
+or floor can bring down the attached structure.
 
-The unified binary world journal defaults to `server/saves/`, excluded from Git.
-`WORLD_SAVE_DIR` overrides it. Edits become durable before acknowledgment;
-positions/stamina/oxygen save periodically and on disconnect. Incomplete final
-frames recover, while complete checksum failures stop loading. The former test
-save was deleted; old saves are unsupported. See [building foundations](docs/building.md).
+The binary world journal defaults to `server/saves/` and can be relocated
+with `WORLD_SAVE_DIR`. The server records edits before acknowledging them.
+It recovers incomplete final frames and stops on a complete frame with an
+invalid checksum. Stop the server and back up that directory before upgrading.
+
+Fresh saves use `island-v9`. Existing `island-v8` journals retain their
+original terrain. To explore the new landscape alongside an existing save,
+use a separate save directory or set `"generatorVersion": "island-v9"` in
+a separate world config. Each generator has its own save key.
 
 ## World settings
 
@@ -200,7 +211,7 @@ server port. Update the Vite proxy if changing the port.
 Generation is on demand: a larger island does **not** allocate or generate its
 whole area on startup. Draw distance controls the working set. The server's
 `GET /api/world` supplies the seed, size, and generator version; `GET /api/health`
-reports readiness. Joined clients load binary regions through `GET /api/builds`
+reports readiness. Joined clients load binary regions through `GET /api/builds` and paged `GET /api/ground`
 and send input/build/destruction commands through WSS `/api/events`. The server
 derives player state and saves locally. There is no sign-in or verified identity.
 
@@ -334,12 +345,10 @@ thermal state and other GPU work, so compare matching conditions.
 Runtime textures are in `public/textures`, exported tree models in
 `public/models`, and editable Blender sources in
 `assets/sources/temperate-trees.blend` and `temperate-bushes.blend`.
-Each tree species has six variants and three
-detail levels. A constrained static GLB loader reuses named catalog materials;
-models do not contain duplicate embedded texture images.
-Four shrub variants have two detail levels. Curved grass cards reuse four atlas
-layers: meadow grass, taller seed heads, dry grass and clover. Cutout textures
-use premultiplied filtering to prevent colored fringes.
+The flora catalogue combines shared meshes, procedural branching and
+species-specific foliage. Shrubs and ground cover use distance detail and
+filtered cutout textures. Run `npm run assets:foliage` to regenerate the
+procedural foliage and understorey atlases.
 Three palm variants have three detail levels and modeled coconut clusters.
 Their editable source is `assets/sources/coastal-palms.blend`.
 
@@ -427,13 +436,12 @@ sheet from Blender sources into `artifacts/vegetation-inspection.png`.
 
 ## Destruction and repair
 
-Hold right-click to mine ground or cut wood, rocks, walls, floors, and roofs within 4 m. Small
-buildables dismantle once per press. Hold R to repair surviving structural
-builds; T rotates the building preview. Real holes affect collision and shadows.
-Cuts, mining, removals, floor grading, openings, and fallen tree pieces are saved.
-Ground mining supports pits and tunnels. A thin surface layer follows the local
-terrain; exposed mountain interiors are stone regardless of altitude. Mining
-collects resources directly into inventory when there is room; no pickup drops
-are spawned. See [mining](docs/mining.md) for scope and architecture.
-See [destruction foundations and checks](docs/destruction.md) for architecture,
-controls, preparation assets, synchronization, and diagnostics.
+Hold right-click within four metres. The shovel scoops a bowl, the pickaxe
+cuts a deep point and the hoe follows a terrace height. The axe and hatchet
+cut wide and narrow wedges in trunks and joinery. The hammer breaks masonry.
+With hands selected, many small objects dismantle in a single press.
+
+Hold **R** over surviving structure to repair it or over excavated ground
+to spend dirt or sand on backfill. The server checks clearance before filling.
+Changes affect shadows, collisions, resources and saved structural support.
+See [terrain mining](docs/mining.md) and [destruction and repair](docs/destruction.md).
