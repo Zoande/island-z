@@ -1,3 +1,4 @@
+import type {GroundBatch,GroundCursor} from './ground-stream';
 import {Worker} from 'node:worker_threads';
 import type {SavedGround} from '../shared/terrain-stroke';
 import type {WorldPatch,WorldAction} from '../shared/destruction';
@@ -21,6 +22,10 @@ export class WorldJournal {
  }
  fields(keys:string[],revision:number,physics=false):Promise<SavedGround[]>{
    return this.request('fields',{keys,revision,physics});
+ }
+ pages(keys:string[],revision:number,cursor?:GroundCursor):Promise<GroundBatch>{
+   if(!this.directory)return Promise.resolve({pages:[]});
+   return this.request('pages',{keys,revision,cursor});
  }
  append(commit:WorldCommit):Promise<void>{return this.request('append',commit);}
  checkpoint(commits:WorldCommit[]):Promise<void>{return this.request('checkpoint',commits);}

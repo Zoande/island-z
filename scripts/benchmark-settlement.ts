@@ -12,7 +12,8 @@ import {compactGround,type SavedGround} from '../shared/terrain-stroke';
 import {groundSamples,GRID,LAYER,packGround,SIDE,terrainQuantize} from '../shared/terrain-field';
 import {solidCells,type SolidRecord} from '../shared/destruction';
 import {groundTile} from '../shared/ground-regions';
-import {groundPages,END_REGION,readRegionPages} from '../shared/region-pages';
+import type {GroundCursor,GroundBatch} from '../server/ground-stream';
+import {END_REGION,readRegionPages} from '../shared/region-pages';
 import {encodeMessage,PROTOCOL_VERSION} from '../shared/network';
 import {worldSpawn} from '../shared/spawn';
 
@@ -110,21 +111,28 @@ try{
     assert.equal(attached.length,0);
     info.buildBytes=info.bytes;
     info.tiles=fields.length;info.groundPages=0;info.biggestPage=0;
-    for(let i=0;i<fields.length;i+=8){
-      const records=await runtime.fields('test',fields.slice(i,i+8),1);
-      const pages=groundPages(records);
-      const stream=new ReadableStream<Uint8Array>({pull(controller){
-        const {done,value}=pages.next();
-        if(done){
-          controller.enqueue(END_REGION);info.bytes+=4;controller.close();
-        }else{
-          controller.enqueue(value);info.bytes+=value.length;
-          info.groundPages++;
-          info.biggestPage=Math.max(info.biggestPage,value.length);
-        }
-      }});
-      for await(const page of readRegionPages(stream))verify(page);
+    let cursor:GroundCursor|undefined;
+    info.batches=0;
+    async function* receive(){
+      do{
+        const batch:GroundBatch=await runtime!.fieldPages('test',fields!,1,cursor);
+        info.batches++;
+        yield* batch.pages;
+        cursor=batch.next;
+      }while(cursor);
     }
+    const pages=receive();
+    const stream=new ReadableStream<Uint8Array>({async pull(controller){
+      const {done,value}=await pages.next();
+      if(done){
+        controller.enqueue(END_REGION);info.bytes+=4;controller.close();
+      }else{
+        controller.enqueue(value);info.bytes+=value.length;
+        info.groundPages++;
+        info.biggestPage=Math.max(info.biggestPage,value.length);
+      }
+    }});
+    for await(const page of readRegionPages(stream))verify(page);
     assert(info.biggestPage<=192*1024+16);
   }else verify(attached);
   info.baselineMs=rounded(performance.now()-loading-verificationMs);

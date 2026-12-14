@@ -1,3 +1,4 @@
+import {GroundIndex,type GroundBatch,type GroundCursor} from './ground-stream';
 import {REFRESH_STEP} from './terrain-window';
 import {groundTile,parentCell,MAX_GROUND_TILES} from '../shared/ground-regions';
 import {CrewEncoder} from '../shared/crew-pack';
@@ -166,17 +167,25 @@ export class WorldRuntime {
    s.cells=wanted;s.generation=generation;
    return {generation,tick:this.tick};
  }
- async fields(connection:string,keys:string[],generation:number){
+ async fieldPages(connection:string,keys:string[],generation:number,cursor?:GroundCursor):Promise<GroundBatch>{
    const s=this.sessions.get(connection);
    const current=()=>s&&this.sessions.get(connection)===s&&generation===s.generation&&s.fields&&keys.every(k=>s.fields!.has(k));
    if(!current())throw new Error('Obsolete terrain request');
    if(!this.journal.directory){
-     const selected=new Set(keys);
-     return compactGround([...this.builds.scene.edits.values()].filter(r=>r.volume.soil&&selected.has(groundTile(r.prop.x,r.prop.z)))).ground;
+     const selected=new Set(keys),index=new GroundIndex();
+     const scene=this.builds.scene;
+     for(const r of scene.edits.values())if(r.volume.soil){
+       const tile=groundTile(r.prop.x,r.prop.z);
+       if(selected.has(tile))index.add(tile,r.id);
+     }
+     return index.read(keys,id=>{
+       const r=scene.edits.get(id)!;
+       if(!r.removed)return [r.prop.x,r.prop.y,r.prop.z,r.revision,r.volume.soil!];
+     },cursor);
    }
-   // Reading compact samples directly from the journal avoids waking the
-   // simulation around a distant hillside just to send its visible surface.
-   const ground=await this.journal.fields(keys,this.edits.revision);
+   // The journal encodes a bounded slice and transfers ownership. The
+   // simulation never clones every cell in a view or builds its geometry.
+   const ground=await this.journal.pages(keys,this.edits.revision,cursor);
    if(!current())throw new Error('Obsolete terrain request');
    return ground;
  }

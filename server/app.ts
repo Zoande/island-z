@@ -2,7 +2,8 @@ import {gzip,createGzip} from 'node:zlib';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {MAX_GROUND_TILES} from '../shared/ground-regions';
-import {END_REGION,groundPages} from '../shared/region-pages';
+import type {GroundCursor,GroundBatch} from './ground-stream';
+import {END_REGION} from '../shared/region-pages';
 import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {WebSocketServer,WebSocket} from 'ws';
@@ -43,11 +44,14 @@ export function createWorldServer(configuration:unknown,options:{saveDirectory?:
        res.writeHead(400);res.end(JSON.stringify({error:'Invalid terrain request'}));return;
      }
      async function* pages(){
-       for(let i=0;i<keys.length;i+=8){
+       let cursor:GroundCursor|undefined;
+       const tiles=[...new Set(keys)];
+       do{
          if(res.destroyed)return;
-         const records=await authority().request('fields',session,{keys:keys.slice(i,i+8),generation});
-         yield* groundPages(records);
-       }
+         const batch:GroundBatch=await authority().request('fields',session,{keys:tiles,generation,cursor});
+         yield* batch.pages;
+         cursor=batch.next;
+       }while(cursor);
        yield END_REGION;
      }
      res.setHeader('Content-Type','application/octet-stream');
