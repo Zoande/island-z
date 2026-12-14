@@ -1,15 +1,15 @@
 # Destruction and repair
 
-With the mouse captured, hold **right-click** to cut at four strokes per second,
-within four meters. This works in every hotbar slot. Furniture, doors, windows,
-torches, and campfires dismantle once per press. Grass, bushes, and decorative
-pebbles are unaffected. Hold **R** to repair surviving built walls, floors, and
-roofs. **T** rotates the building preview by 90 degrees; wheel rotation and Q/E
-selection remain available. Releasing pointer lock or window focus stops actions.
+The [overhaul guide](overhaul.md) covers the active prediction, transport
+and persistence paths. This document also describes the original full-volume
+mesher, which remains available for legacy and split objects.
 
-Wood starts with approximately 24 cm wide, 10 cm deep cuts; stone starts with
-15 cm wide, 4 cm deep cuts. Registry hardness and `DESTRUCTION.playerPower` control
-these sizes. The server derives brushes rather than accepting client geometry.
+Capture the mouse and hold **right-click** within four metres. The selected
+tool determines the stroke shape, depth and cadence. With bare hands, small
+fixtures can be dismantled. Hold **R** for repair or to backfill ground.
+**T** rotates a building preview by 90 degrees. Select hotbar slots with
+**1–9**. Losing focus or pointer lock stops work.
+
 Cuts have interior faces, shadows, and collision openings. The player can pass
 through a sufficiently wide and tall hole, but shallow scratches remain solid.
 
@@ -50,7 +50,9 @@ alternate supports. Placement-parent IDs alone do not anchor an object. Severed
 tree wood carries its foliage, topples, and can split into substantial saved
 pieces after a hard impact. Tree pieces remain cuttable and colliding. Other
 unsupported objects fall and disappear two seconds after settling, or after
-15 seconds. No weight/strength simulation or tiny debris is implemented.
+15 seconds. Small, loose splinters can be discarded as part of the parent
+volume. A compact client receives the changed coordinates and a checksum.
+Large pieces retain individual physics and saved state.
 
 Existing Rapier local-origin regions simulate falling pieces and query edited
 solids. Client and server use identical cooked boxes for edited collision,
@@ -65,8 +67,10 @@ visibility, revision, cadence, repair eligibility and occupancy. HTTP POST world
 commands are removed. Reliable edit events and compact receipts are independent
 of bulk region baselines.
 
-Skin clipping appears immediately; sparse edit/contour prediction runs in a
-worker. Full-object geometry and distant LODs follow separately. The server cooks
+A worker predicts the edit and builds a local contour. The last confirmed
+geometry remains visible until the replacement patch is ready. Multiple
+pending strokes share one overlay. Rejection releases the overlay and
+restores the previous draw. Final geometry and distant LODs follow separately. The server cooks
 collision before durable activation, while connectivity continues asynchronously
 after a cut is saved. Native 2.5 cm sampling preserves thin severing gaps. Spatial
 contact propagation yields between batches and validates all read dependencies

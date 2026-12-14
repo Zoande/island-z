@@ -1,6 +1,10 @@
 # Inventory and crafting
 
-Press **E** to open your field inventory. It has twenty-nine slots total: nine
+Press **B** for quick crafting or **E** to open your field inventory.
+Aim at a nearby sea chest and press **E** to transfer supplies between the
+pack and the twelve shared slots. Aim at the desk instead for its recipes.
+
+The player inventory has twenty-nine slots total: nine
 hotbar slots and a twenty-slot pack. A separate left-hand offhand slot stays
 beside the body panel and is not part of the hotbar. Resources and most crafted
 items stack to 100; crutches stack to one. Click an occupied slot, then a
@@ -34,7 +38,7 @@ one dirt, sand, or stone according to its material. Failed strokes, repair, and
 cutting crafted objects do not grant resources. Resources are collected directly
 when there is room in inventory; there are no dropped pickup objects yet.
 
-Hand crafting makes timber and stone walls, floors, torches, crutches, bandages,
+Hand crafting makes the six [work tools](overhaul.md#first-expedition), timber and stone walls, floors, torches, crutches, bandages,
 and a crafting desk.
 Craft the desk with ten wood, put it in a hotbar slot, select it, and click to place
 it. Aim at a desk within three metres and press **E** to open its expanded Craft

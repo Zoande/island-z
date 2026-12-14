@@ -7,7 +7,7 @@ and LOD selection, compacts survivors into an instance buffer, and writes the
 indirect draw count. The CPU path remains available as the exact rendering
 fallback.
 
-The culler keeps the existing scene rules:
+The culler applies the following scene rules.
 
 - Natural props are sourced from ownership chunks at level 4 or finer. Their
   chunk's nearest horizontal distance and each prop's distance stay capped at
@@ -24,8 +24,9 @@ The culler keeps the existing scene rules:
   coordinates stay at double precision until origin or camera subtraction,
   then use compact Float32 instance records. Wind phase continues to use the
   reconstructed world position.
-- Terrain grading, foundations, mining, removed or damaged natural objects,
-  and chunk eviction invalidate candidate data or release its GPU buffers.
+- Mining patches the visibility flags of plants rooted in a changed cell.
+  Moving beyond a streamed chunk or changing model membership rebuilds the
+  affected stream. A furniture placement can leave the natural stream intact.
   Head-injury perception keeps using the CPU path so hidden solids and nearby
   ghosts preserve their presentation behavior.
 
@@ -72,30 +73,23 @@ There are no FPS results unless the full benchmark completes; startup failures,
 including software WebGPU/SwiftShader initialization failures, produce no FPS
 claim.
 
-The current cloud Chromium/SwiftShader attempt failed during device startup,
-before collecting renderer samples. No FPS numbers were collected.
+## GPU storage and validation
 
-## Validation and cost tradeoffs
+The renderer keeps building and natural scenery in separate streams. Pages
+are sized against the adapter's buffer and compute dispatch limits. A page
+shares each 128-byte candidate across levels and materials. A visibility
+selection reserves 44 bytes per instance slot. Identical selections share
+one compacted range even when their material draws have different index
+counts, offsets or base vertices.
 
-Validation passes include the full 262-test suite, client/server production
-builds, the browser inventory/stance check, the server/browser network-worker
-check, and the focused Chromium WebGPU compute/indirect rendering check. Cache
-tests exercise 1,000 camera moves without rebuilding or uploading scenery in a
-fixed topology and snapped-origin region, then test mining/removal, placement,
-quality, origin changes, capacity reuse/growth and chunk removal. Rocks and
-pebbles sharing mesh assets retain independent selection batches.
+One dispatch tests the candidates and compacts visible transforms. Another
+writes the selector counts into 24-byte records containing WebGPU's 20-byte
+indexed command and a 4-byte selector. The rendering passes bind the correct
+instance and indirect byte offsets. This reduces compute dispatches while
+keeping distinct material draws.
 
-The refactor trades CPU traversal and per-frame instance uploads for persistent
-GPU storage. Candidate records are 128 bytes and shared across material parts,
-LOD levels and distance bins; compacted outputs are 44 bytes per reserved
-instance slot, per draw batch, with 20% spare capacity when limits allow. GPU
-buffer memory is included in the renderer's estimate. Small dynamic groups
-(player avatars, damaged/moving solids and hallucinations) retain the CPU path;
-far tree impostors retain their existing GPU shader and persistent batches.
-
-GPU floating-point selection and atomic output ordering do not promise identical
-whole-game pixels at every numerical boundary. The existing rendering rules and
-quality presets remain unchanged; hardware visual playtesting and full-game
-frame-time measurement remain outstanding because the cloud software adapter
-fails during full viewer startup. The focused GPU test's pixel equality applies
-to its controlled fixture, not a full-world screenshot.
+The Chromium check exercises nonzero offsets, a moving view, camera and
+shadow visibility, shared selections, root removal and restoration, and a
+building update during reuse of a natural page. The trench fixture used one
+page and two dispatches for 607 draws. The captured image was byte-identical
+to the previous per-draw culler on the same software WebGPU adapter.
