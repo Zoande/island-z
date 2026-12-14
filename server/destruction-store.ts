@@ -267,13 +267,30 @@ export class DestructionStore {
   // The journal is authoritative on entry. Loaded buckets then receive
   // all in-memory commits, so a strike need not reread every nearby file.
   private loadedBuckets=new Set<string>();
+  private pendingBuckets=new Map<string,Promise<void>>();
+  private async hydrateBuckets(keys:string[],prefix:string,load:(missing:string[])=>Promise<SolidRecord[]>){
+    const waiting=new Set<Promise<void>>(),missing:string[]=[];
+    for(const key of new Set(keys)){
+      if(this.loadedBuckets.has(prefix+key)||prefix==='objects/'&&this.loadedBuckets.has(key))continue;
+      const reading=this.pendingBuckets.get(prefix+key)??(prefix==='objects/'?this.pendingBuckets.get(key):undefined);
+      if(reading)waiting.add(reading);
+      else missing.push(key);
+    }
+    if(missing.length){
+      // Concurrent joins share only overlapping bucket reads. The adoption
+      // revision check protects a live edit that lands before the read ends.
+      const reading=load(missing)
+        .then(records=>this.adoptRecords(records,missing,prefix))
+        .finally(()=>{for(const key of missing)this.pendingBuckets.delete(prefix+key);});
+      for(const key of missing)this.pendingBuckets.set(prefix+key,reading);
+      waiting.add(reading);
+    }
+    if(waiting.size)await Promise.all(waiting);
+  }
   async hydrateCells(keys:string[],objectsOnly=false){
     if(!this.persistence.loadCells)return;
-    const prefix=objectsOnly?'objects/':'';
-    const missing=keys.filter(k=>!this.loadedBuckets.has(k)&&!this.loadedBuckets.has(prefix+k));
-    if(!missing.length)return;
-    const records=await this.persistence.loadCells(missing,this.revision,objectsOnly);
-    this.adoptRecords(records,missing,prefix);
+    await this.hydrateBuckets(keys,objectsOnly?'objects/':'',
+      missing=>this.persistence.loadCells!(missing,this.revision,objectsOnly));
   }
   private adoptRecords(records:SolidRecord[],keys:string[],prefix:string){
     for(const r of records){
@@ -287,14 +304,13 @@ export class DestructionStore {
     const keys:string[]=[];
     for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)keys.push(buildCell(x+dx*512,z+dz*512));
     if(!this.persistence.loadTerrain)return this.hydrateCells(keys);
-    const missing=physicsTiles(x,z).filter(k=>!this.loadedBuckets.has('soil/'+k));
     await Promise.all([
       this.hydrateCells(keys,true),
-      missing.length?this.persistence.loadTerrain(missing,this.revision).then(records=>this.adoptRecords(records,missing,'soil/')):undefined
+      this.hydrateBuckets(physicsTiles(x,z),'soil/',missing=>this.persistence.loadTerrain!(missing,this.revision))
     ]);
   }
   evictIdle(){this.pruneResident(true);}
-  private pruneResident(force=false){if(!this.persistence.loadCells||this.supportRunning||this.reading)return;const scene=this.builds.scene,protectedPlayers=this.persistence.protected?.()??[];let bytes=[...scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0),0);for(const [id,r]of scene.edits){if(!force&&scene.edits.size<=128&&bytes<=32*1024*1024)break;const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];if(r.fall&&!r.fall.settled||this.supportRequests.has(id)||protectedPlayers.some(a=>Math.hypot(a[0]-p[0],a[2]-p[2])<128))continue;for(const key of solidCells(r)){this.loadedBuckets.delete(key);if(!r.volume.soil)this.loadedBuckets.delete('objects/'+key);}
+  private pruneResident(force=false){if(!this.persistence.loadCells||this.supportRunning||this.reading||this.pendingBuckets.size)return;const scene=this.builds.scene,protectedPlayers=this.persistence.protected?.()??[];let bytes=[...scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0),0);for(const [id,r]of scene.edits){if(!force&&scene.edits.size<=128&&bytes<=32*1024*1024)break;const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];if(r.fall&&!r.fall.settled||this.supportRequests.has(id)||protectedPlayers.some(a=>Math.hypot(a[0]-p[0],a[2]-p[2])<128))continue;for(const key of solidCells(r)){this.loadedBuckets.delete(key);if(!r.volume.soil)this.loadedBuckets.delete('objects/'+key);}
     if(r.volume.soil)this.loadedBuckets.delete('soil/'+physicsTile(r.prop.x,r.prop.z));
     scene.edits.delete(id);scene.damageCollision.delete(id);for(const key of this.collisionCache.keys())if(key.startsWith(id+':'))this.collisionCache.delete(key);this.componentCache.delete(id);bytes-=(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((n,b)=>n+b.byteLength,0);}}
 
