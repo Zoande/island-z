@@ -205,6 +205,20 @@ export class SparseVolume {
     if(activate)this.state.bricks[key]=values;
     return values;
   }
+  /** Remove detached samples without storing a selection for the entire
+   * remaining model. The exposed distance matches a masked-out sample. */
+  discard(samples:Int16Array){
+    const copied=new Set<string>();
+    for(let i=0;i<samples.length;i+=3){
+      const c=coordinates(samples[i],samples[i+1],samples[i+2]);
+      let brick=this.state.bricks[c.key];
+      if(!copied.has(c.key)){
+        brick=this.state.bricks[c.key]=brick?brick.slice():this.brick(c.key,false);
+        copied.add(c.key);
+      }
+      brick[c.index]=Math.max(brick[c.index],quantize(VOXEL_SIZE*.5));
+    }
+  }
   /** Traverse whole bricks for the frequent unmasked subtractive edit. A
    * source is sampled lazily and each old snapshot is copied at most once.
    * Keeping the brick pointer out of the inner loop avoids allocating and

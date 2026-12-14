@@ -17,7 +17,7 @@ const quality=option('quality','low');
 const hour=Number(option('hour','9')),age=Number(option('age','60'));
 const size=Number(option('size','4096')),width=Number(option('width','1200')),height=Number(option('height','690'));
 const seed=option('seed','island-z');
-if(!['title','trench','windfall','falls','brook','arch','grotto','gallery','crew','lodge','workshop','shore','summit','beach','meadow','overlook'].includes(view)||!['low','medium','high'].includes(quality)
+if(!['title','cutaway','trench','windfall','falls','brook','arch','grotto','gallery','crew','lodge','workshop','shore','summit','beach','meadow','overlook'].includes(view)||!['low','medium','high'].includes(quality)
   ||![hour,age,size,width,height].every(Number.isFinite))throw Error('Invalid landscape fixture');
 const name='artifacts/'+(hud?'hud-':'')+(noPrepass?'single-':'')+view+'-'+quality+'-'+hour+'-'+age;
 const saves=mkdtempSync(join(tmpdir(),'island-landscape-'));
@@ -50,7 +50,7 @@ try{
     if(!hud){game.building.update=()=>{};document.getElementById('app')!.style.display='none';}
     const [x,z]=world.landing(),s=world.relief.cove.scale;
     const poses:Record<string,number[]>={
-      trench:[2.15,2.6,2.26,-.46,-.53],title:[-5.06,-6.32,2.52,-.462,.003],
+      cutaway:[-1.071,.015,2.52,-.217,-.123],trench:[2.15,2.6,2.26,-.46,-.53],title:[-5.06,-6.32,2.52,-.462,.003],
       windfall:[15,-14.5,1.81,2.025,-.18],
       falls:[101,-178,4.89,1.33,.16],brook:[63,-183,4.8,1.62,.109],
       arch:[-2.45,-68,5.4,-.23,.14],grotto:[56,-123.1,2.1,1.56,.318],gallery:[86.43,-123.78,1.635,-1.62,-.064],
@@ -59,15 +59,18 @@ try{
       overlook:[60,-39,14,-.59,-.22],beach:[-10,-24,1.65,-.35,.03],
       summit:[182,-980,65,-.52,-.04],meadow:[93,-314,1.67,-.10,.12]};
     const [u,v,h,yaw,pitch]=poses[view];
-    const built=view==='crew'||view==='lodge'||view==='workshop';
+    const built=view==='cutaway'||view==='crew'||view==='lodge'||view==='workshop';
     const px=x+u*(built?1:s),pz=z+v*(built?1:s);
     const scene=game.building.scene,ground=scene.terrain(x,z).height;
     const trench=view==='trench'?await (await import('/scripts/trench.ts' as string)).digTrench(scene,renderer,x,z):undefined;
+    const wall=view==='cutaway'?objects.find(o=>o.definitionId==='wall-wood'&&o.position[0]<0&&o.position[2]===-1.5):undefined;
+    if(wall)wall.definitionId='wall-log';
     if(built)for(const obj of objects){
       const [u,h,v]=obj.position;
       obj.position=[x+u,ground+.838+h,z+v];
       scene.add(obj);
     }
+    const cutaway=wall?await (await import('/scripts/cutaway.ts' as string)).cutaway(scene,renderer,wall):undefined;
     if(view==='crew'){
       rest.position=[x+rest.position[0],ground+.838+rest.position[1],z+rest.position[2]];
       renderer.remotePlayers=[
@@ -88,7 +91,7 @@ try{
       const finish=()=>{
         if(renderer.software?.busy){setTimeout(finish,50);return;}
         clearTimeout(timer);
-        resolve({trench,camera:Array.from(camera.position),yaw,pitch,weather:renderer.conditions,
+        resolve({trench,cutaway,camera:Array.from(camera.position),yaw,pitch,weather:renderer.conditions,
           adapter:renderer.software?'software readback':'canvas',...renderer.resources});
       };
       renderer.render=(c:unknown,stream:any)=>{

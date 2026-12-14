@@ -1,3 +1,4 @@
+import {replayChips} from '../shared/chips';
 import {RegionReplay} from './region-replay';
 import {readRegionPages} from '../shared/region-pages';
 import {groundTile,parentCell} from '../shared/ground-regions';
@@ -73,9 +74,9 @@ function repairRegion(x:number,z:number){
 function applyWorld(m:any){
  const incoming=m.patch??m.edits;
  if(incoming?.solids?.length)incoming.solids=incoming.solids.map(unpackFragment);
- if(m.cut){
-   const record=replaySolid(m.cut,scene);
-   if(!record){repairRegion(m.cut.prop.x,m.cut.prop.z);return;}
+ if(m.cut||m.chips){
+   const record=m.chips?replayChips(m.chips,scene.edits.get(m.chips.id)):replaySolid(m.cut,scene);
+   if(!record){const p=m.chips??m.cut.prop;repairRegion(p.x,p.z);return;}
    m.patch.solids=[record];
    m.collisions=record.removed?[]:[{id:record.id,revision:record.revision,
      boxes:collisionBoxes(record.source,record.volume,isTree(record.prop)?.1:.05)}];
@@ -104,7 +105,7 @@ function applyWorld(m:any){
  post('world',{message:m});
 }
 function onMessage(m:any,bytes=0,replaying=false){
- if(m.type==='hello'){connection=m.connection;const steps=resumeToken?history.slice(0,MAX_RECONNECT_INPUTS):[];send({type:'join',compact:true,movement:1,crew:1,version:PROTOCOL_VERSION,identity,nickname,...(resumeToken?{resumeToken,resumeSteps:steps}:{})});return;}
+ if(m.type==='hello'){connection=m.connection;const steps=resumeToken?history.slice(0,MAX_RECONNECT_INPUTS):[];send({type:'join',compact:true,chips:1,movement:1,crew:1,version:PROTOCOL_VERSION,identity,nickname,...(resumeToken?{resumeToken,resumeSteps:steps}:{})});return;}
  if(m.type==='welcome'){if(worldKey&&worldKey!==m.worldKey){stopped=true;socket?.close();post('fatal',{error:'The server world changed; reload to join it'});return;}sessionEpoch++;roster=undefined;movement=m.movement===1;sentLook=undefined;loading=0;buffered=new RegionReplay();recovering.clear();worldKey=m.worldKey;antiCheatEnabled=m.antiCheatEnabled!==false;selectedSlot=m.selectedSlot??selectedSlot;rememberInventory(m.inventory);character.resting=undefined;character.restore(m.state);applyHands();history=[];outgoing=[];remote.clear();resumeToken=typeof m.resumeToken==='string'?m.resumeToken:'';seq=ack=Number.isSafeInteger(m.ack)?m.ack:0;simTime=serverTime=m.time;serverTick=m.tick;connected=true;disconnectedAt=undefined;backoff=500;last=performance.now();accumulator=0;post('welcome',{message:m});if(wanted.length)subscribe(wanted,m.fields===1&&wantedFields?[...wantedFields]:undefined,true);for(const [id,c]of commands){if(performance.now()-c.sent>30000){commands.delete(id);self.postMessage({rpc:c.rpc,error:'Confirmation expired; refresh world state before retrying'});}else send({type:'command',kind:c.kind,request:c.request,inputSeq:0});}return;}
  if(m.type==='subscribed'){if(m.generation===generation)subscribeResolve();return;}
  if(m.type==='rest'){character.resting=m.pose?.kind;post('rest',{pose:m.pose});return;}

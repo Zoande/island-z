@@ -1,3 +1,4 @@
+import {discardChips,isChip} from '../shared/chips';
 import {physicsTile,physicsTiles} from './terrain-window';
 import {prepareTransfer,landChest} from './storage';
 import {hasCargo,type TransferRequest} from '../shared/storage';
@@ -245,9 +246,18 @@ export class DestructionStore {
         }
       }
       if(a.action==='repair'&&id===changed.id)throw new Error('unsupported-repair');
+      if(kept.length&&falling.every(n=>n.component)){
+        const volume=discardChips(r,falling.map(n=>n.component!));
+        if(volume){
+          const index=patch.solids.findIndex(s=>s.id===id);
+          const root={...r,volume,revision:r.revision+(id===changed.id?0:1)};
+          if(index>=0)patch.solids[index]=root;else patch.solids.push(root);
+          continue;
+        }
+      }
       const index=patch.solids.findIndex(s=>s.id===id),root={...r,removed:!kept.length,revision:r.revision+(id===changed.id?0:1),volume:{...r.volume,mask:kept.length?mergeMasks(kept.map(n=>n.component?.mask).filter(Boolean)as Record<string,number[]>[]):r.volume.mask}};
       if(index>=0)patch.solids[index]=root;else patch.solids.push(root);if(root.removed){patch.removedBuilds.push(id);if(r.object&&objectDefinition(r.object.definitionId).family==='floor'){patch.removedLeveling??=[];patch.removedLeveling.push(id);}}
-      for(let i=0;i<falling.length;i++){const n=falling[i],extent=n.bounds[1].map((v,k)=>v-n.bounds[0][k]);if(isTree(r.prop)&&Math.max(...extent)<.75)continue;const fragmentId=`fragment:${createHash('sha256').update(a.requestId+id+':'+i).digest('hex').slice(0,32)}`;parents?.set(fragmentId,id);patch.solids.push({...r,id:fragmentId,object:undefined,opening:undefined,fragmentOf:r.fragmentOf??id,fragmentBounds:n.component?.bounds??r.source.bounds,revision:1,volume:n.component?{...r.volume,mask:n.component.mask}:r.volume,fall:{velocity:r.fall?.velocity??[0,0,0],angular:r.fall?.angular??(isTree(r.prop)?[.15,0,.12]:[0,0,0]),started:Date.now(),persistent:isTree(r.prop)||r.prop.kind==='rock'&&!r.object,split:r.fall?.split}});}
+      for(let i=0;i<falling.length;i++){const n=falling[i],extent=n.bounds[1].map((v,k)=>v-n.bounds[0][k]);if(isTree(r.prop)&&Math.max(...extent)<.75||n.component&&group.length>1&&isChip(n.component,r.prop.scale))continue;const fragmentId=`fragment:${createHash('sha256').update(a.requestId+id+':'+i).digest('hex').slice(0,32)}`;parents?.set(fragmentId,id);patch.solids.push({...r,id:fragmentId,object:undefined,opening:undefined,fragmentOf:r.fragmentOf??id,fragmentBounds:n.component?.bounds??r.source.bounds,revision:1,volume:n.component?{...r.volume,mask:n.component.mask}:r.volume,fall:{velocity:r.fall?.velocity??[0,0,0],angular:r.fall?.angular??(isTree(r.prop)?[.15,0,.12]:[0,0,0]),started:Date.now(),persistent:isTree(r.prop)||r.prop.kind==='rock'&&!r.object,split:r.fall?.split}});}
     }
   }
   apply(patch:WorldPatch,broadcast=true){this.revision=Math.max(this.revision,patch.revision);for(const r of patch.solids){const old=this.builds.scene.edits.get(r.id);if(!old||r.volume!==old.volume||r.removed!==old.removed||JSON.stringify(r.pose)!==JSON.stringify(old.pose)){this.geometryVersions.set(r.id,(this.geometryVersions.get(r.id)??0)+1);this.componentCache.delete(r.id);}}

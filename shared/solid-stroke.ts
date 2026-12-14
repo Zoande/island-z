@@ -31,7 +31,7 @@ function selectionHash(volume:VolumeState){
   return hash;
 }
 
-function checksum(volume:VolumeState){
+export function checksum(volume:VolumeState){
   let h=2166136261;
   for(const key of Object.keys(volume.bricks).sort()){
     for(let i=0;i<key.length;i++)h=Math.imul(h^key.charCodeAt(i),16777619);
