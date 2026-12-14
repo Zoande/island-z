@@ -1,3 +1,8 @@
+import {Peer} from './loopback-peer';
+import {createWorldServer} from '../server/app';
+import {addItems,emptyInventory} from '../shared/inventory';
+import type {AddressInfo} from 'node:net';
+import {buildCell} from '../shared/object-registry';
 /** A returning party at a worked shoreline. Own every file in a temporary
  * save, including the derived cell cache that is discarded before restart. */
 import assert from 'node:assert/strict';
@@ -11,17 +16,21 @@ import {WorldRuntime} from '../server/world-runtime';
 import {compactGround,type SavedGround} from '../shared/terrain-stroke';
 import {groundSamples,GRID,LAYER,packGround,SIDE,terrainQuantize} from '../shared/terrain-field';
 import {solidCells,type SolidRecord} from '../shared/destruction';
-import {groundTile} from '../shared/ground-regions';
+import {groundTile,parentCell} from '../shared/ground-regions';
 import type {GroundCursor,GroundBatch} from '../server/ground-stream';
 import {END_REGION,readRegionPages} from '../shared/region-pages';
 import {encodeMessage,PROTOCOL_VERSION} from '../shared/network';
 import {worldSpawn} from '../shared/spawn';
 
-const tiled=process.argv.includes('--tiled');
+const readers=Number(process.argv.find(a=>a.startsWith('--readers='))?.split('=')[1]??0);
+assert(Number.isInteger(readers)&&readers>=0&&readers<=32);
+const tiled=readers>0||process.argv.includes('--tiled');
+const digger='settlement-digger-001';
+const trust=process.argv.includes('--trust');
 const cells=Number(process.argv.find(a=>a.startsWith('--cells='))?.split('=')[1]??4096);
 assert(Number.isInteger(cells)&&cells>=128&&cells<=65536);
 const config={seed:'island-z',islandSizeMeters:4096,generatorVersion:'island-v9'} as const;
-const {scene,worldKey}=new BuildStore(config);
+const store=new BuildStore(config),{scene,worldKey}=store;
 const [px,,pz]=worldSpawn(scene);
 const side=Math.ceil(Math.sqrt(cells));
 const expected=new Map<string,SavedGround>();
@@ -55,6 +64,7 @@ const commit=(solids:SolidRecord[],revision:number)=>journal.append({kind:'edit'
 let runtime:WorldRuntime|undefined,open=false;
 try{
   await journal.loadWorld();open=true;
+  if(readers)await journal.append({kind:'inventory',inventory:{id:digger,state:addItems(emptyInventory(),'shovel',1)!}});
   const seeded=performance.now();
   for(let start=0;start<cells;start+=64){
     await commit(Array.from({length:Math.min(64,cells-start)},(_,i)=>record(start+i)),start+1);
@@ -97,12 +107,14 @@ try{
   info.resident=runtime.builds.scene.edits.size;
   info.colliders=[...runtime.builds.scene.edits.values()].filter(r=>!!runtime!.edits.collision(r.id)).length;
   let verificationMs=0;
+  const verified=new Set<string>();
   const verify=(ground:SavedGround[])=>{
     const start=performance.now();
     for(const c of ground){
       const id='terrain:'+c.slice(0,3).join(':');
+      assert(!verified.has(id));verified.add(id);
       assert.deepEqual(c,expected.get(id));
-      expected.delete(id);
+      if(!readers)expected.delete(id);
     }
     verificationMs+=performance.now()-start;
   };
@@ -137,11 +149,82 @@ try{
   }else verify(attached);
   info.baselineMs=rounded(performance.now()-loading-verificationMs);
   info.verifyMs=rounded(verificationMs);
-  assert.equal(expected.size,0);
+  assert.equal(verified.size,cells);
   assert(info.pages>1&&info.concurrentEdits>0);
   console.table(info);
+  if(readers){
+    await runtime.close();runtime=undefined;
+    await downloadWhileDigging();
+  }
 }finally{
   if(open)await journal.close();
   if(runtime)await runtime.close();
   rmSync(dir,{recursive:true,force:true});
+}
+
+// Independent WebSocket sessions with real gzip HTTP streams and a durable
+// shovel operation in the same area. Decode every page on the receiving side.
+async function downloadWhileDigging(){
+  const server=createWorldServer(config,{saveDirectory:dir,antiCheatEnabled:!trust});
+  const peers:Peer[]=[];
+  try{
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const host='127.0.0.1:'+(server.address() as AddressInfo).port;
+    const origin='http://'+host;
+    const region={cells:[...new Set([...keys,buildCell(px,pz)])],fields:[...new Set([...tiles,groundTile(px,pz+2)])]};
+    region.cells=[...new Set([...region.cells,...region.fields.map(parentCell)])];
+    const crew=Array.from({length:readers+1},()=>{
+      const peer=new Peer('ws://'+host+'/api/events');peers.push(peer);return peer;
+    });
+    const [actor,...observers]=crew;
+    await actor.enter(digger,trust,region);
+    const joined=performance.now();
+    await Promise.all(observers.map((p,i)=>p.enter('settlement-reader-'+i,trust,region)));
+    const joinMs=rounded(performance.now()-joined);
+    const aim=actor.aim(store,[0,-.8,.6],'stream-excavation-001');
+    assert(aim,'Missing shovel target');
+    const before=await (await fetch(origin+'/api/performance')).json();
+    const start=performance.now();
+    actor.maxGap=0;actor.snapshots=0;actor.previous=start;
+    let firstMs=0,receipt:Promise<number>|undefined;
+    const times=await Promise.all(observers.map(async peer=>{
+      const session=(await peer.wait('hello')).message.connection;
+      const params=new URLSearchParams({tiles:region.fields.join(','),session,generation:'1'});
+      const res=await fetch(origin+'/api/ground?'+params,{headers:{'accept-encoding':'gzip'},signal:AbortSignal.timeout(120000)});
+      assert(res.ok&&res.headers.get('content-encoding')==='gzip');
+      const seen=new Set<string>();
+      for await(const page of readRegionPages(res.body!)){
+        if(!receipt){
+          const sent=performance.now();
+          firstMs=rounded(sent-start);
+          receipt=actor.strike(aim.request).then(frame=>{
+            assert(frame.message.result.ok,frame.message.result.error);
+            return rounded(frame.at-sent);
+          });
+        }
+        for(const cell of page as SavedGround[]){
+          const id='terrain:'+cell.slice(0,3).join(':');
+          // The live swing adds fresh cells on the other side of spawn.
+          if(!expected.has(id))continue;
+          assert(!seen.has(id));seen.add(id);
+          assert.deepEqual(cell,expected.get(id));
+        }
+      }
+      assert.equal(seen.size,cells);
+      return rounded(performance.now()-start);
+    }));
+    assert(receipt);
+    const receiptMs=await receipt;
+    const events=await Promise.all(peers.map(p=>p.wait('world',aim.request.requestId)));
+    assert(events.every(e=>e.message.excavation&&e.bytes<=2048));
+    const after=await (await fetch(origin+'/api/performance')).json();
+    const tickHz=rounded((after.tick-before.tick)*1000/(performance.now()-start));
+    console.table({mode:trust?'trust':'strict',readers,joinMs,firstMs,downloadMs:Math.max(...times),cellsPerReader:cells,
+      receiptMs,strokeBytes:events[0].bytes,peersObserved:events.length,tickHz,p95TickMs:rounded(after.p95TickMs),
+      snapshots:actor.snapshots,maxGapMs:rounded(actor.maxGap)});
+  }finally{
+    for(const peer of peers)peer.socket.terminate();
+    server.closeAllConnections();
+    await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
 }

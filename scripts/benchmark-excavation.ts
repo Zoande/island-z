@@ -1,4 +1,4 @@
-import {readCrew,type Roster} from '../shared/crew-pack';
+import {Peer} from './loopback-peer';
 import {replayGround,restoreGround} from '../shared/terrain-stroke';
 /** Real loopback WebSockets and isolated durable saves. No GPU or running server needed. */
 import assert from 'node:assert/strict';
@@ -7,17 +7,15 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {AddressInfo} from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
-import {WebSocket} from 'ws';
 import {createWorldServer} from '../server/app';
 import {emptyInventory,addItems} from '../shared/inventory';
 import {swingInterval,workTool} from '../shared/tools';
 import {WorldJournal} from '../server/journal';
 import {BuildStore} from '../server/build-store';
-import {encodeMessage, decodeMessage, PROTOCOL_VERSION} from '../shared/network';
-import {CHARACTER} from '../shared/character';
+import {decodeMessage} from '../shared/network';
 import {buildCell} from '../shared/object-registry';
 import type {Point3} from '../shared/rocks';
-import type {SolidRecord, WorldAction} from '../shared/destruction';
+import type {SolidRecord} from '../shared/destruction';
 
 const config = {seed:'two-client-trust-check', islandSizeMeters:1024};
 const enforce = process.argv.includes('--check');
@@ -26,66 +24,7 @@ const option=(name:string)=>process.argv.find(v=>v.startsWith('--'+name+'='))?.s
 const tool=option('tool')??'hands',rounds=Number(option('rounds')??1);
 assert(tool==='hands'||tool==='shovel'||tool==='pickaxe','Use --tool=hands, shovel or pickaxe');
 assert(Number.isInteger(rounds)&&rounds>=1&&rounds<=12,'Use --rounds=1 through --rounds=12');
-const crew=process.argv.includes('--full-poses')||process.argv.includes('--legacy')?undefined:1;
-const movement=process.argv.includes('--legacy')?undefined:1;
 const identity=(n:number)=>'digger-shore-'+String(n).padStart(4,'0');
-
-type Frame = {at:number; bytes:number; message:any};
-class Peer {
-  roster?:Roster;
-  snapshotBytes=0; snapshots=0; previous=0; maxGap=0;
-  frames: Frame[] = [];
-  welcome!: {id:string; state:{feet:Point3}; antiCheatEnabled:boolean};
-  socket: WebSocket;
-  constructor(url:string) {
-    this.socket = new WebSocket(url);
-    this.socket.on('message', data => {
-      const bytes = new Uint8Array(data as Buffer);
-      const at = performance.now(), message = decodeMessage(bytes,32*1024*1024);
-      if(message.type==='roster'){this.roster=message;this.snapshotBytes+=bytes.length;return;}
-      if(message.type==='players'){
-        if(message.rows)readCrew(this.roster,message);
-        if(this.previous)this.maxGap=Math.max(this.maxGap,at-this.previous);
-        this.previous=at;this.snapshotBytes+=bytes.length;this.snapshots++;
-      }
-      else this.frames.push({at,bytes:bytes.length,message});
-    });
-  }
-  send(m:unknown) { this.socket.send(encodeMessage(m)); }
-  async wait(type:string, id?:string) {
-    const end = performance.now()+20_000;
-    while (performance.now()<end) {
-      const result = this.frames.find(({message:m}) => m.type===type && (!id || (m.id??m.patch?.actionId)===id));
-      if (result) return result;
-      if (this.socket.readyState===WebSocket.CLOSED) throw Error('Socket closed waiting for '+type);
-      await delay(5);
-    }
-    throw Error('Timeout waiting for '+type+' '+id);
-  }
-  async enter(identity:string, trust:boolean) {
-    await this.wait('hello');
-    this.send({type:'join',compact:true,movement,crew,version:PROTOCOL_VERSION,identity,nickname:identity});
-    this.welcome = (await this.wait('welcome')).message;
-    assert.equal(this.welcome.antiCheatEnabled,!trust);
-    assert.equal((this.welcome as {crew?:number}).crew,crew);
-    const [x,,z] = this.welcome.state.feet;
-    this.send({type:'subscribe',cells:[buildCell(x,z)],generation:1});
-    await this.wait('subscribed');
-  }
-  aim(store:BuildStore,direction:Point3,requestId:string) {
-    const feet=this.welcome.state.feet, eye:Point3=[feet[0],feet[1]+CHARACTER.eyeHeight,feet[2]];
-    const hit=store.scene.raycast(eye,direction,4,false,true);
-    if (hit?.solid?.prop.kind!=='terrain') return;
-    const targetId=hit.solid.id;
-    const request:WorldAction={requestId,worldKey:store.worldKey,sessionId:this.welcome.id,targetId,
-      targetRevision:store.scene.edits.get(targetId)?.revision??0,action:'cut',eye,feet,direction};
-    return {point:hit.point,request};
-  }
-  strike(request:WorldAction) {
-    this.send({type:'command',kind:'action',inputSeq:0,request});
-    return this.wait('receipt',request.requestId);
-  }
-}
 
 async function run(trust:boolean, concurrent:boolean) {
   const directory=mkdtempSync(join(tmpdir(),'island-excavation-'));
