@@ -140,12 +140,13 @@ ${lodShader}
 @group(1) @binding(1) var materialSampler: sampler;
 @group(1) @binding(2) var normalRoughness: texture_2d_array<f32>;
 struct Material { tile: vec4f, flags: vec4f, tint: vec4f };
-@group(1) @binding(3) var<uniform> material: Material;
+${compact?'@group(1) @binding(3) var<uniform> material: Material;':
+  'const material=Material(vec4f(0,0,1,1),vec4f(0,1,0,0),vec4f(1));'}
 @group(1) @binding(4) var groundAlbedo: texture_2d_array<f32>;
 @group(1) @binding(5) var groundNormal: texture_2d_array<f32>;
 struct Vertex {
-  @location(0) position: vec3f, @location(1) normal: vec3f,
-  @location(2) uv: vec2f, ${compact?'':'@location(3) weights: vec4f,'}
+  @location(0) position: vec3f,
+  ${compact?'@location(1) normal: vec3f, @location(2) uv: vec2f,':'@location(1) normal: vec4f, @location(3) weights: vec4f,'}
   @location(4) instance: vec4f, @location(5) rotation: vec4f,
   ${compact?'':'@location(6) extraWeights: vec4f,'}
   ${compact?'@location(7) fade: vec3f,':''}
@@ -161,7 +162,8 @@ fn transform(v: Vertex) -> Interpolated {
   var p = v.position * v.instance.w;
   let q = v.rotation;
   p += 2.0 * cross(q.xyz, cross(q.xyz, p) + q.w * p);
-  let n = v.normal + 2.0 * cross(q.xyz, cross(q.xyz, v.normal) + q.w * v.normal);
+  let n = v.normal.xyz + 2.0 * cross(q.xyz, cross(q.xyz, v.normal.xyz) + q.w * v.normal.xyz);
+  let coordinates = ${compact?'v.uv':'v.position.xz'};
   let anchor = v.instance.xyz;
   if (material.flags.z > 0.0 && frame.settings.z < .5) {
     // Vegetation bends with a shared long wave and a faster ripple along
@@ -171,7 +173,7 @@ fn transform(v: Vertex) -> Interpolated {
     let time = frame.time.x;
     let above = max(v.position.y, 0.0);
     let leafy = material.flags.x == 2.0;
-    let tip = clamp(1.0-v.uv.y,0.0,1.0);
+    let tip = clamp(1.0-coordinates.y,0.0,1.0);
     let sway = select(min(above,2.4),min(above,3.8)*(.08+.92*tip),leafy);
     let amount = material.flags.z * sway * lighting.weather.z;
     let gust = sin(time*1.52+phase) + .38*sin(time*2.35+phase*2.15);
@@ -182,7 +184,7 @@ fn transform(v: Vertex) -> Interpolated {
   var out: Interpolated;
   out.position = p + anchor;
   out.clip = frame.vp * vec4f(out.position, 1.0);
-  out.normal = n; out.uv = v.uv; out.weights = ${compact?'vec4f(0.0)':'v.weights'};
+  out.normal = n; out.uv = coordinates; out.weights = ${compact?'vec4f(0.0)':'v.weights'};
   out.extraWeights = ${compact?'vec4f(0.0)':'v.extraWeights'};
   out.fade=${compact?'v.fade':'vec3f(1.0,0.0,1.0)'};
   if(material.flags.x==8.0){

@@ -1,3 +1,4 @@
+import {terrainVertices,terrainLayout} from './terrain-vertices';
 import {GroundBatches,groundBatchRadius} from './ground-batches';
 import {MiningMask} from './mining-mask';
 import {windfalls} from '../shared/windfall';
@@ -261,7 +262,8 @@ export class IslandRenderer {
     this.device.queue.writeBuffer(buffer, 0, data.buffer as ArrayBuffer, data.byteOffset, data.byteLength);
   }
   private mesh(data: GeometryData): Mesh {
-    const vertices=['terrain','water','ocean'].includes(data.material)?data.vertices:compactVertices(data.vertices);
+    const vertices=data.material==='terrain'?terrainVertices(data.vertices):
+      data.material==='water'||data.material==='ocean'?data.vertices:compactVertices(data.vertices);
     const indices=compactIndices(data.indices);
     return { vertex: this.upload(vertices, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, data.material + ' vertices'), index: this.upload(indices, GPUBufferUsage.INDEX, data.material + ' indices'), indexFormat:indices instanceof Uint16Array?'uint16':'uint32',count: data.indices.length, material: data.material };
   }
@@ -332,7 +334,7 @@ export class IslandRenderer {
     const depthStencil: GPUDepthStencilState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' };
     this.device.pushErrorScope('validation');
     this.scenePipeline = await this.device.createRenderPipelineAsync({ label: 'Opaque scene', layout: sceneLayout,
-      vertex: { module: sceneModule, entryPoint: 'vertexMain', buffers: [vertexLayout, instanceLayout] },
+      vertex: { module: sceneModule, entryPoint: 'vertexMain', buffers: [terrainLayout, instanceLayout] },
       fragment: { module: sceneModule, entryPoint: 'fragmentMain', targets: [{ format: 'rgba16float' }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil,
     });
@@ -348,8 +350,8 @@ export class IslandRenderer {
     this.sceneryEqualPipeline=await this.device.createRenderPipelineAsync({label:'Visible scenery shading',layout:sceneLayout,vertex:{module:sceneryModule,entryPoint:'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:sceneryModule,entryPoint:'fragmentMain',targets:[{format:'rgba16float'}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{...depthStencil,depthWriteEnabled:false,depthCompare:'equal'}});
     this.editLayout=this.device.createBindGroupLayout({entries:[{binding:0,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'read-only-storage'}}]});
     const minedModule=await createModule(minedSceneShader,'Mined terrain surface WGSL');
-    this.minedPipeline=await this.device.createRenderPipelineAsync({label:'Mined terrain skin',layout:this.device.createPipelineLayout({bindGroupLayouts:[frameLayout,this.materialLayout,this.editLayout]}),vertex:{module:minedModule,entryPoint:'vertexMain',buffers:[vertexLayout,instanceLayout]},fragment:{module:minedModule,entryPoint:'fragmentMain',targets:[{format:'rgba16float'}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil});
-    this.minedShadowPipeline=await this.device.createRenderPipelineAsync({label:'Mined terrain shadows',layout:this.device.createPipelineLayout({bindGroupLayouts:[frameOnlyLayout,this.materialLayout,this.editLayout]}),vertex:{module:minedModule,entryPoint:'shadowVertex',buffers:[vertexLayout,instanceLayout]},fragment:{module:minedModule,entryPoint:'shadowFragment',targets:[]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{...depthStencil,depthBias:2,depthBiasSlopeScale:1.15}});
+    this.minedPipeline=await this.device.createRenderPipelineAsync({label:'Mined terrain skin',layout:this.device.createPipelineLayout({bindGroupLayouts:[frameLayout,this.materialLayout,this.editLayout]}),vertex:{module:minedModule,entryPoint:'vertexMain',buffers:[terrainLayout,instanceLayout]},fragment:{module:minedModule,entryPoint:'fragmentMain',targets:[{format:'rgba16float'}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil});
+    this.minedShadowPipeline=await this.device.createRenderPipelineAsync({label:'Mined terrain shadows',layout:this.device.createPipelineLayout({bindGroupLayouts:[frameOnlyLayout,this.materialLayout,this.editLayout]}),vertex:{module:minedModule,entryPoint:'shadowVertex',buffers:[terrainLayout,instanceLayout]},fragment:{module:minedModule,entryPoint:'shadowFragment',targets:[]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{...depthStencil,depthBias:2,depthBiasSlopeScale:1.15}});
     const editModule=await createModule(predictedSceneryShader,'Immediate local destruction WGSL'),editLayout=this.device.createPipelineLayout({bindGroupLayouts:[frameLayout,this.materialLayout,this.editLayout]}),editShadowLayout=this.device.createPipelineLayout({bindGroupLayouts:[frameOnlyLayout,this.materialLayout,this.editLayout]});
     this.editPipelines={};for(const mode of ['shade','equal','depth','shadow'])this.editPipelines[mode]=await this.device.createRenderPipelineAsync({label:'Predicted solid '+mode,layout:mode==='shadow'?editShadowLayout:editLayout,vertex:{module:editModule,entryPoint:mode==='shadow'?'shadowVertex':'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:editModule,entryPoint:mode==='shadow'?'shadowFragment':mode==='depth'?'depthFragment':'fragmentMain',targets:mode==='shadow'?[]:[{format:'rgba16float',writeMask:mode==='depth'?0:GPUColorWrite.ALL}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:mode==='shadow'?{...depthStencil,depthBias:2,depthBiasSlopeScale:1.15}:mode==='equal'?{...depthStencil,depthWriteEnabled:false,depthCompare:'equal'}:depthStencil});
     const previewModule=await createModule(buildPreviewShader,'Building preview WGSL');
@@ -360,7 +362,7 @@ export class IslandRenderer {
     this.previewGroup=this.device.createBindGroup({layout:previewLayout,entries:[{binding:0,resource:{buffer:this.previewUniform}}]});
     this.previewPipeline=await this.device.createRenderPipelineAsync({label:'Translucent building preview',layout:this.device.createPipelineLayout({bindGroupLayouts:[frameLayout,this.materialLayout,previewLayout]}),vertex:{module:previewModule,entryPoint:'vertexMain',buffers:[sceneryLayout,sceneryInstanceLayout]},fragment:{module:previewModule,entryPoint:'fragmentMain',targets:[{format:'rgba16float',blend:{color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha',operation:'add'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha',operation:'add'}}}]},primitive:{topology:'triangle-list',cullMode:'none'},depthStencil:{format:'depth32float',depthWriteEnabled:false,depthCompare:'less-equal'}});
     this.shadowPipeline = await this.device.createRenderPipelineAsync({ label: 'Alpha-tested shadows', layout: shadowLayout,
-      vertex: { module: sceneModule, entryPoint: 'shadowVertex', buffers: [vertexLayout, instanceLayout] },
+      vertex: { module: sceneModule, entryPoint: 'shadowVertex', buffers: [terrainLayout, instanceLayout] },
       fragment: { module: sceneModule, entryPoint: 'shadowFragment', targets: [] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: { ...depthStencil, depthBias: 2, depthBiasSlopeScale: 1.15 },
@@ -1004,7 +1006,7 @@ export class IslandRenderer {
       const signature = `${neighbors.join(':')}/${floorSignature}`;
       if (signature !== chunk.seam) {
         const vertices = gradedChunk(this.buildScene,this.world,d,neighbors);
-        this.write(chunk.mesh.vertex, vertices); chunk.seam = signature; chunk.surfaceVertices = vertices;
+        this.write(chunk.mesh.vertex,terrainVertices(vertices)); chunk.seam = signature; chunk.surfaceVertices = vertices;
         let min=Infinity,max=-Infinity;for(let i=1;i<vertices.length;i+=VERTEX_FLOATS){min=Math.min(min,vertices[i]);max=Math.max(max,vertices[i]);}chunk.renderBounds=[min,max];
       }
     }
