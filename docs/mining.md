@@ -42,4 +42,6 @@ divergent baseline initiates regional recovery. Ground streams through
 `/api/ground` separately from the larger building regions. The network
 worker keeps movement and remote poses flowing while pages arrive.
 
-For representative workloads and runnable checks see [the overhaul guide](overhaul.md).
+Run `npm run check:ground-preview -- --check` to measure worker latency.
+Use `npm run benchmark:settlement -- --tiled --readers=8 --trust` to test
+rejoining a populated region while another player digs.

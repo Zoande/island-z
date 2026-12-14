@@ -38,7 +38,7 @@ one dirt, sand, or stone according to its material. Failed strokes, repair, and
 cutting crafted objects do not grant resources. Resources are collected directly
 when there is room in inventory; there are no dropped pickup objects yet.
 
-Hand crafting makes the six [work tools](overhaul.md#first-expedition), timber and stone walls, floors, torches, crutches, bandages,
+Hand crafting makes the six [work tools](../shared/tools.ts), timber and stone walls, floors, torches, crutches, bandages,
 and a crafting desk.
 Craft the desk with ten wood, put it in a hotbar slot, select it, and click to place
 it. Aim at a desk within three metres and press **E** to open its expanded Craft

@@ -1,9 +1,5 @@
 # Destruction and repair
 
-The [overhaul guide](overhaul.md) covers the active prediction, transport
-and persistence paths. This document also describes the original full-volume
-mesher, which remains available for legacy and split objects.
-
 Capture the mouse and hold **right-click** within four metres. The selected
 tool determines the stroke shape, depth and cadence. With bare hands, small
 fixtures can be dismantled. Hold **R** for repair or to backfill ground.
@@ -76,7 +72,7 @@ global revision. Client collision activation is independent of rendering jobs.
 For compatible clients, ordinary cuts travel as local brush parameters,
 a revision and a checksum. Full records remain available for recovery,
 repairs and unsupported operations. Tiny disconnected pieces can use a
-compact coordinate list. See [hosting and saved islands](overhaul.md#hosting-and-saved-islands)
+compact coordinate list. See [world settings](../README.md#world-settings)
 for generator selection.
 
 ## Diagnostics and checks
@@ -101,5 +97,6 @@ npm run profile -- voxel-depth depth-compare
 The `check:destruction` and `check:prediction` scripts run a Chromium
 client and protocol peer through a delayed region load, reconnect, seating,
 two cuts on one wall, a multi-cell excavation and a reload. Both peers
-compare the saved samples. The [overhaul benchmarks](overhaul.md#what-was-measured)
-use separate WebSocket peers. They do not measure multiple rendering GPUs.
+compare the saved samples. Run `npm run benchmark:excavation -- --check` to test
+concurrent edits with WebSocket peers. Add `--players=32 --tool=shovel --rounds=3`
+to exercise group digging and late-join replay.

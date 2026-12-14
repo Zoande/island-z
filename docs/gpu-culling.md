@@ -90,6 +90,4 @@ keeping distinct material draws.
 
 The Chromium check exercises nonzero offsets, a moving view, camera and
 shadow visibility, shared selections, root removal and restoration, and a
-building update during reuse of a natural page. The trench fixture used one
-page and two dispatches for 607 draws. The captured image was byte-identical
-to the previous per-draw culler on the same software WebGPU adapter.
+building update during reuse of a natural page.

@@ -4,10 +4,6 @@ A TypeScript cooperative island explorer with a direct WebGPU/WGSL renderer,
 authoritative player simulation, and persistent building and destruction.
 Players join by nickname with a remembered anonymous browser identity.
 
-![Morning light over Split Rock Cove in the WebGPU client](client/art/split-rock.jpg)
-
-[See the in-game gallery, save compatibility and multiplayer measurements](docs/overhaul.md)
-
 Start on the shore with empty hands. Right-click a tree or a rock to gather
 wood and stone. Press **B** to craft a field shovel (3 wood and 1 stone) or
 a stone pickaxe (3 wood and 4 stone). Put it on the hotbar and select it with
@@ -448,4 +444,4 @@ With hands selected, many small objects dismantle in a single press.
 Hold **R** over surviving structure to repair it or over excavated ground
 to spend dirt or sand on backfill. The server checks clearance before filling.
 Changes affect shadows, collisions, resources and saved structural support.
-See [terrain mining](docs/mining.md) and [the implementation guide](docs/overhaul.md).
+See [terrain mining](docs/mining.md) and [destruction and repair](docs/destruction.md).

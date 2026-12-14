@@ -1,7 +1,6 @@
 # Building foundations
 
-The [overhaul guide](overhaul.md#building-together) covers the current
-building and furniture set. Framing, roof planes, supports and stairs live in
+Framing, roof planes, supports and stairs live in
 `shared/framing.ts`. See `shared/access.ts` for ladders and hatches and
 `shared/cabinetry.ts` for joinery. **F** operates doors, shutters, hatches,
 lanterns and seats. **E** opens a desk or chest. Destruction can remove a
