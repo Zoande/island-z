@@ -1,3 +1,4 @@
+import {GeometryQueue} from './geometry-queue';
 import {groundTile} from '../shared/ground-regions';
 import type {GroundMeshJob} from './volume.worker';
 import {groundView} from './ground-batches';
@@ -41,7 +42,7 @@ export class DestructionController {
   private recentCuts=new Set<string>();
   private predictor?:Worker;private predictions=new Map<string,string>();
   private stopped=false;private abort=new AbortController();private sessionId=crypto.randomUUID();
-  private worker?:Worker;private workerBusy=false;private jobId=0;private tasks=new Map<string,SolidRecord>();private current?:{record:SolidRecord;task:'mesh'|'boxes';ground?:SolidRecord[]};private generated=new Map<string,number>();
+  private worker?:Worker;private workerBusy=false;private jobId=0;private tasks=new GeometryQueue();private current?:{record:SolidRecord;task:'mesh'|'boxes';ground?:SolidRecord[]};private generated=new Map<string,number>();
   private meshes=new Map<string,VolumeMesh[]>();private meshLods=new Map<string,VolumeMesh[][]>();private boxes=new Map<string,CollisionBox[]>();private poses=new Map<string,{from:SolidRecord;to:SolidRecord;time:number}>();
   private worldRevision=-1;private predictionEpoch=new Map<string,number>();private predictionStartedAt=new Map<string,number>();readonly stages=new Map<string,number[]>();
   private workerCache?:{templates:number;bytes:number};
@@ -331,31 +332,15 @@ export class DestructionController {
   private dispatch(){
     if(this.workerBusy||!this.worker||!this.tasks.size||this.stopped)return;
     const p=this.camera.position,priority=new Set([...this.pending.values()].map(a=>a.request.targetId));
-    let first:SolidRecord|undefined,best=Infinity;
-    // Keep a small, distance-ordered prefix. Re-assess priority after each
-    // batch so rebuilding a large village never starves a fresh local hit.
-    const nearest:{record:SolidRecord;score:number}[]=[];
-    for(const record of this.tasks.values()){
-      const loc=record.pose?.position;
-      const score=priority.has(record.id)?-1:((loc?.[0]??record.prop.x)-p[0])**2+((loc?.[2]??record.prop.z)-p[2])**2;
-      if(score<best){first=record;best=score;}
-      if(!record.volume.soil||(nearest.length===6&&score>=nearest[5].score))continue;
-      let i=nearest.length;
-      while(i>0&&nearest[i-1].score>score)i--;
-      nearest.splice(i,0,{record,score});
-      if(nearest.length>6)nearest.pop();
-    }
-    if(!first)return;
-    const record=first,target=record.id;
+    const jobs=this.tasks.take(p,priority);
+    const record=jobs[0],target=record.id;
     if(record.volume.soil){
-      const ground=nearest.map(n=>n.record);
-      for(const r of ground)this.tasks.delete(r.id);
+      const ground=jobs;
       this.current={record,task:'mesh',ground};this.workerBusy=true;
       const job:GroundMeshJob={id:++this.jobId,task:'ground',cells:ground.map(r=>({source:r.source,state:r.volume}))};
       this.worker.postMessage(job);
       return;
     }
-    this.tasks.delete(target);
     const task=toolMode(record.prop,'hatchet')==='whole'?'boxes':'mesh';
     this.current={record,task};this.workerBusy=true;
     this.log('geometry-queued',{target,revision:record.revision,task,bricks:Object.keys(record.volume.bricks).length});
