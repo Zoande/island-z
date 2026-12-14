@@ -20,10 +20,50 @@ const cases=Array.from({length:16},(_,mask)=>{
 // A cell has at most 8 * 17³ slots, so a one-based index fits in 16 bits.
 const edgeSlot=new Uint8Array(LAYER+SIDE+1);
 [1,SIDE-1,SIDE,LAYER-1,LAYER,LAYER+SIDE-1,LAYER+SIDE].forEach((delta,i)=>edgeSlot[delta]=i+1);
+const localX=Uint8Array.from({length:COUNT},(_,i)=>i%SIDE);
+const localY=Uint8Array.from({length:COUNT},(_,i)=>Math.floor(i/SIDE)%SIDE);
+const localZ=Uint8Array.from({length:COUNT},(_,i)=>Math.floor(i/LAYER));
+const offsets=[0,1,SIDE,SIDE+1,LAYER,LAYER+1,LAYER+SIDE,LAYER+SIDE+1];
+
+// Inside/outside at the eight corners determines the topology and winding.
+// Compile the six tetrahedra together so each crossing is evaluated just once.
+// Sampling edge midpoints here suffices: the winding of a tetrahedral section
+// cannot reverse as a crossing slides along its edge.
+const patterns=Array.from({length:256},(_,mask)=>{
+  const pairs:number[]=[],triangles:number[]=[],cache=new Map<number,number>();
+  const midpoint=(n:number,coord:Uint8Array)=>coord[pairs[n*3]]+coord[pairs[n*3+1]];
+  function edge(i:number,j:number){
+    const key=Math.min(i,j)*8+edgeSlot[Math.abs(i-j)];
+    const known=cache.get(key);
+    if(known!==undefined)return known;
+    const slot=pairs.length/3;
+    pairs.push(i,j,key);cache.set(key,slot);
+    return slot;
+  }
+  function triangle(a:number,b:number,c:number){
+    const i=pairs[a*3],j=pairs[a*3+1];
+    const [dx,dy,dz]=[localX,localY,localZ].map(coord=>coord[j]-coord[i]);
+    const [u,v,w]=[localX,localY,localZ].map(coord=>midpoint(b,coord)-midpoint(a,coord));
+    const [x,y,z]=[localX,localY,localZ].map(coord=>midpoint(c,coord)-midpoint(a,coord));
+    if((v*z-w*y)*dx+(w*x-u*z)*dy+(u*y-v*x)*dz>0)triangles.push(a,b,c);
+    else triangles.push(a,c,b);
+  }
+  for(const tet of tetrahedra){
+    const inside=tet.reduce((m,v,i)=>m|(((mask>>offsets.indexOf(v))&1)<<i),0);
+    const shape=cases[inside].map(index=>tet[index]);
+    if(!shape.length)continue;
+    const a=edge(shape[0],shape[1]),b=edge(shape[2],shape[3]),c=edge(shape[4],shape[5]);
+    triangle(a,b,c);
+    if(shape.length===8)triangle(a,c,edge(shape[6],shape[7]));
+  }
+  return {pairs,triangles};
+});
+// Twelve cube edges, six face diagonals, one body diagonal.
+const ids=new Uint16Array(19);
 const edges=new Uint16Array(COUNT*8);
 // Synchronous scratch space is local to this worker. Only exact-sized copies
 // of the emitted buffers leave the function (often by transferable message).
-let vertices=new Float64Array(2048*16),indices=new Uint32Array(4096*3);
+let vertices=new Float32Array(2048*16),indices=new Uint32Array(4096*3);
 
 /** Extract the exact zero set used for capsule floor selection and aiming.
  * Sharing vertices by lattice edge avoids duplicate material and normal work.
@@ -32,25 +72,24 @@ export function groundMesh(source:SolidSource,state:VolumeState):VolumeMesh[] {
   const values=groundSamples(source,state);
   let length=0,corners=0;
   edges.fill(0);
-  const vertex=(i:number,j:number)=>{
-    const a=values[i],b=values[j],t=a/(a-b);
-    const key=b===0?j*8:Math.min(i,j)*8+edgeSlot[Math.abs(i-j)];
+  const gradient=(index:number,p:number,s:number)=>p===0?2*(values[index+s]-values[index]):
+    p===GRID?2*(values[index]-values[index-s]):values[index+s]-values[index-s];
+  const vertex=(i:number,j:number,key:number)=>{
+    const a=values[i],b=values[j];
+    if(b===0)key=j*8;
     const old=edges[key];
     if(old)return old-1;
-    const id=length/16;
+    const t=a/(a-b),id=length/16;
     edges[key]=id+1;
-    const x=i%SIDE,y=Math.floor(i/SIDE)%SIDE,z=Math.floor(i/LAYER);
-    const u=j%SIDE,v=Math.floor(j/SIDE)%SIDE,w=Math.floor(j/LAYER);
+    const x=localX[i],y=localY[i],z=localZ[i],u=localX[j],v=localY[j],w=localZ[j];
     const px=(x+t*(u-x))/GRID,py=(y+t*(v-y))/GRID,pz=(z+t*(w-z))/GRID;
-    const gradient=(index:number,p:number,s:number)=>p===0?2*(values[index+s]-values[index]):
-      p===GRID?2*(values[index]-values[index-s]):values[index+s]-values[index-s];
     let nx=gradient(i,x,1)*(1-t)+gradient(j,u,1)*t;
     let ny=gradient(i,y,SIDE)*(1-t)+gradient(j,v,SIDE)*t;
     let nz=gradient(i,z,LAYER)*(1-t)+gradient(j,w,LAYER)*t;
     if(nx===0&&ny===0&&nz===0){nx=u-x;ny=v-y;nz=w-z;}
-    const norm=1/Math.hypot(nx,ny,nz);
+    const norm=1/Math.sqrt(nx*nx+ny*ny+nz*nz);
     if(length===vertices.length){
-      const grown=new Float64Array(vertices.length*2);
+      const grown=new Float32Array(vertices.length*2);
       grown.set(vertices);vertices=grown;
     }
     vertices[length]=px;vertices[length+1]=py;vertices[length+2]=pz;
@@ -60,32 +99,22 @@ export function groundMesh(source:SolidSource,state:VolumeState):VolumeMesh[] {
     length+=16;
     return id;
   };
-  function face(i:number,j:number,k:number,dx:number,dy:number,dz:number){
-    if(i===j||j===k||k===i)return;
-    const a=i*16,b=j*16,c=k*16;
-    const ax=vertices[b]-vertices[a],ay=vertices[b+1]-vertices[a+1],az=vertices[b+2]-vertices[a+2];
-    const bx=vertices[c]-vertices[a],by=vertices[c+1]-vertices[a+1],bz=vertices[c+2]-vertices[a+2];
-    if(corners===indices.length){
+  for(let z=0;z<GRID;z++)for(let y=0;y<GRID;y++)for(let x=0;x<GRID;x++){
+    const o=x+y*SIDE+z*LAYER;
+    const mask=+(values[o]<0)+2*(+(values[o+1]<0))+4*(+(values[o+SIDE]<0))+8*(+(values[o+SIDE+1]<0))+
+      16*(+(values[o+LAYER]<0))+32*(+(values[o+LAYER+1]<0))+64*(+(values[o+LAYER+SIDE]<0))+128*(+(values[o+LAYER+SIDE+1]<0));
+    if(mask===0||mask===255)continue;
+    const {pairs,triangles}=patterns[mask];
+    for(let n=0;n<pairs.length;n+=3)ids[n/3]=vertex(o+pairs[n],o+pairs[n+1],o*8+pairs[n+2]);
+    if(corners+triangles.length>indices.length){
       const grown=new Uint32Array(indices.length*2);
       grown.set(indices);indices=grown;
     }
-    const front=(ay*bz-az*by)*dx+(az*bx-ax*bz)*dy+(ax*by-ay*bx)*dz>0;
-    indices[corners++]=i;indices[corners++]=front?j:k;indices[corners++]=front?k:j;
-  }
-  for(let z=0;z<GRID;z++)for(let y=0;y<GRID;y++)for(let x=0;x<GRID;x++){
-    const o=x+y*SIDE+z*LAYER,s=values[o]<0;
-    if((values[o+1]<0)===s&&(values[o+SIDE]<0)===s&&(values[o+SIDE+1]<0)===s&&
-      (values[o+LAYER]<0)===s&&(values[o+LAYER+1]<0)===s&&(values[o+LAYER+SIDE]<0)===s&&
-      (values[o+LAYER+SIDE+1]<0)===s)continue;
-    for(const tet of tetrahedra){
-      const shape=cases[+(values[o+tet[0]]<0)+2*(+(values[o+tet[1]]<0))+4*(+(values[o+tet[2]]<0))+8*(+(values[o+tet[3]]<0))];
-      if(!shape.length)continue;
-      const i=o+tet[shape[0]],j=o+tet[shape[1]];
-      const dx=j%SIDE-i%SIDE,dy=Math.floor(j/SIDE)%SIDE-Math.floor(i/SIDE)%SIDE,dz=Math.floor(j/LAYER)-Math.floor(i/LAYER);
-      const a=vertex(i,j),b=vertex(o+tet[shape[2]],o+tet[shape[3]]),c=vertex(o+tet[shape[4]],o+tet[shape[5]]);
-      face(a,b,c,dx,dy,dz);
-      if(shape.length===8)face(a,c,vertex(o+tet[shape[6]],o+tet[shape[7]]),dx,dy,dz);
+    for(let n=0;n<triangles.length;n+=3){
+      const i=ids[triangles[n]],j=ids[triangles[n+1]],k=ids[triangles[n+2]];
+      if(i===j||j===k||k===i)continue;
+      indices[corners++]=i;indices[corners++]=j;indices[corners++]=k;
     }
   }
-  return corners?[{vertices:new Float32Array(vertices.subarray(0,length)),indices:indices.slice(0,corners),material:'terrain'}]:[];
+  return corners?[{vertices:vertices.slice(0,length),indices:indices.slice(0,corners),material:'terrain'}]:[];
 }
