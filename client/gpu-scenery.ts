@@ -1,6 +1,6 @@
 import type { LodBoundary } from './lod';
 
-/** One immutable scenery candidate. Every position is relative to the same
+/** One static transform with patchable root visibility. Every position is relative to the same
  * scene origin as the frame camera and frustum planes. */
 export interface GpuSceneryCandidate {
   /** Translation xyz, scale, quaternion xyzw. */
@@ -16,6 +16,7 @@ export interface GpuSceneryCandidate {
   boundaries?: readonly LodBoundary[];
   /** Natural props follow the 1000m per-prop and chunk range limits. */
   natural: boolean;
+  hidden?: boolean;
   /** Bounds of the source chunk, with its conservative full sphere. */
   chunk?: {
     x: number;
@@ -124,6 +125,7 @@ fn cull(@builtin(global_invocation_id) id: vec3u) {
   let horizontal = vec2f(f(candidates[base + 12u]), f(candidates[base + 13u]));
   let maxRange = f(candidates[base + 14u]);
   let flags = candidates[base + 15u];
+  if ((flags & 4u) != 0u) { return; }
   let natural = (flags & 1u) != 0u;
   let hasChunk = (flags & 2u) != 0u;
   var propRange = config.rangeBin.x;
@@ -209,7 +211,7 @@ function packCandidates(values: readonly GpuSceneryCandidate[]): Uint32Array {
     floats.set(c.sphere, at + 8);
     floats[at + 12] = c.horizontal[0]; floats[at + 13] = c.horizontal[1];
     floats[at + 14] = finiteRange(c.maxRange);
-    words[at + 15] = (c.natural ? 1 : 0) | (c.chunk ? 2 : 0);
+    words[at + 15] = candidateFlags(c);
     if (c.chunk) {
       floats.set(c.chunk.sphere, at + 16);
       floats[at + 20] = c.chunk.x; floats[at + 21] = c.chunk.z; floats[at + 22] = c.chunk.extent;
@@ -227,6 +229,9 @@ function packCandidates(values: readonly GpuSceneryCandidate[]): Uint32Array {
   return words;
 }
 
+function candidateFlags(c:GpuSceneryCandidate){
+  return (c.natural?1:0)|(c.chunk?2:0)|(c.hidden?4:0);
+}
 interface CandidateSource {
   key: readonly GpuSceneryCandidate[];
   buffer: GPUBuffer;
@@ -379,6 +384,18 @@ export class GpuSceneryCuller {
     pass.end();
   }
 
+  private flags=new Uint32Array(1);
+  /** All material parts and LODs reference the same packed source buffer. */
+  setHidden(candidates:readonly GpuSceneryCandidate[],index:number,hidden:boolean){
+    const c=candidates[index];
+    if(!!c.hidden===hidden)return;
+    c.hidden=hidden;
+    const source=this.candidateSources.get(candidates);
+    if(!source)return;
+    this.flags[0]=candidateFlags(c);
+    this.device.queue.writeBuffer(source.buffer,(index*32+15)*4,this.flags);
+  }
+
   acquireCandidates(candidates: readonly GpuSceneryCandidate[]): CandidateSource {
     const found = this.candidateSources.get(candidates);
     if (found) { found.refs++; return found; }
@@ -446,6 +463,7 @@ export function gpuSceneryReference(candidates: readonly GpuSceneryCandidate[], 
   const minDistance = config.distanceMin ?? 0, maxDistance = config.distanceMax ?? Infinity;
   for (let index = 0; index < candidates.length; index++) {
     const c = candidates[index], [x, y, z, scale, qx, qy, qz, qw] = c.transform;
+    if(c.hidden)continue;
     const distance = Math.hypot(c.horizontal[0] - frame.camera[0], c.horizontal[1] - frame.camera[2]);
     if (distance < minDistance || distance >= maxDistance) continue;
     if (c.natural && distance > (frame.naturalRange ?? 1000)) continue;

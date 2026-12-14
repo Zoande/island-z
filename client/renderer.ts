@@ -8,7 +8,7 @@ import {skyColumn,COVER_SIZE,COVER_RADIUS} from './shelter';
 import {rockSkin} from './rock-skin';
 import {restEye} from '../shared/rest';
 import {poseKit} from '../shared/access';
-import {terrainId} from '../shared/terrain-volume';
+import {PlantRoots,uprooted} from './plant-roots';
 import {groundCover,understorey} from '../shared/flora';
 import {coverGeometry,shrubGeometry} from './understorey';
 import {forestGeometry,windfallGeometry} from './tree-geometry';
@@ -242,7 +242,7 @@ export class IslandRenderer {
   }
   get resources() { return { groundCells:this.groundBatches.visible.length,groundDraws:this.groundBatches.draws.length,groundBytes:this.groundBatches.gpuBytes,miningProbes:this.groundMask.probes,maskBytes:this.groundMask.gpuBytes, coverRefreshes:this.coverRefreshes,chunks: this.chunks.size, textures: this.textures.length + this.targets.length + 4+(this.impostors?2:0), instanceBatches: this.viewBatchGroups.reduce((n,m)=>n+m.size,0)+this.shadowBatches.size+this.crewBatches.size+this.detailBatches.size+this.farBatches.size+this.gpuNaturalDraws.length+this.gpuBuiltDraws.length, drawCalls: this.drawCalls, triangles: this.triangles,
     sceneryInstances:this.visibleBatches.reduce((n,b)=>n+b.count,0)+(this.gpuActive?this.gpuStats.view:0),distantTreeInstances:[...this.farBatches.values()].reduce((n,b)=>n+b.count,0),shadowInstances:this.casterBatches.reduce((n,b)=>n+b.count,0)+(this.gpuActive?this.gpuStats.shadow:0),
-    sceneSceneryTriangles:this.visibleBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.viewTriangles:0),shadowSceneryTriangles:this.casterBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.shadowTriangles:0),pointLights:this.activePointLights,damagedObjects:this.damaged.size,gpuCulling:Number(this.gpuActive),gpuSceneryBatches:this.gpuNaturalDraws.length+this.gpuBuiltDraws.length,gpuSceneryRebuilds:this.gpuRebuilds,gpuCountSampleAge:this.gpuStats.frame<0?-1:this.frameNumber-this.gpuStats.frame }; }
+    sceneSceneryTriangles:this.visibleBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.viewTriangles:0),shadowSceneryTriangles:this.casterBatches.reduce((n,b)=>n+b.count*b.mesh.count/3,0)+(this.gpuActive?this.gpuStats.shadowTriangles:0),pointLights:this.activePointLights,damagedObjects:this.damaged.size,gpuCulling:Number(this.gpuActive),gpuSceneryBatches:this.gpuNaturalDraws.length+this.gpuBuiltDraws.length,gpuSceneryRebuilds:this.gpuRebuilds,plantChanges:this.plantRoots.changes,gpuCountSampleAge:this.gpuStats.frame<0?-1:this.frameNumber-this.gpuStats.frame }; }
   get estimatedGpuBytes() {
     const buffers=new Set<GPUBuffer>([this.uniform,this.detailUniform,this.coverUniform,this.lightingUniform,this.postUniform,this.farUniform,this.oceanInstance,this.toolInstance,...this.chipInstances.values(),this.previewInstance,this.previewUniform,...this.materialUniforms].filter(Boolean));
     const add=(mesh?:Mesh)=>{if(mesh){buffers.add(mesh.vertex);buffers.add(mesh.index);}};
@@ -804,35 +804,31 @@ export class IslandRenderer {
       this.gpuStats=stats;buffer.unmap();
     }).catch(()=>{}).finally(()=>{buffer.destroy();if(this.gpuStatsBuffer===buffer)this.gpuStatsBuffer=undefined;this.gpuStatsBusy=false;});};
   }
-  /** Ordinary grass never needs a second terrain query on the render thread.
-   * Check only an edited voxel containing the root of this placed plant. */
-  private uprooted(prop:Prop):boolean{
-    const scene=this.buildScene;
-    if(!scene?.edits.size)return false;
-    const inset=prop.kind==='bush'?.20:prop.kind==='pebble'?.08*prop.scale:prop.kind==='grass'&&prop.variant>=4?.028:.04;
-    const point:Point3=[prop.x,prop.y+inset-.025,prop.z];
-    return scene.edits.has(terrainId(point))&&scene.groundDistance(point)>0;
-  }
+  private plantRoots=new PlantRoots();
   private prepareGpuScenery(drawn:Resident[],signature:string,damageVisibility:string,camera:PlayerCamera) {
     const origin:Point3=[Math.floor(camera.position[0]/1024)*1024,0,Math.floor(camera.position[2]/1024)*1024];
     const originChanged=origin[0]!==this.gpuOrigin[0]||origin[2]!==this.gpuOrigin[2];
     this.gpuOrigin=origin;
-    const naturalSignature=`${signature}/${this.buildScene?.terrainRevision??0}/${damageVisibility}/${this.propInfoSignature}/${this.frontToBack}/${origin}`;
-    const builtSignature=`${this.buildScene?.revision??0}/${damageVisibility}/${this.propInfoSignature}/${this.frontToBack}/${origin}`;
+    const naturalSignature=`${signature}/${damageVisibility}/${this.propInfoSignature}/${this.frontToBack}/${origin}`;
+    const structureRevision=this.buildScene?this.buildScene.revision-this.buildScene.miningRevision:0;
+    const builtSignature=`${structureRevision}/${damageVisibility}/${this.propInfoSignature}/${this.frontToBack}/${origin}`;
     const settings=qualities[this.quality];
     const rebuild=(old:GpuSceneryDraw[],natural:boolean)=>{
+      if(natural)this.plantRoots.reset(this.buildScene);
       // Candidate data is shared across material parts and LODs.
       const groups=new Map<string,{meshes:Mesh[][];tree:boolean;view:GpuSceneryCandidate[];shadow:GpuSceneryCandidate[]}>();
       const add=(prop:Prop,id:string,chunk?:Resident)=>{
         if((!natural||prop.kind==='rock'||prop.kind==='windfall'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(id)?.removed||this.damaged.has(id)))return;
-        if(natural&&['grass','pebble','algae','bush'].includes(prop.kind)&&this.uprooted(prop))return;
         const info=this.renderInfo(prop,settings,!natural),key=`${prop.kind}/${prop.variant}/${prop.aperture??''}`;
         let group=groups.get(key);if(!group){group={meshes:info.meshes,tree:info.tree,view:[],shadow:[]};groups.set(key,group);}
         const transform=new Float32Array([prop.x-origin[0],prop.y,prop.z-origin[2],prop.scale,...orientation(prop.normal??[0,1,0],prop.rotation)]);
         const candidate:GpuSceneryCandidate={transform,sphere:[prop.x-origin[0],info.centerY,prop.z-origin[2],info.radius],horizontal:[prop.x-origin[0],prop.z-origin[2]],maxRange:natural?1000:1e20,natural,range:info.range,boundaries:info.boundaries};
         if(chunk){const d=chunk.data,e=BASE_CHUNK*2**d.level;candidate.chunk={x:d.x-origin[0],z:d.z-origin[2],extent:e,sphere:[d.x+e/2-origin[0],(d.minHeight+d.maxHeight)/2+40,d.z+e/2-origin[2],Math.hypot(e/2+40,e/2+40,(d.maxHeight-d.minHeight)/2+80)]};}
         group.view.push(candidate);
-        if(!natural||prop.kind!=='grass'&&prop.kind!=='algae')group.shadow.push({...candidate,boundaries:info.shadowBoundaries});
+        const casts=!natural||prop.kind!=='grass'&&prop.kind!=='algae';
+        if(casts)group.shadow.push({...candidate,boundaries:info.shadowBoundaries});
+        if(natural&&['grass','pebble','algae','bush'].includes(prop.kind))
+          this.plantRoots.track(prop,group.view,casts?group.shadow:undefined);
       };
       if(natural){for(const chunk of drawn)if(chunk.data.level<=4)for(const prop of chunk.placedProps??[])add(prop,naturalId(prop),chunk);}
       else for(const solid of this.buildScene?.placed.values()??[])add(solid.prop,solid.id);
@@ -867,6 +863,7 @@ export class IslandRenderer {
     let rebuilt=false;
     if(originChanged||naturalSignature!==this.gpuNaturalSignature){rebuilt=true;this.gpuNaturalDraws=rebuild(this.gpuNaturalDraws,true);this.gpuNaturalSignature=naturalSignature;}
     if(originChanged||builtSignature!==this.gpuBuiltSignature){rebuilt=true;this.gpuBuiltDraws=rebuild(this.gpuBuiltDraws,false);this.gpuBuiltSignature=builtSignature;}
+    this.plantRoots.flush(this.gpuCuller!);
     if(rebuilt){this.gpuDraws=[...this.gpuNaturalDraws,...this.gpuBuiltDraws].sort((a,b)=>a.bin-b.bin);this.gpuBatches=this.gpuDraws.map(draw=>draw.batch);}
   }
   private append(mesh:Mesh,values:Float32Array,shadow=false,distance=Infinity,target?:Map<Mesh,Batch>) {
@@ -1133,7 +1130,7 @@ export class IslandRenderer {
       if(!sphereInFrustum(viewPlanes,cx,cy,cz,chunkRadius)&&!sphereInFrustum(lightPlanes,cx,cy,cz,chunkRadius))continue;
       if(Math.hypot(Math.max(d.x-camera.position[0],0,camera.position[0]-d.x-e),Math.max(d.z-camera.position[2],0,camera.position[2]-d.z-e))>1000)continue;
       for (const prop of chunk.placedProps ?? []) {
-      if(['grass','pebble','algae','bush'].includes(prop.kind)&&this.uprooted(prop))continue;
+      if(['grass','pebble','algae','bush'].includes(prop.kind)&&uprooted(this.buildScene,prop))continue;
       if((prop.kind==='rock'||prop.kind==='windfall'||isTreeKind(prop.kind))&&(this.buildScene?.edits.get(naturalId(prop))?.removed||this.damaged.has(naturalId(prop))))continue;
       const distance = Math.hypot(prop.x - camera.position[0], prop.z - camera.position[2]);
       if(distance>1000)continue;
@@ -1388,7 +1385,7 @@ export class IslandRenderer {
     void this.software?.present().catch(error=>this.onFatal(String(error)));
     this.profiler.endStage('encodeSubmit',stage);
   }
-  dispose() {this.editObservers.length=0;for(const label of this.labels.values())label.remove();this.labels.clear();
+  dispose() {this.plantRoots.reset();this.editObservers.length=0;for(const label of this.labels.values())label.remove();this.labels.clear();
     this.disposed = true;
     this.software?.dispose();
     this.gpuProfiler?.dispose();

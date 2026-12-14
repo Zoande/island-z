@@ -97,6 +97,19 @@ async function run(){
     compare(gpuRows.records,expected,'indirect render candidate compaction');
     assert(gpuPixels.length===cpuPixels.length&&gpuPixels.every((value,index)=>value===cpuPixels[index]),'drawIndexedIndirect depth-prepass/equal pixels differed from the CPU direct draw');
     observed.push({label:'same-encoder compute + indirect depth/equal draw',count:gpuRows.count,depthPrepassCount:gpuRows.args[1],equalShadingCount:gpuRows.args[1],pixelBytesCompared:gpuPixels.length});
+    if(candidates.length){
+      const index=Math.floor(candidates.length/2);
+      culler.setHidden(candidates,index,true);
+      const hidden=await dispatch(device,drawBatch,frameBuffer,f);
+      assert(hidden.count===gpuRows.count-1,'A removed root remained visible');
+      compare(hidden.records,gpuSceneryReference(candidates,drawConfig,f).map(item=>item.record),'root removal');
+      const shade=await dispatch(device,shadowBatch,frameBuffer,f);
+      compare(shade.records,gpuSceneryReference(candidates,shadowConfig,f).map(item=>item.record),'root shadow removal');
+      culler.setHidden(candidates,index,false);
+      const restored=await dispatch(device,drawBatch,frameBuffer,f);
+      compare(restored.records,expected,'filled hole restores root');
+      observed.push({label:'local plant removal and restoration',count:restored.count,hidden:hidden.count});
+    }
     drawBatch.dispose();const surviving=await dispatch(device,shadowBatch,frameBuffer,f),shadowExpected=gpuSceneryReference(candidates,shadowConfig,f).map(item=>item.record);compare(surviving.records,shadowExpected,'shared candidate buffer after sibling disposal');assert(surviving.count===shadowExpected.length,'Disposing a batch invalidated another batch sharing its candidate input');
     observed.push({label:'shared input/all-batch dispatch and sibling disposal',count:surviving.count,candidateCount:candidates.length});shadowBatch.dispose();
     cpuInstances.destroy();vertices.destroy();indices.destroy();color.destroy();depth.destroy();
