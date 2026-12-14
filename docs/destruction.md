@@ -19,31 +19,19 @@ another object. Occupied door/window openings remain protected. Dismantling an
 attachment leaves its opening; empty openings can be repaired. Floor grading is
 an independent, persistent edit and survives destruction of its floor.
 
-## Solids and future mining
+## Solids and terrain
 
 `shared/volume.ts` defines versioned solid sources, sparse 8³ signed-distance
 bricks, 2.5 cm samples, quantized distances, component masks, clip planes, and
 deterministic subtract/restore brushes. Box, closed branch capsule, cylinder,
-convex rock, and heightfield sources use the same interfaces. A future terrain
-mining implementation can start with the heightfield solid and sparse edits;
-this pass does not excavate terrain or replace terrain streaming with voxels.
+convex rock, and heightfield sources use the same interfaces. [Terrain mining](mining.md)
+uses a separate 16-interval field in each touched one-metre cell.
 
-Hermite samples and constrained dual contouring retain structural faces and
-smooth natural surfaces. Planar retriangulation and topology-preserving mesh
-refinement reduce triangles; material borders remain locked. Prepared tree
-contour templates include immutable surface patches and their detail levels,
-preserve runtime samples and cells exactly and are versioned
-against the complete source. Rebuild them after changing tree solid proxies:
-
-```powershell
-npm run assets:solids
-```
-
-Preparation assets are compressed and loaded in the geometry worker on demand.
-Missing or obsolete assets fall back to deterministic generation. Undamaged
-objects retain instanced meshes. Damaged geometry has its own fading distance
-levels, all derived from the damaged surface; it never becomes an intact distant
-tree or wall. Branch-owned foliage uses the corresponding tree detail level.
+Hermite samples and constrained dual contouring preserve structural edges
+and smooth surfaces. Surface refinement locks material borders. A standing
+tree retains its instanced skin outside the cut. The worker contours only
+the affected regions. Foliage follows its branch when a piece falls. Local
+terrain and object updates do not require a downloaded whole-tree template.
 
 Support follows connected material and actual terrain/object contacts, including
 alternate supports. Placement-parent IDs alone do not anchor an object. Severed
@@ -85,8 +73,11 @@ a delayed save cannot overwrite a newer live pose.
 Client mesh results validate revision and volume identity. Partial region
 snapshots compare per-object versions instead of rejecting an entire older
 global revision. Client collision activation is independent of rendering jobs.
-There is no legacy save migration. Full sparse object state is still sent on a
-geometry change; dirty-brick network deltas remain a measured follow-up.
+For compatible clients, ordinary cuts travel as local brush parameters,
+a revision and a checksum. Full records remain available for recovery,
+repairs and unsupported operations. Tiny disconnected pieces can use a
+compact coordinate list. See [hosting and saved islands](overhaul.md#hosting-and-saved-islands)
+for generator selection.
 
 ## Diagnostics and checks
 
@@ -102,14 +93,13 @@ npm run build
 npm run check:destruction
 npm run check:prediction
 npm run check:solids
-npm run benchmark:destruction
+npm run check:prop-preview -- --check
+npm run benchmark:excavation -- --check
 npm run profile -- voxel-depth depth-compare
 ```
 
-The current `check:destruction` and `check:prediction` entry points delegate to
-the multiplayer smoke harness. It covers a Chrome client and protocol peer
-joining, movement, shared building, cutting, and reload using isolated saves; it does not claim the older delayed
-response/tree/repair browser scenarios. Unit suites cover repair, connectivity,
-stale motion, transaction failure and recovery. See
-[the implementation record](multiplayer-implementation-plan.md) for evidence and
-limits. Two rendered viewers and ten-player capacity remain unvalidated.
+The `check:destruction` and `check:prediction` scripts run a Chromium
+client and protocol peer through a delayed region load, reconnect, seating,
+two cuts on one wall, a multi-cell excavation and a reload. Both peers
+compare the saved samples. The [overhaul benchmarks](overhaul.md#what-was-measured)
+use separate WebSocket peers. They do not measure multiple rendering GPUs.

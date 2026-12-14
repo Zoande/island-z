@@ -27,6 +27,12 @@ survivor sit or rest. **F1** opens settings and **F2** hides the HUD.
 
 ![The sloped mouth of a trench with exposed soil and stone](screens/trench.png)
 
+The wall below was cut with 73 axe strokes. The test pauses during the
+last preview. You can see the freshly exposed wood and the arch beyond it.
+The test also checks that the axe can trim narrow strips left between cuts.
+
+![View of the arch through an axe-cut opening in a log wall](screens/cutaway.png)
+
 ## Building together
 
 Build a raised deck on piles, snap on steps and porch rails, then add wall
