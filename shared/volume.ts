@@ -384,11 +384,18 @@ function localGradient(d:Float32Array,u:number,v:number,w:number):Point3{
     y=(d[2]-d[0])*(1-u)*(1-w)+(d[3]-d[1])*u*(1-w)+(d[6]-d[4])*(1-u)*w+(d[7]-d[5])*u*w,
     z=(d[4]-d[0])*(1-u)*(1-v)+(d[5]-d[1])*u*(1-v)+(d[6]-d[2])*(1-u)*v+(d[7]-d[3])*u*v,l=Math.hypot(x,y,z)||1;return [x/l,y/l,z/l];
 }
+// The signs of the eight corners determine which edges cross the
+// surface. Keep their original order for identical QEF accumulation.
+const crossings=Array.from({length:256},(_,mask)=>Uint8Array.from(
+  EDGES.filter(([a,b])=>((mask>>a)^(mask>>b))&1).flat()));
 /** The same regularized QEF as the full mesher, accumulated without per-edge
  * point lists or nested matrices on the input event's critical path. */
-function localQef(d:Float32Array):Point3{
+function localQef(d:Float32Array,signs:number):Point3{
   let xx=0,xy=0,xz=0,yy=0,yz=0,zz=0,bx=0,by=0,bz=0,mx=0,my=0,mz=0,count=0;
-  for(let i=0;i<12;i++){const [a,b]=EDGES[i];if((d[a]<0)===(d[b]<0))continue;const t=d[a]/(d[a]-d[b]),ca=CORNERS[a],cb=CORNERS[b],u=ca[0]+(cb[0]-ca[0])*t,v=ca[1]+(cb[1]-ca[1])*t,w=ca[2]+(cb[2]-ca[2])*t,n=localGradient(d,u,v,w),h=n[0]*u+n[1]*v+n[2]*w;
+  const edges=crossings[signs];
+  for(let i=0;i<edges.length;i+=2){
+    const a=edges[i],b=edges[i+1];
+    const t=d[a]/(d[a]-d[b]),ca=CORNERS[a],cb=CORNERS[b],u=ca[0]+(cb[0]-ca[0])*t,v=ca[1]+(cb[1]-ca[1])*t,w=ca[2]+(cb[2]-ca[2])*t,n=localGradient(d,u,v,w),h=n[0]*u+n[1]*v+n[2]*w;
     xx+=n[0]*n[0];xy+=n[0]*n[1];xz+=n[0]*n[2];yy+=n[1]*n[1];yz+=n[1]*n[2];zz+=n[2]*n[2];bx+=n[0]*h;by+=n[1]*h;bz+=n[2]*h;mx+=u;my+=v;mz+=w;count++;
   }
   xx+=.001;yy+=.001;zz+=.001;bx+=.001*mx/count;by+=.001*my/count;bz+=.001*mz/count;
@@ -431,23 +438,38 @@ export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:Vol
   const sampled=performance.now();
   const first=primitives[0]?.material;
   const uniform=primitives.length===1&&cutMaterial(first,-1)===first;
-  const d=new Float32Array(8),offsets=[0,1,nx,nx+1,nx*ny,nx*ny+1,nx*ny+nx,nx*ny+nx+1];
-  for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
-    const id=sampleIndex(x,y,z);let signs=0;for(let i=0;i<8;i++){d[i]=samples[id+offsets[i]];if(d[i]<0)signs|=1<<i;}if(!signs||signs===255)continue;
-    const q=localQef(d),point:Point3=[(q[0]+x)*spacing,(q[1]+y)*spacing,(q[2]+z)*spacing];
-    let closest=primitives[0],distance=Infinity,base=Infinity;
-    if(!uniform)for(const primitive of primitives){
-      let signed:number;
-      if(primitive.type==='box'){
-        const [cx,cy,cz]=primitive.center,[hx,hy,hz]=primitive.half;
-        const u=Math.abs(point[0]-cx)-hx,v=Math.abs(point[1]-cy)-hy,w=Math.abs(point[2]-cz)-hz;
-        if(Math.max(u,v,w)>=distance)continue;
-        signed=boxDistance(u,v,w);
-      }else signed=primitiveDistance(point,primitive);
-      base=Math.min(base,signed);
-      if(Math.abs(signed)<distance){closest=primitive;distance=Math.abs(signed);}
+  const plane=nx*ny,d=new Float32Array(8),offsets=[0,1,nx,nx+1,plane,plane+1,plane+nx,plane+nx+1];
+  // This cell owns the three edges leaving corner 0 along +X, +Y, +Z.
+  const ownerMask=1|(1<<1)|(1<<2)|(1<<4);
+  const faces:number[]=[];
+  // Adjacent cells share a YZ face. Retain four sign bits from the
+  // previous column. Only surface cells need all eight actual distances.
+  const side=(i:number)=>(samples[i]<0?1:0)|(samples[i+nx]<0?4:0)|
+    (samples[i+plane]<0?16:0)|(samples[i+plane+nx]<0?64:0);
+  for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++){
+    let id=sampleIndex(lo[0],y,z),left=side(id);
+    for(let x=lo[0];x<=hi[0];x++,id++){
+      const right=side(id+1),signs=left|(right<<1);
+      left=right;
+      if(!signs||signs===255)continue;
+      if(x>lo[0]&&x<hi[0]&&y>lo[1]&&y<hi[1]&&z>lo[2]&&z<hi[2]&&
+        (signs&ownerMask)!==0&&(signs&ownerMask)!==ownerMask)faces.push(id);
+      for(let i=0;i<8;i++)d[i]=samples[id+offsets[i]];
+      const q=localQef(d,signs),point:Point3=[(q[0]+x)*spacing,(q[1]+y)*spacing,(q[2]+z)*spacing];
+      let closest=primitives[0],distance=Infinity,base=Infinity;
+      if(!uniform)for(const primitive of primitives){
+        let signed:number;
+        if(primitive.type==='box'){
+          const [cx,cy,cz]=primitive.center,[hx,hy,hz]=primitive.half;
+          const u=Math.abs(point[0]-cx)-hx,v=Math.abs(point[1]-cy)-hy,w=Math.abs(point[2]-cz)-hz;
+          if(Math.max(u,v,w)>=distance)continue;
+          signed=boxDistance(u,v,w);
+        }else signed=primitiveDistance(point,primitive);
+        base=Math.min(base,signed);
+        if(Math.abs(signed)<distance){closest=primitive;distance=Math.abs(signed);}
+      }
+      cells[id]={point,normal:localGradient(d,q[0],q[1],q[2]),material:cutMaterial(closest.material,base)};
     }
-    cells[id]={point,normal:localGradient(d,q[0],q[1],q[2]),material:cutMaterial(closest.material,base)};
   }
   const extracted=performance.now();
   type Group={vertices:number[];indices:number[];ids:Map<ContourCell,number>};
@@ -509,9 +531,8 @@ export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:Vol
     if(inside){triangle(a,b,c);triangle(a,c,d);}
     else{triangle(a,c,b);triangle(a,d,c);}
   };
-  const plane=nx*ny;
-  for(let z=lo[2]+1;z<hi[2];z++)for(let y=lo[1]+1;y<hi[1];y++)for(let x=lo[0]+1;x<hi[0];x++){
-    const id=sampleIndex(x,y,z),inside=samples[id]<0;
+  for(const id of faces){
+    const inside=samples[id]<0;
     if(inside!==(samples[id+1]<0))quad(id-nx-plane,id-plane,id,id-nx,inside);
     if(inside!==(samples[id+nx]<0))quad(id-1-plane,id-1,id,id-plane,inside);
     if(inside!==(samples[id+plane]<0))quad(id-1-nx,id-nx,id,id-1,inside);
