@@ -62,7 +62,7 @@ export class DestructionStore {
   }
   place(value:unknown,inventory?:import('./journal').WorldCommit['inventory']):Promise<import('../shared/object-registry').BuildResult>{const task=this.queue.then(async()=>{
     const input=value as any;if(Array.isArray(input?.eye))await this.hydrateNear(input.eye[0],input.eye[2]);
-    await this.prepareCollisions([...this.builds.scene.edits.values()].filter(r=>{const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];return !r.removed&&Math.hypot(p[0]-(input.eye?.[0]??0),p[2]-(input.eye?.[2]??0))<40;}));
+    await this.prepareCollisions([...this.builds.scene.edits.objects.values()].filter(r=>{const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z];return !r.removed&&Math.hypot(p[0]-(input.eye?.[0]??0),p[2]-(input.eye?.[2]??0))<40;}));
     const occupants=input?.action==='door'?[...this.actors.values()].filter(p=>Date.now()-p.touched<5000).map(p=>p.feet):[];
     const prepared=this.builds.prepare(value,occupants),result=prepared.result;if(!result.ok||!prepared.fresh)return result;
     const patch=this.placementPatch(result.object);patch.objects=[result.object];await this.cookCollisions(patch.solids);
@@ -271,7 +271,7 @@ export class DestructionStore {
 
   async compact(){await this.persistence.append({kind:'support'});}
   collision(id:string){const r=this.builds.scene.edits.get(id);if(!r)return;const boxes=this.collisionData.get(r.volume);return boxes?{revision:r.revision,boxes}:undefined;}
-  async prepareNearby(x:number,z:number){await this.hydrateNear(x,z);await this.prepareCollisions([...this.builds.scene.edits.values()].filter(r=>!r.removed&&Math.hypot((r.pose?.position[0]??r.prop.x)-x,(r.pose?.position[2]??r.prop.z)-z)<96));}
+  async prepareNearby(x:number,z:number){await this.hydrateNear(x,z);await this.prepareCollisions([...this.builds.scene.edits.objects.values()].filter(r=>!r.removed&&Math.hypot((r.pose?.position[0]??r.prop.x)-x,(r.pose?.position[2]??r.prop.z)-z)<96));}
   performanceReport(){const stages=new Set([...this.timings,...this.jobs.metrics].map(s=>s.stage));return {revision:this.revision,residentSolids:this.builds.scene.edits.size,residentBytes:[...this.builds.scene.edits.values()].reduce((n,r)=>n+(r.volume.soil?.byteLength??0)+Object.values(r.volume.bricks).reduce((b,v)=>b+v.byteLength,0),0),stages:Object.fromEntries([...stages].map(stage=>{const times=[...this.timings,...this.jobs.metrics].filter(v=>v.stage===stage).map(v=>v.milliseconds).sort((a,b)=>a-b);return [stage,{samples:times.length,meanMs:times.reduce((n,v)=>n+v,0)/times.length,p95Ms:times[Math.max(0,Math.ceil(times.length*.95)-1)]}];}))};}
   dispose(){this.stopped=true;this.supportRequests.clear();this.jobs.dispose();this.listeners.clear();}
 }

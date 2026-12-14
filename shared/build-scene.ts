@@ -1,3 +1,4 @@
+import {SceneEdits} from './scene-edits';
 import {WorldGenerator,type Prop} from './world';
 import {rockPoints,ROCK_VARIANTS,FIRST_STRATUM,ROCK_RINGS,ROCK_SEGMENTS,type Point3} from './rocks';
 import {orientation,rotate,embeddedRockHeight,type MeshSurface} from './placement';
@@ -22,7 +23,7 @@ export interface BuildHit {point:Point3;distance:number;solid?:BuildSolid}
 export class BuildScene {
   readonly placed=new SpatialIndex<BuildSolid>();revision=0;terrainRevision=0;miningRevision=0;
   readonly damageCollision=new Map<string,{revision:number;shapes:ConvexShape[];colliders:CharacterCollider[]}>();
-  readonly edits=new Map<string,SolidRecord>();readonly editedCollisionReady=new Set<string>();readonly openings=new Map<string,'door'|'window'|null>();
+  readonly edits=new SceneEdits();readonly editedCollisionReady=new Set<string>();readonly openings=new Map<string,'door'|'window'|null>();
   readonly leveling=new Map<string,BuildObject>();private permanentFloors=new SpatialIndex<BuildObject>();
   private floors=new SpatialIndex<BuildObject>();
   readonly rocks:Point3[][];
@@ -116,7 +117,7 @@ export class BuildScene {
     }
     return result;
   }
-  nearby(x:number,z:number,radius:number):BuildSolid[]{const fragments:BuildSolid[]=[];for(const r of this.edits.values())if(r.fragmentOf&&!r.removed){const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z],b=r.fragmentBounds??r.source.bounds,reach=Math.hypot(...b[1].map((v,k)=>Math.max(Math.abs(v),Math.abs(b[0][k]))))*r.prop.scale;if(Math.hypot(p[0]-x,p[2]-z)<=radius+reach)fragments.push(this.solid(r.prop,r.id));}return [...this.naturalAt(x,z,radius),...this.placed.query(x,z,radius),...fragments];}
+  nearby(x:number,z:number,radius:number):BuildSolid[]{const fragments:BuildSolid[]=[];for(const r of this.edits.fragments.values()){const p=r.pose?.position??[r.prop.x,r.prop.y,r.prop.z],b=r.fragmentBounds??r.source.bounds,reach=Math.hypot(...b[1].map((v,k)=>Math.max(Math.abs(v),Math.abs(b[0][k]))))*r.prop.scale;if(Math.hypot(p[0]-x,p[2]-z)<=radius+reach)fragments.push(this.solid(r.prop,r.id));}return [...this.naturalAt(x,z,radius),...this.placed.query(x,z,radius),...fragments];}
   private refreshWall(id:string){const parent=this.placed.get(id);if(!parent?.object||!objectDefinition(parent.object.definitionId).wall)return;
     const child=this.placed.query(parent.prop.x,parent.prop.z,3).find(s=>s.object?.support.kind==='wall'&&s.object.support.id===id&&['door','window'].includes(objectDefinition(s.object.definitionId).attachment??''));
     const prop=buildProp(parent.object);if(child)prop.aperture=objectDefinition(child.object!.definitionId).attachment as 'door'|'window';else if(this.openings.get(id))prop.aperture=this.openings.get(id)!;
@@ -161,7 +162,7 @@ export class BuildScene {
     for(const solid of this.nearby(eye[0]+direction[0]*limit/2,eye[2]+direction[2]*limit/2,limit/2+1)) {
       let record=this.edits.get(solid.id);if(record?.removed)continue;if(!record&&volumetric&&toolMode(solid.prop,'hatchet')==='voxel'){record=this.solidSources.get(solid);if(!record){record=recordFor(solid.id,solid.prop,this.rocks,solid.object);this.solidSources.set(solid,record);}}const hit=record?volumeRay(record,eye,direction,limit,repair&&!!solid.object&&!!destructionRule(record.prop)?.repairable)?.distance??null:solidRay(solid,eye,direction,limit);if(hit!==null&&hit<distance){distance=hit;closest={...solid,record};}
     }
-    for(const record of this.edits.values())if(record.fragmentOf&&!record.removed){const hit=volumeRay(record,eye,direction,limit);if(hit&&hit.distance<distance){distance=hit.distance;closest={...this.solid(record.prop,record.id),record};}}
+    for(const record of this.edits.fragments.values()){const hit=volumeRay(record,eye,direction,limit);if(hit&&hit.distance<distance){distance=hit.distance;closest={...this.solid(record.prop,record.id),record};}}
     const terrainDistance=(t:number)=>this.groundDistance([eye[0]+direction[0]*t,eye[1]+direction[1]*t,eye[2]+direction[2]*t]);
     let previous=0;
     for(let t=0;t<=Math.min(limit,distance)+.0001;) {

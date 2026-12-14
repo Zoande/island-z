@@ -71,10 +71,7 @@ function applyWorld(m:any){
  }
  if(m.edits?.ground?.length){
    const records=restoreGround(m.edits.ground,p=>scene.terrainRecord(p));
-   for(const r of records){
-     m.edits.solids.push(r);
-     m.collisions.push({id:r.id,revision:r.revision,boxes:collisionBoxes(r.source,r.volume,.1)});
-   }
+   for(const r of records)m.edits.solids.push(r);
    delete m.edits.ground;
  }
  if(m.excavation){
@@ -87,7 +84,7 @@ function applyWorld(m:any){
      return;
    }
    m.patch.solids=records;
-   m.collisions=records.map(r=>({id:r.id,revision:r.revision,boxes:collisionBoxes(r.source,r.volume,.1)}));
+   m.collisions=[]; // The simulation cooks only cells touching its own swept capsule.
  }
  const patch=m.patch??m.edits as WorldPatch;for(const o of m.objects??[])scene.add(o);
  if(m.cells)for(const cell of m.cells){const incoming=new Set(cell.objects.map((o:any)=>o.id));for(const old of scene.placed.values())if(`${Math.floor(old.prop.x/512)}:${Math.floor(old.prop.z/512)}`===cell.key&&!incoming.has(old.id))scene.remove(old.id);for(const o of cell.objects)if(!scene.edits.get(o.id)?.removed)scene.add(o);}

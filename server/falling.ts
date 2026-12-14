@@ -15,7 +15,7 @@ export class FallingSimulation {
   private async refreshStatic(physics:SolidPhysics,record:SolidRecord){try{const job=await this.store.jobs.run({task:'boxes',source:record.source,state:record.volume,step:isTree(record.prop)?.1:.05});if(!this.stopped&&this.store.builds.scene.edits.get(record.id)?.revision===record.revision)physics.add(record,job.result,undefined,false);}catch(error){if(!this.stopped)console.error('Static falling contact:',error);}}
   private async refresh(){
     if(this.stopped)return;await initializePhysics();
-    for(const record of this.store.builds.scene.edits.values()){
+    for(const record of this.store.builds.scene.edits.objects.values()){
       if(record.removed){for(const region of this.regions.values())region.physics.remove(record.id);this.known.delete(record.id);continue;}
       if(!record.fall||record.fall.settled||this.known.get(record.id)===record.revision||this.preparing.has(record.id))continue;this.preparing.add(record.id);
       try{

@@ -956,7 +956,7 @@ export class IslandRenderer {
     const waterDepth=Math.max(0,(camera.character.waterLevel??camera.position[1])-camera.position[1]);
     this.uniformValues.set([camera.position[0], camera.position[1], camera.position[2], waterDepth], 48);
     this.postValues.set([waterDepth,time,daylight.exposure,quality.contactSamples]);this.write(this.postUniform,this.postValues);
-    this.activePointLights=packLighting(this.lightingValues,daylight,camera.position,this.buildScene?[...this.buildScene.placed.query(camera.position[0],camera.position[2],128),...[...this.buildScene.edits.values()].filter(r=>r.fall&&!r.removed&&objectRegistry.get(r.prop.kind)?.light).map(r=>this.buildScene!.solid(r.prop,r.id))]:[],quality.pointLights,time);
+    this.activePointLights=packLighting(this.lightingValues,daylight,camera.position,this.buildScene?[...this.buildScene.placed.query(camera.position[0],camera.position[2],128),...[...this.buildScene.edits.objects.values()].filter(r=>r.fall&&!r.removed&&objectRegistry.get(r.prop.kind)?.light).map(r=>this.buildScene!.solid(r.prop,r.id))]:[],quality.pointLights,time);
     let sprayZones=0;
     if(this.world.water.spring){
       for(const {lip,run,pool} of this.world.water.spring.falls){
@@ -1061,7 +1061,7 @@ export class IslandRenderer {
     const damageRevision=`${this.buildScene?.revision??0}/${this.damageGeometryRevision}`;
     if(damageRevision!==this.damageVisibilityRevision) {
       this.damageVisibilityRevision=damageRevision;
-      const damageVisibility=[...this.buildScene?.edits.values()??[]].filter(r=>r.removed).map(r=>r.id).sort().join('|')+'/'+[...this.damaged.keys()].sort().join('|');
+      const damageVisibility=[...this.buildScene?.edits.objects.values()??[]].filter(r=>r.removed).map(r=>r.id).sort().join('|')+'/'+[...this.damaged.keys()].sort().join('|');
       if(damageVisibility!==this.damageVisibility){this.damageVisibility=damageVisibility;this.farChunks=new WeakMap();this.farSignature='';}
     }
     const damageVisibility=this.damageVisibility;
