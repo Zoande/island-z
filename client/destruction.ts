@@ -82,9 +82,17 @@ export class DestructionController {
       if(v.meshMs!==undefined){this.metric('solid-edit',v.editMs);this.metric('solid-contour',v.meshMs);}
       if(!id||this.predictions.get(id)!==v.signature)return;
       if(v.error){this.predictions.delete(id);this.log('prediction-error',{target:id,error:v.error});return;}
+      if(v.baseRevision!==undefined){
+        const current=this.authoritative.get(id);
+        if(!current||this.renderer.solidPatchBase(current)!==v.baseRevision){
+          this.predictions.delete(id);
+          this.rebase(new Set([id]));
+          return;
+        }
+      }
       const start=performance.now();
       if(v.record.prop.kind!=='terrain')this.building.scene.applyRecord(v.record);
-      this.renderer.predictSolid(v.record,v.regions,v.meshes);
+      this.renderer.predictSolid(v.record,v.regions,v.meshes,false,v.baseRevision);
       this.metric('solid-preview-upload',performance.now()-start);
       this.previewReady(id,[v.record]);
     };
@@ -307,9 +315,15 @@ export class DestructionController {
     }
     const grouped=new Map<string,typeof this.pending extends Map<any,infer V>?V[]:never>();for(const p of this.pending.values()){if(p.ground)continue;const a=grouped.get(p.request.targetId)??[];a.push(p);grouped.set(p.request.targetId,a);}
     for(const [id,strokes]of grouped){const r=this.authoritative.get(id);if(!r||r.volume.soil)continue;
-      const signature=r.revision+'/'+(this.predictionEpoch.get(id)??0)+'/'+strokes.map(p=>p.request.requestId).join(',');if(this.predictions.get(id)===signature)continue;this.predictions.set(id,signature);const regions=mergeVolumeRegions([...volumeBrickRegions(r.volume),...strokes.filter(p=>p.brush).map(p=>brushRegion(p.brush!))]);
+      const signature=r.revision+'/'+(this.predictionEpoch.get(id)??0)+'/'+strokes.map(p=>p.request.requestId).join(',');
+      if(this.predictions.get(id)===signature)continue;
+      this.predictions.set(id,signature);
+      const baseRevision=strokes.every(p=>p.request.action==='cut')?this.renderer.solidPatchBase?.(r):undefined;
+      const regions=mergeVolumeRegions([...(baseRevision===undefined?volumeBrickRegions(r.volume):[]),
+        ...strokes.filter(p=>p.brush).map(p=>brushRegion(p.brush!))]);
       this.renderer.predictSolid(r,regions,[],true);
-      this.predictor?.postMessage({queuedAt:performance.timeOrigin+performance.now(),record:r,strokes:strokes.map(p=>({action:p.request.action,brush:p.brush})),regions,signature});
+      this.predictor?.postMessage({queuedAt:performance.timeOrigin+performance.now(),record:r,baseRevision,
+        strokes:strokes.map(p=>({action:p.request.action,brush:p.brush})),regions,signature});
     }
     for(const id of this.predictions.keys())if(!grouped.has(id)){this.predictions.delete(id);this.predictionStartedAt.delete(id);}
     this.flushDeferredGeometry();this.tryCommitTerrainBatches();

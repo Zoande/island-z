@@ -209,10 +209,11 @@ export class SparseVolume {
    * source is sampled lazily and each old snapshot is copied at most once.
    * Keeping the brick pointer out of the inner loop avoids allocating and
    * looking up thousands of coordinate strings on a single swing. */
-  private cut(brush:EditBrush,lo:number[],hi:number[]){
+  private cut(brush:EditBrush,lo:number[],hi:number[],dirty?:VolumeRegion[]){
     const first=lo.map(n=>Math.floor(n/8)),last=hi.map(n=>Math.floor(n/8));
     const p:Point3=[0,0,0],bricks=this.state.bricks;
     let changed=false;
+    let xMin=hi[0],xMax=lo[0],yMin=hi[1],yMax=lo[1],zMin=hi[2],zMax=lo[2];
     for(let bz=first[2];bz<=last[2];bz++)for(let by=first[1];by<=last[1];by++)for(let bx=first[0];bx<=last[0];bx++){
       const key=bx+':'+by+':'+bz,old=bricks[key];
       let values:Int16Array|undefined=old;
@@ -234,13 +235,24 @@ export class SparseVolume {
             values[row+x]=next;
             bricks[key]=values;
             changed=true;
+            if(dirty){
+              xMin=Math.min(xMin,x);xMax=Math.max(xMax,x);
+              yMin=Math.min(yMin,y);yMax=Math.max(yMax,y);
+              zMin=Math.min(zMin,z);zMax=Math.max(zMax,z);
+            }
           }
         }
       }
     }
+    // A changed distance can move a vertex in every adjacent cell and
+    // alter faces reaching one further cell. Match that entire halo.
+    if(dirty&&changed)dirty.push([
+      [(xMin-2)*VOXEL_SIZE,(yMin-2)*VOXEL_SIZE,(zMin-2)*VOXEL_SIZE],
+      [(xMax+2)*VOXEL_SIZE,(yMax+2)*VOXEL_SIZE,(zMax+2)*VOXEL_SIZE]
+    ]);
     return changed;
   }
-  edit(brush:EditBrush,repair=false,allowed?:(p:Point3)=>boolean):boolean {
+  edit(brush:EditBrush,repair=false,allowed?:(p:Point3)=>boolean,dirty?:VolumeRegion[]):boolean {
     if(this.state.soil)throw Error('Use a world-space terrain edit for ground');
     const extent=brush.box??brush.axis.map(v=>Math.abs(v)*brush.depth+brush.radius+VOXEL_SIZE)as Point3;
     const lo=brush.center.map((v,i)=>Math.floor((v-extent[i]-VOXEL_SIZE)/VOXEL_SIZE)),hi=brush.center.map((v,i)=>Math.ceil((v+extent[i]+VOXEL_SIZE)/VOXEL_SIZE));
@@ -258,7 +270,7 @@ export class SparseVolume {
     }
     const copied=new Set<string>(),fresh=new Map<string,Int16Array>();
     const plain=!repair&&!this.state.mask&&!this.state.clips?.length;
-    if(plain&&!allowed)return this.cut(brush,lo,hi);
+    if(plain&&!allowed)return this.cut(brush,lo,hi,dirty);
     let changed=false;
     const p:Point3=[0,0,0];
     for(let z=lo[2];z<=hi[2];z++)for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
@@ -284,6 +296,9 @@ export class SparseVolume {
     }
     // A fully repaired brick returns to the implicit source, keeping saves small.
     if(repair)for(const key of copied){if(key==='mask'||key.startsWith('mask:'))continue;const old=this.state.bricks[key];delete this.state.bricks[key];const base=this.brick(key);if(base.every((v,i)=>v===old[i]))delete this.state.bricks[key];else this.state.bricks[key]=old;}
+    if(dirty&&changed)dirty.push([
+      lo.map(x=>(x-2)*VOXEL_SIZE)as Point3,hi.map(x=>(x+2)*VOXEL_SIZE)as Point3
+    ]);
     return changed;
   }
   ray(origin:Point3,direction:Point3,limit:number):{distance:number;point:Point3;normal:Point3}|null {

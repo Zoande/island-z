@@ -8,34 +8,39 @@ interface Job {
   record:SolidRecord;
   strokes:{action:WorldAction['action'];brush?:EditBrush}[];
   regions?:VolumeRegion[];
+  /** A complete confirmed skin at this revision can be borrowed for a patch. */
+  baseRevision?:number;
   signature:string;
   queuedAt?:number;
 }
 function preview(job:Job){
   const {record,strokes,regions:requestedRegions,signature}=job;
   let next=record;
+  const incremental=job.baseRevision===record.revision&&strokes.every(s=>s.action==='cut'&&s.brush)&&
+    !record.volume.mask&&!record.volume.clips?.length&&(isTimber(record.source)||carvedSurface(record));
+  const dirty:VolumeRegion[]|undefined=incremental?[]:undefined;
   const start=performance.now();
   for(const s of strokes){
     if(s.action==='dismantle')next={...next,removed:true,revision:next.revision+1};
     else if(s.brush){
       const v=new SparseVolume(next.source,next.volume,true);
-      v.edit(s.brush,s.action==='repair');
+      v.edit(s.brush,s.action==='repair',undefined,dirty);
       next={...next,volume:v.state,revision:next.revision+1};
     }
   }
   const edited=performance.now(),wood=isTimber(next.source);
-  const regions=wood||carvedSurface(next)?timberRegions(next.source,next.volume):
+  const regions=dirty?mergeVolumeRegions(dirty):wood||carvedSurface(next)?timberRegions(next.source,next.volume):
     requestedRegions??mergeVolumeRegions(strokes.flatMap(s=>s.brush?[brushRegion(s.brush)]:[]));
   // Broad cuts in trunks and thick uninterrupted slabs can display a
   // 50 mm draft on the same integer lattice until the fine mesh arrives.
   // The field stays full resolution. Thin legs and joinery always use it.
   const only=next.source.primitives.length===1?next.source.primitives[0]:undefined;
   const thick=only?.type==='box'&&Math.min(...only.half)>=.09;
-  const stride=(wood||thick)&&strokes.every(s=>s.action==='cut'&&(s.brush?.radius??0)>.155)?2:1;
+  const stride=!incremental&&(wood||thick)&&strokes.every(s=>s.action==='cut'&&(s.brush?.radius??0)>.155)?2:1;
   let meshes=next.removed?[]:regions.flatMap(r=>meshVolumeRegion(next.source,next.volume,r,undefined,stride));
   if(next.prop.kind==='terrain')meshes=shadeTerrainMeshes(next.source,meshes);
   const end=performance.now();
-  return {record:next,regions,meshes,signature,editMs:edited-start,meshMs:end-edited,
+  return {record:next,regions,meshes,signature,baseRevision:incremental?record.revision:undefined,editMs:edited-start,meshMs:end-edited,
     queuedAt:job.queuedAt,startedAt:performance.timeOrigin+start,finishedAt:performance.timeOrigin+end};
 }
 

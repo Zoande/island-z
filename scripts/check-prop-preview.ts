@@ -56,6 +56,37 @@ try{
         results.push({kind,tool,startup:results.length?0:startup,firstMs:+cold.toFixed(2),edit:quantile(edits),mesh:quantile(meshes),
           p50Ms:quantile(times),p95Ms:quantile(times,18),meanTris:Math.round(triangles/21)});
       }
+      // Sweep two rows of connected strikes across one wall. Each reply
+      // becomes the next baseline, like a player working at normal cadence.
+      for(const [kind,tool]of [['wall-wood','hammer'],['wall-log','axe']]as const){
+        const id=kind+'-worked',object={id,definitionId:kind,position:[0,0,0],rotation:0,normal:[0,1,0],variant:0,support:{kind:'terrain'}};
+        let record=d.recordFor(id,{kind,x:0,y:0,z:0,scale:1,variant:0,rotation:0},[],object);
+        const times:number[]=[],edits:number[]=[],meshes:number[]=[];
+        let cold=0,triangles=0;
+        for(let i=0;i<22;i++){
+          const v=new SparseVolume(record.source,record.volume,true);
+          const origin=[((i%11)-5)*.242,1.08+Math.floor(i/11)*.24,2];
+          const hit=v.ray(origin,[0,0,-1],5);
+          if(!hit)throw Error('Missing repeated strike '+i+' on '+kind);
+          const brush=d.actionBrush(record,hit.point,[0,0,-1],false,i*7331+2919123890,tool);
+          const start=performance.now();
+          const prediction=await send({signature:kind+i,record,strokes:[{action:'cut',brush}],baseRevision:i?record.revision:undefined});
+          const elapsed=performance.now()-start;
+          if(!i)cold=elapsed;
+          else {times.push(elapsed);edits.push(prediction.editMs);meshes.push(prediction.meshMs);}
+          if(i&&prediction.baseRevision!==record.revision)throw Error('Missing local overlay for '+kind);
+          if(i&&prediction.regions.some(([a,b]:[number[],number[]])=>b[0]-a[0]>1))
+            throw Error('Repeated preview rebuilt old wall cuts');
+          if(!v.edit(brush)||!d.sameSolidVolume({...record,volume:v.state},prediction.record))
+            throw Error('Repeated strike diverged at '+i+' on '+kind);
+          if(!prediction.meshes.some((m:any)=>m.indices.length))throw Error('Empty repeated cut preview on '+kind);
+          record=prediction.record;
+          triangles+=prediction.meshes.reduce((n:number,m:any)=>n+m.indices.length/3,0);
+        }
+        const quantile=(a:number[],q=.5)=>+a.sort((x,y)=>x-y)[Math.ceil(q*a.length)-1].toFixed(2);
+        results.push({kind:kind+' ×22',tool,startup:0,firstMs:+cold.toFixed(2),edit:quantile(edits),mesh:quantile(meshes),
+          p50Ms:quantile(times),p95Ms:quantile(times,.95),meanTris:Math.round(triangles/22)});
+      }
       return results;
     }finally{worker.terminate();}
   });

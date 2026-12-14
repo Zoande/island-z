@@ -727,24 +727,44 @@ export class IslandRenderer {
       ...survivingFoliage(record,this.treeGeometry.get(key)??[]).map(g=>this.mesh(g)),
     ];
   }
+  /** Only a fully built, matching surface can support a local overlay.
+   * Check sample equality as well as revision: reconnect can correct a
+   * same-revision snapshot while a prediction is in flight. */
+  solidPatchBase(record:SolidRecord){
+    const visible=this.damaged.get(record.id);
+    const base=visible?.prediction?visible.prediction.base:visible;
+    if(!base?.skinBuffer||record.removed||record.volume.mask||record.volume.clips?.length||
+      base.record.revision!==record.revision||base.record.opening!==record.opening||
+      !sameSolidVolume(base.record,record))return;
+    return record.revision;
+  }
   /** Keep displaying the last complete draw while the worker contours a cut.
-   * Each replacement covers all current edits and starts from the original
-   * skin. A second strike cannot revive or pile up previous patch triangles. */
-  predictSolid(record:SolidRecord,additional:VolumeRegion[]=[],geometry?:VolumeMesh[],deferred=false){
+   * Pending strokes form a single overlay, always relative to the completed
+   * surface. Rejection can discard the overlay without rebuilding the base. */
+  predictSolid(record:SolidRecord,additional:VolumeRegion[]=[],geometry?:VolumeMesh[],deferred=false,baseRevision?:number){
     if(deferred)return;
     const previous=this.damaged.get(record.id);
     if(!additional.length&&!previous?.prediction&&!record.removed)return;
     const wood=isTimber(record.source),regions=wood||carvedSurface(record)?additional:mergeVolumeRegions(additional);
-    const signature=JSON.stringify([record.revision,regions,geometry?.length]);
+    const signature=JSON.stringify([record.revision,baseRevision,regions,geometry?.length]);
     if(previous?.prediction?.signature===signature&&sameSolidVolume(previous.record,record)){previous.record=record;return;}
     const start=performance.now(),base=previous?.prediction?previous.prediction.base:previous;
     const stages:number[]=[],patchGeometry=geometry??regions.flatMap(region=>meshVolumeRegion(record.source,record.volume,region,stages));
     const meshMs=performance.now()-start;
     const {buffer,group}=this.cutGroup(regions);
-    const intact=this.intactSkin(record);
-    const skin=record.removed?[]:wood?this.timberSkin(record,0,group):intact.map(mesh=>({...mesh,borrowed:true,clipGroup:group}));
+    let skinBuffer:GPUBuffer|undefined,skin:Mesh[]=[];
+    if(baseRevision!==undefined&&base?.record.revision===baseRevision){
+      // Original planks/bark must hide BOTH patches. The old cut meshes
+      // need clipping only by the new patch. Leaves remain unmasked.
+      const all=this.cutGroup([...timberRegions(base.record.source,base.record.volume),...regions]);
+      skinBuffer=all.buffer;
+      skin=base.meshes.map(mesh=>({...mesh,borrowed:true,
+        clipGroup:mesh.clipGroup?all.group:mesh.borrowed?undefined:group}));
+    }else if(!record.removed){
+      skin=wood?this.timberSkin(record,0,group):this.intactSkin(record).map(mesh=>({...mesh,borrowed:true,clipGroup:group}));
+    }
     if(previous?.prediction)this.disposeDamage(previous,false);
-    this.damaged.set(record.id,{record,owns:true,meshes:[...skin,...patchGeometry.map(m=>this.mesh(m))],lods:[],
+    this.damaged.set(record.id,{record,owns:true,skinBuffer,meshes:[...skin,...patchGeometry.map(m=>this.mesh(m))],lods:[],
       terrainInstance:record.prop.kind==='terrain'&&patchGeometry.length?this.device.createBuffer({label:'Predicted terrain transform',size:32,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST}):undefined,
       prediction:{base,regions,signature,buffer}});
     this.damageGeometryRevision++;this.scenerySignature='';
