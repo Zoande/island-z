@@ -319,8 +319,21 @@ export class WorldRuntime {
    this.checkpoint+=1/WORLD_HZ;if(this.checkpoint>=1&&!this.saving){this.checkpoint=0;this.saving=true;void this.savePlayers().catch(e=>console.error('Player save:',e)).finally(()=>this.saving=false);}this.durations.push(performance.now()-start);if(this.durations.length>300)this.durations.shift();
   }
  }
- private async savePlayers(){const active=[...this.sessions.values()].map(s=>({id:s.id,nickname:s.nickname,state:s.character.capture(),selectedSlot:s.selectedSlot}));for(const p of active)this.remembered.set(p.id,p);if(active.length)await this.journal.append({kind:'players',players:active});if(active.length&&++this.saves%120===0)await this.journal.checkpoint([]);if(!active.length)this.edits.evictIdle();for(const s of this.sessions.values())s.environment.retain(r=>this.builds.scene.edits.has(r.id)&&this.relevant(s,r));}
+ private async savePlayers(){const active=[...this.sessions.values()].map(s=>({id:s.id,nickname:s.nickname,state:s.character.capture(),selectedSlot:s.selectedSlot}));for(const p of active)this.remembered.set(p.id,p);if(active.length)await this.journal.append({kind:'players',players:active});if(!this.closing&&active.length&&++this.saves%120===0)await this.journal.checkpoint([]);if(!active.length)this.edits.evictIdle();for(const s of this.sessions.values())s.environment.retain(r=>this.builds.scene.edits.has(r.id)&&this.relevant(s,r));}
  async leave(connection:string){const s=this.sessions.get(connection);if(!s)return;s.leaving=true;await s.commands;if(this.sessions.get(connection)!==s)return;const state=s.character.capture(),now=performance.now();this.remembered.set(s.id,{id:s.id,nickname:s.nickname,state,selectedSlot:s.selectedSlot});for(const [token,r]of this.recoveries)if(now-r.created>5000)this.recoveries.delete(token);if(this.antiCheatEnabled&&s.resumeToken){while(this.recoveries.size>=4096)this.recoveries.delete(this.recoveries.keys().next().value!);const recovery:Recovery={token:s.resumeToken,id:s.id,worldKey:this.builds.worldKey,epoch:this.epoch,created:now,receivedAt:s.lastInputReceivedAt,state,selectedSlot:s.selectedSlot,ack:s.ack,received:s.received,pending:s.inputs.map(i=>({...i,input:{...i.input,swimVector:i.input.swimVector&&[...i.input.swimVector]as Point3}}))};this.recoveries.set(recovery.token,recovery);}this.sessions.delete(connection);this.playerIndex.remove(s.id);this.edits.actors.delete(s.id);s.environment.dispose();await this.journal.append({kind:'players',players:[this.remembered.get(s.id)!]});}
  performance(){return {...this.edits.performanceReport(),players:this.sessions.size,tick:this.tick,p95TickMs:[...this.durations].sort((a,b)=>a-b)[Math.floor(this.durations.length*.95)]??0};}
- async close(){this.closing=true;this.falling?.dispose();await Promise.all([...this.sessions.values()].map(s=>s.commands));await this.edits.idle();await this.savePlayers();if(this.timer)clearInterval(this.timer);this.falling?.dispose();await this.journal.checkpoint([...this.edits.checkpoint(),{kind:'players',players:[...this.remembered.values()]},...[...this.receipts].map(([requestId,r])=>({kind:'support' as const,requestId,...r}))]);await this.journal.close();for(const s of this.sessions.values())s.environment.dispose();this.edits.dispose();}
+ async close(){
+   this.closing=true;
+   this.falling?.dispose();
+   await Promise.all([...this.sessions.values()].map(s=>s.commands));
+   await this.edits.idle();
+   if(this.timer)clearInterval(this.timer);
+   await this.savePlayers();
+   // Only the journal owns a complete projection. Resident world cells can
+   // be a small subset and need not be cloned on the shutdown path.
+   await this.journal.checkpoint([]);
+   await this.journal.close();
+   for(const s of this.sessions.values())s.environment.dispose();
+   this.edits.dispose();
+ }
 }

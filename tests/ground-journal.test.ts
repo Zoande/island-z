@@ -32,3 +32,51 @@ it('recovers multi-cell digs from the durable log and from a checkpoint without 
     }
   }finally{await journal.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+it('freezes a multi-page island at one cursor while saving overlapping digs and inventory',async()=>{
+  const {terrainRecord}=await import('../shared/terrain-volume');
+  const {emptyInventory,addItems}=await import('../shared/inventory');
+  const dir=mkdtempSync(join(tmpdir(),'ground-snapshot-'));
+  const worldKey='cutover-test';
+  let journal=new WorldJournal(dir,worldKey);
+  const cell=(n:number,revision:number)=>{
+    const r=terrainRecord([4+n%20,0,4+Math.floor(n/20)],
+      ()=>({height:.84,normal:[0,1,0]}),()=>[1,0,0,0,0,0,0,0]);
+    r.volume.soil=new Int16Array([0,1,n+revision]);
+    r.revision=revision;
+    return r;
+  };
+  const page=(revision:number,solids:ReturnType<typeof cell>[])=>({revision,solids,leveling:[],removedBuilds:[],openings:[]});
+  try{
+    await journal.loadWorld();
+    const records=Array.from({length:300},(_,i)=>cell(i,1));
+    await journal.append({kind:'edit',patch:page(1,records)});
+    const inventory=(count:number)=>({id:'settler',state:addItems(emptyInventory(),'wood',count)!});
+    await journal.append({kind:'inventory',inventory:inventory(1)});
+    const checkpoint=journal.checkpoint([]);
+    await Promise.all([
+      journal.append({kind:'edit',patch:page(2,[cell(299,2)])}),
+      journal.append({kind:'edit',patch:page(3,[cell(299,3),cell(300,1)])}),
+      journal.append({kind:'inventory',inventory:inventory(3)}),
+      checkpoint
+    ]);
+    await journal.close();
+    journal=new WorldJournal(dir,worldKey);
+    const raw=await journal.load();
+    const chunks=raw.filter(c=>c.patch?.revision===1);
+    expect(chunks.length).toBeGreaterThan(3);
+    const frozen=chunks.flatMap(c=>c.patch!.solids);
+    expect(frozen).toHaveLength(300);
+    expect(frozen.at(-1)).toEqual(records.at(-1));
+    expect(raw.filter(c=>c.inventory).map(c=>c.inventory)).toEqual([inventory(1),inventory(3)]);
+    await journal.close();
+    rmSync(join(dir,'cells'),{recursive:true,force:true});
+    journal=new WorldJournal(dir,worldKey);
+    const loaded=await journal.loadWorld();
+    expect(loaded.filter(c=>c.inventory).map(c=>c.inventory)).toEqual([inventory(3)]);
+    const restored=await journal.cells(['0:0'],3);
+    expect(restored).toHaveLength(301);
+    expect(restored.find(r=>r.id===records[299].id)).toEqual(cell(299,3));
+    expect(restored.find(r=>r.id===cell(300,1).id)).toEqual(cell(300,1));
+  }finally{await journal.close();rmSync(dir,{recursive:true,force:true});}
+},20000);
