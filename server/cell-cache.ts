@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {closeSync,openSync,readSync,writeSync} from 'node:fs';
 import {deserialize,serialize} from 'node:v8';
+import type {SavedGround} from '../shared/terrain-stroke';
 import type {SolidRecord} from '../shared/destruction';
 
 interface Block {offset:number;capacity:number;size:number;digest:Buffer}
@@ -15,7 +16,36 @@ export class CellCache {
   private blocks=new Map<string,Block>();
   private free=new Map<number,number[]>();
   private hot=new Map<string,SolidRecord>();
-  constructor(private readonly file:string,private readonly hotLimit=2048){}
+  // Keep the compact samples separately from the bulky seed-derived fields.
+  // Reserve some space per record so even tiny/empty backfills are bounded.
+  private samples=new Map<string,SavedGround>();
+  private sampleBytes=0;
+  constructor(private readonly file:string,private readonly hotLimit=2048,
+    private readonly sampleBudget=64*1024*1024){}
+  get fieldBytes(){return this.sampleBytes;}
+  private forgetField(id:string){
+    const old=this.samples.get(id);
+    if(!old)return;
+    this.sampleBytes-=old[4].byteLength+256;
+    this.samples.delete(id);
+  }
+  private rememberField(id:string,record:SolidRecord){
+    const {volume:{soil},prop,revision}=record;
+    if(!soil||record.removed||prop.kind!=='terrain')throw Error('Missing archived field');
+    const data=soil.buffer.byteLength===soil.byteLength?soil:soil.slice();
+    const field:SavedGround=[prop.x,prop.y,prop.z,revision,data];
+    this.samples.set(id,field);
+    this.sampleBytes+=data.byteLength+256;
+    while(this.sampleBytes>this.sampleBudget)this.forgetField(this.samples.keys().next().value!);
+    return field;
+  }
+  field(id:string):SavedGround{
+    const hit=this.samples.get(id);
+    if(!hit)return this.rememberField(id,this.read(id));
+    this.samples.delete(id);
+    this.samples.set(id,hit);
+    return hit;
+  }
   get extent(){return this.next;}
   private release(id:string){
     const block=this.blocks.get(id);
@@ -42,6 +72,8 @@ export class CellCache {
     const id=record.id;
     this.hot.delete(id);
     this.release(id);
+    this.forgetField(id);
+    if(record.volume.soil&&!record.removed&&record.prop.kind==='terrain')this.rememberField(id,record);
     if(record.volume.soil&&this.hotLimit>0){
       this.hot.set(id,record);
       if(this.hot.size<=this.hotLimit)return;
@@ -69,5 +101,6 @@ export class CellCache {
   close(){
     if(this.fd!==undefined){closeSync(this.fd);this.fd=undefined;}
     this.hot.clear();this.blocks.clear();this.free.clear();this.next=0;
+    this.samples.clear();this.sampleBytes=0;
   }
 }

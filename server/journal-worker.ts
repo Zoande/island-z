@@ -112,8 +112,7 @@ function readFields(keys:string[],maxRevision:number,physics:boolean){
   for(const key of new Set(keys))for(const id of index.get(key)??[]){
     const e=solids.get(id)!;
     if(e.revision>maxRevision)continue;
-    const {prop,volume,revision}=archiveStore.read(e.id);
-    result.push([prop.x,prop.y,prop.z,revision,volume.soil!]);
+    result.push(archiveStore.field(e.id));
   }
   return result;
 }

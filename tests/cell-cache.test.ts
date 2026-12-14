@@ -45,3 +45,22 @@ it('refuses to project damaged scratch data into a new checkpoint',()=>{
     expect(()=>cache.read(a.id)).toThrow('Truncated cell');
   }finally{cache.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+it('bounds retained samples independently and refreshes revisions on replacement',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'ground-samples-'));
+  const cache=new CellCache(join(dir,'fields'),0,600);
+  try{
+    for(let i=0;i<32;i++)cache.set(sample(i,1));
+    expect(cache.fieldBytes).toBeLessThanOrEqual(600);
+    const old=sample(0,1);
+    expect(cache.field(old.id)).toEqual([0,0,-1,1,old.volume.soil]);
+    const fresh=sample(0,9);
+    cache.set(fresh);
+    expect(cache.field(old.id)).toEqual([0,0,-1,9,fresh.volume.soil]);
+    cache.set({...fresh,removed:true});
+    expect(()=>cache.field(old.id)).toThrow('Missing archived field');
+    expect(cache.fieldBytes).toBeLessThanOrEqual(600);
+    cache.close();
+    expect(cache.fieldBytes).toBe(0);
+  }finally{cache.close();rmSync(dir,{recursive:true,force:true});}
+});
