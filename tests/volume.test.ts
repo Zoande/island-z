@@ -25,6 +25,28 @@ describe('shared sparse solid editing',()=>{
       }
     }
   });
+  it('matches individual samples on interlocking planks and both log end caps',()=>{
+    const shaped=solidSource([
+      {type:'box',center:[0,.13,.025],half:[.38,.22,.025],material:'wall-wood'},
+      {type:'box',center:[-.19,.28,.05],half:[.037,.12,.08],material:'wood-interior'},
+      {type:'cylinder',a:[-.247,.12,.018],b:[.217,.12,.018],r0:.149,r1:.149,material:'oak-bark'},
+      {type:'cylinder',a:[.207,.36,.025],b:[-.225,.36,.025],r0:.144,r1:.144,material:'oak-bark'}
+    ]);
+    for(const x of [-.24,.23]){
+      const v=new SparseVolume(shaped,{version:1,bricks:{},clips:[{normal:[0,-1,0],offset:.015}]});
+      const brush:EditBrush={...cut,profile:'fracture',center:[x,.245,.155],radius:.178,depth:.19};
+      expect(v.edit(brush)).toBe(true);
+      for(const [key,brick]of Object.entries(v.state.bricks)){
+        const [u,w,z]=key.split(':').map(n=>Number(n)*8);
+        const expected=Int16Array.from(brick,(_,i)=>{
+          const p:Point3=[(u+(i&7))*VOXEL_SIZE,(w+((i>>3)&7))*VOXEL_SIZE,(z+(i>>6))*VOXEL_SIZE];
+          const d=brushDistance(p,brush),base=v.base(p);
+          return Math.round((d>2*VOXEL_SIZE?base:Math.max(base,-d))/DISTANCE_UNIT);
+        });
+        expect(brick).toEqual(expected);
+      }
+    }
+  });
   it('keeps brick traversal identical to individually filtered cuts at negative coordinates',()=>{
     const direct=new SparseVolume(source),filtered=new SparseVolume(source);
     const brushes:EditBrush[]=[

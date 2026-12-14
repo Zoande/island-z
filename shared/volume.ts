@@ -80,15 +80,39 @@ function brickCandidates(primitives:SolidPrimitive[],x:number,y:number,z:number)
   }
   return primitives.filter((_,i)=>lower[i]<=upper+1e-7);
 }
-function closestDistance(p:Point3,candidates:SolidPrimitive[]){
-  let d=Infinity;
-  for(let i=0;i<candidates.length;i++){
-    const s=candidates[i];
-    if(s.type!=='box'){d=Math.min(d,primitiveDistance(p,s));continue;}
-    const x=Math.abs(p[0]-s.center[0])-s.half[0],y=Math.abs(p[1]-s.center[1])-s.half[1],z=Math.abs(p[2]-s.center[2])-s.half[2];
-    if(x<d&&y<d&&z<d)d=Math.min(d,boxDistance(x,y,z));
+// Scan one brick row at a time. Most of the joinery is axis-aligned:
+// a whole row shares a plank's Y/Z distances or a horizontal log's radius.
+// Keep the original grouping of floating-point operations until quantizing.
+function sourceRow(out:Float64Array,parts:SolidPrimitive[],start:number,count:number,spacing:number,p:Point3){
+  out.fill(Infinity);
+  for(let i=0;i<parts.length;i++){
+    const s=parts[i];
+    if(s.type==='box'){
+      const y=Math.abs(p[1]-s.center[1])-s.half[1],z=Math.abs(p[2]-s.center[2])-s.half[2];
+      const cx=s.center[0],hx=s.half[0],yz=Math.max(y,z);
+      if(y<=0&&z<=0){
+        for(let j=0;j<count;j++)out[j]=Math.min(out[j],Math.max(Math.abs((start+j)*spacing-cx)-hx,yz));
+      }else for(let j=0;j<count;j++){
+        if(yz>=out[j])continue;
+        const x=Math.abs((start+j)*spacing-cx)-hx;
+        if(x<out[j])out[j]=Math.min(out[j],boxDistance(x,y,z));
+      }
+    }else if(s.type==='cylinder'&&s.a[1]===s.b[1]&&s.a[2]===s.b[2]&&s.a[0]!==s.b[0]&&s.r0===s.r1){
+      const y=p[1]-s.a[1],z=p[2]-s.a[2],ax=s.a[0],dx=s.b[0]-ax;
+      const den=Math.max(1e-12,dx*dx),length=Math.abs(dx),radius=Math.hypot(0,y,z)-s.r0;
+      for(let j=0;j<count;j++){
+        if(radius>=out[j])continue;
+        const x=(start+j)*spacing-ax,t=x*dx/den,cap=Math.max(-t,t-1)*length;
+        if(cap>=out[j])continue;
+        const residual=x-dx*t;
+        const r=residual===0?radius:Math.hypot(residual,y,z)-s.r0;
+        out[j]=Math.min(out[j],r>0&&cap>0?Math.hypot(r,cap):Math.max(r,cap));
+      }
+    }else for(let j=0;j<count;j++){
+      p[0]=(start+j)*spacing;
+      out[j]=Math.min(out[j],primitiveDistance(p,s));
+    }
   }
-  return d;
 }
 const sourceIndices=new WeakMap<SolidSource,Map<string,SolidPrimitive[]>>();
 const localBounds=new WeakMap<SolidSource,[Point3,Point3][]>();
@@ -165,11 +189,18 @@ export class SparseVolume {
     const old=this.state.bricks[key];if(old)return old;
     const [x,y,z]=key.split(':').map(Number),values=new Int16Array(512);
     const candidates=brickCandidates(this.source.primitives,x,y,z),p:Point3=[0,0,0];
-    for(let k=0;k<8;k++)for(let j=0;j<8;j++)for(let i=0;i<8;i++){
-      p[0]=(x*8+i)*VOXEL_SIZE;p[1]=(y*8+j)*VOXEL_SIZE;p[2]=(z*8+k)*VOXEL_SIZE;
-      let d=closestDistance(p,candidates);
-      if(this.state.clips)for(const c of this.state.clips)d=Math.max(d,dot(p,c.normal)-c.offset);
-      values[k*64+j*8+i]=quantize(d);
+    const row=new Float64Array(8);
+    for(let k=0;k<8;k++)for(let j=0;j<8;j++){
+      p[1]=(y*8+j)*VOXEL_SIZE;p[2]=(z*8+k)*VOXEL_SIZE;
+      sourceRow(row,candidates,x*8,8,VOXEL_SIZE,p);
+      for(let i=0;i<8;i++){
+        let d=row[i];
+        if(this.state.clips){
+          p[0]=(x*8+i)*VOXEL_SIZE;
+          for(const c of this.state.clips)d=Math.max(d,dot(p,c.normal)-c.offset);
+        }
+        values[k*64+j*8+i]=quantize(d);
+      }
     }
     if(activate)this.state.bricks[key]=values;
     return values;
@@ -376,16 +407,25 @@ export function meshVolumeRegion(source:SolidSource,state:VolumeState,bounds:Vol
   const sampleIndex=(x:number,y:number,z:number)=>(z-lo[2])*ny*nx+(y-lo[1])*nx+x-lo[0];
   // Read each edited brick once rather than allocating a coordinate/key per
   // sample. Unedited samples retain the same quantization as SparseVolume.
-  const point:Point3=[0,0,0];
+  const point:Point3=[0,0,0],row=new Float64Array(8);
   for(let bz=Math.floor(lo[2]/edge);bz<=Math.floor((hi[2]+1)/edge);bz++)for(let by=Math.floor(lo[1]/edge);by<=Math.floor((hi[1]+1)/edge);by++)for(let bx=Math.floor(lo[0]/edge);bx<=Math.floor((hi[0]+1)/edge);bx++){
     const key=`${bx}:${by}:${bz}`,brick=state.bricks[key],mask=state.mask?.[key];
     const candidates=brick?primitives:brickCandidates(primitives,bx,by,bz);
-    for(let z=Math.max(lo[2],bz*edge);z<=Math.min(hi[2]+1,bz*edge+edge-1);z++)for(let y=Math.max(lo[1],by*edge);y<=Math.min(hi[1]+1,by*edge+edge-1);y++)for(let x=Math.max(lo[0],bx*edge);x<=Math.min(hi[0]+1,bx*edge+edge-1);x++){
-      const index=((z-bz*edge)*64+(y-by*edge)*8+x-bx*edge)*stride;point[0]=x*spacing;point[1]=y*spacing;point[2]=z*spacing;
-      let d=(brick?brick[index]:quantize(closestDistance(point,candidates)))*DISTANCE_UNIT;
-      if(state.clips)for(const c of state.clips)d=Math.max(d,quantize(dot(point,c.normal)-c.offset)*DISTANCE_UNIT);
-      if(d<0&&state.mask&&!((mask?.[index>>>5]??0)&(1<<(index&31))))d=spacing*.5;
-      samples[sampleIndex(x,y,z)]=d;
+    const x0=Math.max(lo[0],bx*edge),count=Math.min(hi[0]+2,(bx+1)*edge)-x0;
+    for(let z=Math.max(lo[2],bz*edge);z<=Math.min(hi[2]+1,bz*edge+edge-1);z++)for(let y=Math.max(lo[1],by*edge);y<=Math.min(hi[1]+1,by*edge+edge-1);y++){
+      const index=((z-bz*edge)*64+(y-by*edge)*8+x0-bx*edge)*stride,at=sampleIndex(x0,y,z);
+      point[1]=y*spacing;point[2]=z*spacing;
+      if(!brick)sourceRow(row,candidates,x0,count,spacing,point);
+      for(let j=0;j<count;j++){
+        const i=index+j*stride;
+        let d=(brick?brick[i]:quantize(row[j]))*DISTANCE_UNIT;
+        if(state.clips){
+          point[0]=(x0+j)*spacing;
+          for(const c of state.clips)d=Math.max(d,quantize(dot(point,c.normal)-c.offset)*DISTANCE_UNIT);
+        }
+        if(d<0&&state.mask&&!((mask?.[i>>>5]??0)&(1<<(i&31))))d=spacing*.5;
+        samples[at+j]=d;
+      }
     }
   }
   const sampled=performance.now();
