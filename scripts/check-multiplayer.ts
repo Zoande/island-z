@@ -193,10 +193,6 @@ try{
     return {software:!!r.software,workers:s.workers.length,cores:navigator.hardwareConcurrency,loading:s.loading};
   });
   report.build={wall,metrics:await p.evaluate(()=>(window as any).__island.multiplayer.metrics)};
-  await face(wall.id,1.2,1);
-  await p.evaluate(async()=>{await (window as any).__island.building.destruction.stroke();});
-  const wallEvent=await waitPeer('world',m=>m.patch?.solids?.some((r:any)=>r.id===wall.id&&r.revision>0));
-  const canonical=wallEvent.patch.solids.find((r:any)=>r.id===wall.id);
   const waitEdited=(id:string)=>p.waitForFunction(id=>{
     const d=(window as any).__island.building.destruction,r=d.authoritative.get(id);
     return r?.revision>0&&!d.pending.size&&!d.workerBusy&&(r.removed||d.generated.get(id)===r.revision);
@@ -205,11 +201,27 @@ try{
     const r=(window as any).__island.building.destruction.authoritative.get(id);
     return Object.entries(r.volume.bricks).map(([k,v])=>[k,Array.from(v as Int16Array)]).sort();
   },wall.id);
-  await waitEdited(wall.id);
-  const bricks=await readBricks();
-  const expected=Object.entries(canonical.volume.bricks).map(([k,v])=>[k,Array.from(v as Int16Array)]).sort();
-  if(!bricks.length||JSON.stringify(bricks)!==JSON.stringify(expected))throw Error('Browser and peer wall volumes differ');
-  report.cut={id:wall.id,revision:canonical.revision,brickCount:bricks.length};
+  let expected:unknown,revision=0;
+  for(const height of [1.2,1.68]){
+    if(revision){
+      await p.waitForTimeout(500);
+      const base=await p.evaluate(id=>{
+        const {building,renderer}=(window as any).__island;
+        return renderer.solidPatchBase(building.destruction.authoritative.get(id));
+      },wall.id);
+      if(base!==revision)throw Error('Confirmed wall unavailable for a local second strike');
+    }
+    await face(wall.id,height,1);
+    await p.evaluate(async()=>{await (window as any).__island.building.destruction.stroke();});
+    const wallEvent=await waitPeer('world',m=>m.patch?.solids?.some((r:any)=>r.id===wall.id&&r.revision>revision));
+    const canonical=wallEvent.patch.solids.find((r:any)=>r.id===wall.id);
+    await waitEdited(wall.id);
+    const bricks=await readBricks();
+    expected=Object.entries(canonical.volume.bricks).map(([k,v])=>[k,Array.from(v as Int16Array)]).sort();
+    if(!bricks.length||JSON.stringify(bricks)!==JSON.stringify(expected))throw Error('Browser and peer wall volumes differ');
+    revision=canonical.revision;
+    report.cut={id:wall.id,revision,brickCount:bricks.length};
+  }
 
   stage('Excavate across cell boundaries and compare every soil sample');
   await p.waitForTimeout(500);
