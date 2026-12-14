@@ -21,6 +21,8 @@ export interface BuildTransport {
 /** Owns optimistic overlays and bounded region snapshots, independently of rendering. */
 export class BuildingController {
   network?:MultiplayerClient;private lastCellSignature='';
+  private region?:{x:number;z:number;range:number;keys:string[];signature:string};
+  private interest=new Set<string>();
   readonly scene:BuildScene;readonly destruction:DestructionController;selected=8;variant=0;rotation=0;tilt=0;preview:Placement|null=null;
   readonly pending=new Map<string,BuildObject>();private confirmed=new Map<string,{object:BuildObject;revision:number}>();
   private cells=new Map<string,Cell>();private worldKey='';private connection='Connecting';private worldChanged=false;
@@ -59,7 +61,16 @@ export class BuildingController {
   }
   get worldIdentity(){return this.worldKey;}
   get connectionState(){return this.connection;}
-  visibleCells(){return this.wantedCells();}
+  visibleCells(){return [...this.regionWindow().keys];}
+  disconnected(){
+    if(this.connection==='Disconnected')return;
+    this.connection='Disconnected';
+    this.lastPoll=-Infinity;
+    // A compacted server save can reopen with a lower build revision.
+    // These counters only order packets within a continuous subscription.
+    for(const cell of this.cells.values())cell.revision=-1;
+    this.confirmed.clear();
+  }
   update(_dt:number) {
     this.destruction.update();
     const now=performance.now(),look=`${this.camera.position.join(',')}/${this.camera.yaw}/${this.camera.pitch}`;
@@ -79,7 +90,13 @@ export class BuildingController {
       const parent=this.scene.placed.get(this.preview.object.support.id),prop=this.renderer.buildPreview.prop;if(parent){const c=Math.cos(parent.prop.rotation),s=Math.sin(parent.prop.rotation),side=(this.camera.position[0]-parent.prop.x)*s+(this.camera.position[2]-parent.prop.z)*c>=0?1:-1,depth=objectDefinition(parent.object!.definitionId).wall!.depth/2+.07;prop.x+=s*depth*side;prop.z+=c*depth*side;}
     }
     this.updateHud(now);
-    const cells=this.wantedCells().join(',');if(this.network&&!this.network.connected)this.connection='Disconnected';if(!this.polling&&!this.worldChanged&&(cells!==this.lastCellSignature||this.connection!=='Connected'&&now-this.lastPoll>2000))void this.sync();
+    const region=this.regionWindow();
+    if(this.network&&!this.network.connected)this.disconnected();
+    else if(!this.polling&&!this.worldChanged){
+      if(this.connection==='Connected'){
+        if(region.signature!==this.lastCellSignature)void this.sync(true);
+      }else if(now-this.lastPoll>2000)void this.sync();
+    }
   }
   private updateHud(now:number) {
     if(this.camera.rest){
@@ -120,7 +137,7 @@ export class BuildingController {
         if(!result.ok){this.undo(object.id);this.notify(result.error);this.lastPoll=-Infinity;return;}
         this.renderer.work?.onAction?.('pack');
         if(!validBuildObject(result.object)||result.object.id!==object.id)throw new Error('Invalid placed object');
-        this.pending.delete(object.id);this.confirmed.set(object.id,{object:result.object,revision:result.revision});this.scene.add(result.object);this.previewSignature='';
+        this.pending.delete(object.id);this.confirmBuild(result.object,result.revision);this.previewSignature='';
       }catch{if(this.disposed)return;this.undo(object.id);this.notify('Confirmation lost; refreshing world state');this.connection='Disconnected';}
       this.lastPoll=-Infinity;
     })();
@@ -146,45 +163,122 @@ export class BuildingController {
     const object={...original,state:{open:!original.state?.open}},request:DoorRequest={action:'door',requestId:crypto.randomUUID(),worldKey:this.worldKey,objectId:object.id,open:object.state.open,eye:[...this.camera.position]as [number,number,number],direction:this.camera.forward};
     const validation=doorChange(this.scene,request);if(!validation.ok){this.notify(validation.error);return;}
     this.doorBusy.add(object.id);this.pending.set(object.id,object);this.scene.add(object);this.previewSignature='';
-    void (async()=>{try{const result=await this.transport.door!(request,AbortSignal.any([this.abort.signal,AbortSignal.timeout(8000)]));if(this.disposed)return;if(!result.ok){this.scene.add(original);this.notify(result.error);}else{this.renderer.work?.onAction?.('creak');if(!validBuildObject(result.object))throw new Error('Invalid door state');this.confirmed.set(object.id,{object:result.object,revision:result.revision});this.scene.add(result.object);}}catch{if(!this.disposed){this.scene.add(original);this.notify('Door change could not be confirmed');}}finally{this.pending.delete(object.id);this.doorBusy.delete(object.id);this.previewSignature='';this.lastPoll=-Infinity;}})();
+    void (async()=>{try{const result=await this.transport.door!(request,AbortSignal.any([this.abort.signal,AbortSignal.timeout(8000)]));if(this.disposed)return;if(!result.ok){this.scene.add(original);this.notify(result.error);}else{this.renderer.work?.onAction?.('creak');if(!validBuildObject(result.object))throw new Error('Invalid door state');this.pending.delete(object.id);this.confirmBuild(result.object,result.revision);}}catch{if(!this.disposed){this.scene.add(original);this.notify('Door change could not be confirmed');}}finally{this.pending.delete(object.id);this.doorBusy.delete(object.id);this.previewSignature='';this.lastPoll=-Infinity;}})();
   }
-  private wantedCells():string[] {
-    const [x,,z]=this.camera.position,radius=qualities[this.renderer.quality].trees+BUILD_CELL,keys:string[]=[];
-    for(let cz=Math.floor((z-radius)/BUILD_CELL);cz<=Math.floor((z+radius)/BUILD_CELL);cz++)for(let cx=Math.floor((x-radius)/BUILD_CELL);cx<=Math.floor((x+radius)/BUILD_CELL);cx++) {
-      if(Math.hypot(Math.max(cx*BUILD_CELL-x,0,x-(cx+1)*BUILD_CELL),Math.max(cz*BUILD_CELL-z,0,z-(cz+1)*BUILD_CELL))<=radius)keys.push(`${cx}:${cz}`);
+  /** Streaming already has a 512 m margin. Reconsider the region after
+   * travelling a short distance, not on every camera or mouse update. */
+  private regionWindow(){
+    const [x,,z]=this.camera.position,range=qualities[this.renderer.quality].trees,old=this.region;
+    if(old&&old.range===range&&(old.x-x)**2+(old.z-z)**2<24**2)return old;
+    const radius=range+BUILD_CELL,keys:string[]=[];
+    for(let cz=Math.floor((z-radius)/BUILD_CELL);cz<=Math.floor((z+radius)/BUILD_CELL);cz++){
+      for(let cx=Math.floor((x-radius)/BUILD_CELL);cx<=Math.floor((x+radius)/BUILD_CELL);cx++){
+        const dx=Math.max(cx*BUILD_CELL-x,0,x-(cx+1)*BUILD_CELL);
+        const dz=Math.max(cz*BUILD_CELL-z,0,z-(cz+1)*BUILD_CELL);
+        if(dx*dx+dz*dz<=radius*radius)keys.push(`${cx}:${cz}`);
+      }
     }
-    return keys;
+    return this.region={x,z,range,keys,signature:keys.join(',')};
   }
   async initialize(){await this.destruction.initialize();await this.sync();}
-  async sync() {
-    if(this.polling||this.disposed||this.worldChanged)return;this.polling=true;this.lastPoll=performance.now();
-    const keys=this.wantedCells(),wanted=new Set(keys),signal=AbortSignal.any([this.abort.signal,AbortSignal.timeout(7000)]);
+  private confirmBuild(object:BuildObject,revision:number){
+    const cell=this.cells.get(buildCell(object.position[0],object.position[2]));
+    if(cell){
+      if(revision<cell.revision)return;
+      cell.revision=revision;
+      cell.objects=cell.objects.filter(o=>o.id!==object.id);
+      cell.objects.push(object);
+    }else{
+      const previous=this.confirmed.get(object.id);
+      if(previous&&previous.revision>revision)return;
+      this.confirmed.set(object.id,{object,revision});
+    }
+    if(!this.pending.has(object.id)&&!this.scene.edits.get(object.id)?.removed)this.scene.add(object);
+  }
+  /** The worker forwards the baseline before draining later socket events.
+   * Adopt those cells in the same order, including recovery-only fetches. */
+  private acceptCells(snapshot:Snapshot){
+    if(this.worldKey&&snapshot.worldKey!==this.worldKey){this.worldChanged=true;throw new Error('Server world changed');}
+    this.worldKey=snapshot.worldKey;
+    if(snapshot.unchanged)return;
+    for(const cell of snapshot.cells){
+      if(!this.interest.has(cell.key))continue;
+      if(cell.objects.some(o=>!validBuildObject(o)||buildCell(o.position[0],o.position[2])!==cell.key))throw new Error('Invalid saved build region');
+      const old=this.cells.get(cell.key);
+      if(old&&old.revision>snapshot.revision)continue;
+      const incoming=new Set(cell.objects.map(o=>o.id));
+      for(const o of old?.objects??[]){
+        if(!incoming.has(o.id)&&!this.pending.has(o.id)&&(this.confirmed.get(o.id)?.revision??-1)<=snapshot.revision){
+          this.scene.remove(o.id);
+        }
+      }
+      this.cells.set(cell.key,{revision:snapshot.revision,objects:cell.objects});
+      for(const o of cell.objects){
+        if(this.pending.has(o.id)||this.scene.edits.get(o.id)?.removed||(this.confirmed.get(o.id)?.revision??-1)>snapshot.revision)continue;
+        if(JSON.stringify(this.scene.placed.get(o.id)?.object)!==JSON.stringify(o))this.scene.add(o);
+      }
+    }
+  }
+  /** While subscribed, retained cells receive ordered events. A reconnect
+   * or explicit resync still refreshes the entire view, including deletions. */
+  async sync(travelling=false) {
+    if(this.polling||this.disposed||this.worldChanged)return;
+    this.polling=true;this.lastPoll=performance.now();
+    const {x,z,keys,signature}=this.regionWindow(),wanted=new Set(keys);
+    this.interest=wanted;
+    const missing=travelling&&this.network&&this.connection==='Connected'?keys.filter(k=>!this.cells.has(k)):[...keys];
+    const distance=(key:string)=>{
+      const [cx,cz]=key.split(':').map(Number);
+      return ((cx+.5)*BUILD_CELL-x)**2+((cz+.5)*BUILD_CELL-z)**2;
+    };
+    const priority=new Map(missing.map(k=>[k,distance(k)]));
+    missing.sort((a,b)=>priority.get(a)!-priority.get(b)!);
     this.network?.setInterest(keys);
     try {
-      const groups:string[][]=[];for(let i=0;i<keys.length;i+=64)groups.push(keys.slice(i,i+64));
-      const snapshots=await Promise.all(groups.map(group=>{const known=group.every(key=>this.cells.has(key)),since=known?Math.min(...group.map(key=>this.cells.get(key)!.revision)):undefined;return this.transport.snapshot(group,since,signal);}));
+      const groups:string[][]=[];
+      for(let i=0;i<missing.length;i+=64)groups.push(missing.slice(i,i+64));
+      const snapshots=await Promise.all(groups.map(group=>{
+        const since=group.every(key=>this.cells.has(key))?Math.min(...group.map(key=>this.cells.get(key)!.revision)):undefined;
+        return this.transport.snapshot(group,since,AbortSignal.any([this.abort.signal,AbortSignal.timeout(60000)]));
+      }));
       if(this.disposed)return;
-      for(const snapshot of snapshots) {
-        if(this.worldKey&&snapshot.worldKey!==this.worldKey){this.worldChanged=true;throw new Error('Server world changed');}this.worldKey=snapshot.worldKey;
-        if(snapshot.unchanged)continue;
-        if(snapshot.edits)this.destruction.accept(snapshot.edits);
-        for(const cell of snapshot.cells){if(!wanted.has(cell.key)||cell.objects.some(o=>!validBuildObject(o)||buildCell(o.position[0],o.position[2])!==cell.key))throw new Error('Invalid saved build region');if((this.cells.get(cell.key)?.revision??-1)<=snapshot.revision)this.cells.set(cell.key,{revision:snapshot.revision,objects:cell.objects});}
+      for(const snapshot of snapshots){
+        this.acceptCells(snapshot);
+        if(!snapshot.unchanged&&snapshot.edits)this.destruction.accept(snapshot.edits);
+      }
+      for(const [key,cell] of this.cells)if(!wanted.has(key)){
+        for(const o of cell.objects)if(!this.pending.has(o.id))this.scene.remove(o.id);
+        this.cells.delete(key);
+      }
+      for(const [id,confirmed]of this.confirmed){
+        const cell=this.cells.get(buildCell(confirmed.object.position[0],confirmed.object.position[2]));
+        if(!cell||cell.revision>=confirmed.revision){
+          this.confirmed.delete(id);
+          if(!this.pending.has(id)&&!cell?.objects.some(o=>o.id===id))this.scene.remove(id);
+        }
       }
       this.destruction.evict(wanted);
-      for(const key of this.cells.keys())if(!wanted.has(key))this.cells.delete(key);
-      const objects=new Map<string,BuildObject>();for(const cell of this.cells.values())for(const object of cell.objects)objects.set(object.id,object);
-      for(const [id,confirmed]of this.confirmed){const key=buildCell(confirmed.object.position[0],confirmed.object.position[2]),cell=this.cells.get(key);if(!wanted.has(key)||cell&&cell.revision>=confirmed.revision)this.confirmed.delete(id);else objects.set(id,confirmed.object);}
-      for(const object of this.pending.values())objects.set(object.id,object);
-      for(const solid of this.scene.placed.values())if(!objects.has(solid.id))this.scene.remove(solid.id);
-      for(const object of objects.values())if(!this.scene.edits.get(object.id)?.removed&&(JSON.stringify(this.scene.placed.get(object.id)?.object)!==JSON.stringify(object)))this.scene.add(object);
-      this.connection='Connected';this.lastCellSignature=keys.join(',');
+      this.connection=this.network&&!this.network.connected?'Disconnected':'Connected';
+      this.lastCellSignature=signature;
     }catch{if(!this.disposed)this.connection='Disconnected';}
     finally{this.polling=false;this.previewSignature='';}
   }
   acceptWorld(message:any){
-    for(const object of message.objects??[])if(validBuildObject(object)){const key=buildCell(object.position[0],object.position[2]),cell=this.cells.get(key);if(cell){cell.objects=cell.objects.filter(o=>o.id!==object.id);cell.objects.push(object);}this.confirmed.set(object.id,{object,revision:message.buildRevision??0});if(!this.pending.has(object.id))this.scene.add(object);}
+    if(message.cells)this.acceptCells(message);
+    for(const object of message.objects??[])if(validBuildObject(object))this.confirmBuild(object,message.buildRevision??0);
     const patch=message.patch??message.edits;
-    if(patch){for(const id of patch.removedBuilds??[]){this.confirmed.delete(id);for(const cell of this.cells.values())cell.objects=cell.objects.filter(o=>o.id!==id);}this.destruction.accept(patch);}
+    if(patch){
+      for(const id of patch.removedBuilds??[]){
+        this.confirmed.delete(id);
+        const object=this.scene.placed.get(id)?.object;
+        const cell=object&&this.cells.get(buildCell(object.position[0],object.position[2]));
+        if(cell){
+          cell.revision=Math.max(cell.revision,message.buildRevision??0);
+          cell.objects=cell.objects.filter(o=>o.id!==id);
+        }
+      }
+      this.destruction.accept(patch);
+    }
     this.destruction.acceptCollisions(message.collisions??[]);this.previewSignature='';
   }
   dispose(){this.disposed=true;this.destruction.dispose();this.abort.abort();this.pending.clear();this.confirmed.clear();this.cells.clear();this.scene.placed.clear();this.renderer.buildPreview=null;this.renderer.buildScene=undefined;}

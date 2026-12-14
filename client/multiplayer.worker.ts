@@ -119,10 +119,38 @@ function onMessage(m:any,bytes=0){
 function connect(){if(stopped)return;const s=new WebSocket(endpoint);s.binaryType='arraybuffer';socket=s;s.onmessage=e=>{if(socket!==s)return;try{metrics.receivedBytes+=e.data.byteLength;metrics.messages++;onMessage(decodeMessage(new Uint8Array(e.data),32*1024*1024),e.data.byteLength);}catch(error){post('status',{connected:false,error:String(error)});closeForReconnect(s,'Invalid server message');}};s.onclose=e=>{if(socket!==s)return;connected=false;disconnectedAt??=performance.now();sessionEpoch++;generation++;loading=0;if(e.code===1008){stopped=true;post('fatal',{error:e.reason||'The server rejected this session; retry to join'});}subscribeReject(new Error('Disconnected'));buffered=[];bufferedBytes=0;latestPlayers=undefined;post('status',{connected:false});retry=performance.now()+backoff;backoff=Math.min(10000,backoff*2);};s.onerror=()=>{if(socket===s)s.close();};}
 function evict(){const keep=(r:SolidRecord)=>solidCells(r).some(k=>wanted.includes(k))||[...commands.values()].some(c=>c.request.targetId===r.id);environment.retain(keep);for(const [id,r]of scene.edits)if(!keep(r)){scene.edits.delete(id);scene.damageCollision.delete(id);scene.editedCollisionReady.delete(id);}for(const s of scene.placed.values())if(!wanted.includes(`${Math.floor(s.prop.x/512)}:${Math.floor(s.prop.z/512)}`))scene.remove(s.id);for(const [id,f]of scene.leveling)if(!wanted.includes(`${Math.floor(f.position[0]/512)}:${Math.floor(f.position[2]/512)}`))scene.forgetLeveling(id);}
 function subscribe(cells:string[],force=false){if(!force&&cells.join(',')===wanted.join(','))return;subscribeResolve();wanted=cells;generation++;if(!connected)return;subscription=new Promise((resolve,reject)=>{subscribeResolve=resolve;subscribeReject=reject;});subscription.catch(()=>{});send({type:'subscribe',cells,generation});evict();}
-async function baseline(cells:string[]){const g=generation;await subscription;if(!connected||g!==generation)throw new Error('Obsolete region load');const epoch=sessionEpoch,cursor=serverTick;loading++;
- try{const snapshots:any[]=[];for(let i=0;i<cells.length;i+=16){const query=new URLSearchParams({cells:cells.slice(i,i+16).join(','),session:connection,generation:String(g)});const response=await fetch(`${api}/api/builds?${query}`,{cache:'no-store',signal:AbortSignal.timeout(15000)});if(!response.ok)throw new Error('Region load failed');const value=decodeMessage(new Uint8Array(await response.arrayBuffer()),32*1024*1024);if(!connected||epoch!==sessionEpoch||g!==generation)throw new Error('Obsolete region load');applyWorld(value);snapshots.push(value);}
- const result={worldKey,revision:Math.max(...snapshots.map(s=>s.revision)),unchanged:false,cells:snapshots.flatMap(s=>s.cells),edits:{revision:Math.max(...snapshots.map(s=>s.edits.revision)),solids:snapshots.flatMap(s=>s.edits.solids),removedBuilds:[],leveling:snapshots.flatMap(s=>s.edits.leveling),openings:snapshots.flatMap(s=>s.edits.openings)},tick:cursor};return result;
- }finally{if(epoch===sessionEpoch){loading--;if(!loading){bufferedBytes=0;for(const m of buffered.splice(0))onMessage(m);if(latestPlayers){const m=latestPlayers;latestPlayers=undefined;onMessage(m);}evict();}}}
+async function baseline(cells:string[]){
+ const g=generation;
+ await subscription;
+ if(!connected||g!==generation)throw new Error('Obsolete region load');
+ const epoch=sessionEpoch,cursor=serverTick;
+ let revision=0;
+ loading++;
+ try{
+   for(let i=0;i<cells.length;i+=16){
+     const query=new URLSearchParams({cells:cells.slice(i,i+16).join(','),session:connection,generation:String(g)});
+     const response=await fetch(`${api}/api/builds?${query}`,{cache:'no-store',signal:AbortSignal.timeout(15000)});
+     if(!response.ok)throw new Error('Region load failed');
+     const value=decodeMessage(new Uint8Array(await response.arrayBuffer()),32*1024*1024);
+     if(!connected||epoch!==sessionEpoch||g!==generation)throw new Error('Obsolete region load');
+     if(value.worldKey!==worldKey||value.generation!==g)throw new Error('Invalid region snapshot');
+     revision=Math.max(revision,value.revision);
+     applyWorld(value);
+   }
+   // The ordered world messages already delivered each page, including its
+   // edits. Do not retain, clone and then reconcile those records a second time.
+   return {worldKey,revision,unchanged:false,cells:[],tick:cursor};
+ }finally{
+   if(epoch===sessionEpoch){
+     loading--;
+     if(!loading){
+       bufferedBytes=0;
+       for(const m of buffered.splice(0))onMessage(m);
+       if(latestPlayers){const m=latestPlayers;latestPlayers=undefined;onMessage(m);}
+       evict();
+     }
+   }
+ }
 }
 self.onmessage=async(e:MessageEvent)=>{const m=e.data;try{
  if(m.type==='start'){await initializePhysics();identity=m.identity;nickname=m.nickname;endpoint=m.endpoint;api=m.api;scene=new BuildScene(new WorldGenerator(m.config));environment=new SimulationEnvironment(scene,identity,()=>[...remote.values()].map(p=>({id:p.id,feet:p.state.feet})),()=>simTime);character=new Character(environment);connect();}

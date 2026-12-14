@@ -103,6 +103,8 @@ try{
  await page.evaluate(({cell})=>{const w=(window as any).__worker;w.postMessage({type:'interest',cells:[cell]});w.postMessage({type:'baseline',rpc:1,cells:[cell]});w.postMessage({type:'input',input:{x:0,z:1,sprint:false,jump:false}});}, {cell});
  await waitFor(()=>((window as any).__workerMessages??[]).some((m:any)=>m.type==='players'&&m.message.players.some((p:any)=>p.id==='worker-test-client-00001')));
  await waitFor(()=>((window as any).__workerMessages??[]).some((m:any)=>m.rpc===1));const baseline=await page.evaluate(()=>((window as any).__workerMessages as any[]).find(m=>m.rpc===1));if(baseline?.error)throw new Error(baseline.error);
+ const deliveries=await page.evaluate(()=>((window as any).__workerMessages as any[]).filter(m=>m.type==='world'&&m.message.cells).length);
+ if(deliveries!==1||baseline.value.edits||baseline.value.cells.length)throw Error('Region data was not delivered exactly once');
  const welcomeCount=await page.evaluate(()=>((window as any).__workerMessages as any[]).filter(m=>m.type==='welcome').length);
  if(welcomeCount!==1)throw new Error(`Delayed baseline caused ${welcomeCount} worker welcomes`);
  if(delayedBaselineCount<1)throw new Error('Delayed region baseline was not requested');
