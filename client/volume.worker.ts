@@ -1,3 +1,4 @@
+import {compactTerrain} from '../shared/ground-detail';
 import {isTerrainSource,terrainMeshes} from '../shared/terrain-volume';
 import {initializeMeshRefinement,refineVolumeMeshes,mergeVolumeMeshes} from '../shared/mesh-refinement';
 import {runVolumeJob,type VolumeJob} from '../shared/volume-jobs';
@@ -13,10 +14,11 @@ self.onmessage=(event:MessageEvent<VolumeJob|GroundMeshJob>)=>{
     const job=event.data;
     try{
       if(job.task==='ground'){
-        // Already indexed on the field grid. Neither refinement nor a round
-        // trip to the main thread is needed between neighbouring cells.
+        // Only background rebuilds pay for compaction. Masks, raycasts,
+        // prediction and collision all use the original field.
+        await initializeMeshRefinement();
         const start=performance.now();
-        const results=job.cells.map(c=>terrainMeshes(c.source,c.state));
+        const results=job.cells.map(c=>terrainMeshes(c.source,c.state).map(m=>compactTerrain(m)));
         const transfer=results.flatMap(meshes=>meshes.flatMap(m=>[m.vertices.buffer,m.indices.buffer]));
         self.postMessage({id:job.id,results,milliseconds:performance.now()-start},{transfer:[...new Set(transfer)]});
         return;

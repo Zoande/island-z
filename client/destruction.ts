@@ -38,6 +38,7 @@ export class DestructionController {
   private groundAnchor?:[number,number];
   private groundSources=new Map<string,SolidRecord>();
   private groundPreview=new Map<string,PreviewCell>();
+  private recentCuts=new Set<string>();
   private predictor?:Worker;private predictions=new Map<string,string>();
   private stopped=false;private abort=new AbortController();private sessionId=crypto.randomUUID();
   private worker?:Worker;private workerBusy=false;private jobId=0;private tasks=new Map<string,SolidRecord>();private current?:{record:SolidRecord;task:'mesh'|'boxes';ground?:SolidRecord[]};private generated=new Map<string,number>();
@@ -130,6 +131,7 @@ export class DestructionController {
   }
   private hasPending(id:string){return this.groundPreview.has(id)||[...this.pending.values()].some(p=>p.request.targetId===id);}
   private installGeometry(record:SolidRecord,meshes:VolumeMesh[],lods:VolumeMesh[][]){
+    this.recentCuts.delete(record.id);
     this.meshes.set(record.id,meshes);this.meshLods.set(record.id,lods);
     this.generated.set(record.id,record.revision);this.generatedVolumes.set(record.id,record.volume);
     if(this.hasPending(record.id)){this.deferredGeometry.set(record.id,{record,meshes,lods});return;}
@@ -205,12 +207,28 @@ export class DestructionController {
         this.generated.set(id,base.revision);this.generatedVolumes.set(id,base.volume);
         this.meshes.set(id,preview.meshes);this.meshLods.set(id,[]);
         this.tasks.delete(id);this.terrainBatchReady.delete(id);this.deferredGeometry.delete(id);
+        this.keepRecentCut(id);
       }else if(this.meshes.has(id)){
         this.renderer.setDamagedMesh(base,this.meshes.get(id)!);
       }else this.renderer.removeDamagedMesh(id);
     }
     this.groundPreview.clear();
     if(!this.groundSignature)this.groundSources.clear();
+  }
+  // A local preview is already visible. Keep recently used cells detailed
+  // while the player works. Age older meshes into the normal background
+  // queue without removing the current buffers until their replacements land.
+  private keepRecentCut(id:string){
+    this.recentCuts.delete(id);this.recentCuts.add(id);
+    while(this.recentCuts.size>32){
+      const key=this.recentCuts.values().next().value!;
+      this.recentCuts.delete(key);
+      const old=this.authoritative.get(key);
+      if(!old||old.removed||!this.groundResident.has(key)||this.generatedVolumes.get(key)!==old.volume)continue;
+      this.generated.delete(key);
+      this.generatedVolumes.delete(key);
+      this.tasks.set(key,old);
+    }
   }
   private showGroundPreview(result:{signature:string;cells:PreviewCell[];error?:string}){
     if(this.stopped||result.signature!==this.groundSignature)return;
@@ -257,6 +275,7 @@ export class DestructionController {
     return false;
   }
   private releaseGeometry(id:string){
+    this.recentCuts.delete(id);
     this.tasks.delete(id);this.terrainBatchReady.delete(id);this.deferredGeometry.delete(id);
     this.generated.delete(id);this.generatedVolumes.delete(id);
     this.meshes.delete(id);this.meshLods.delete(id);
@@ -465,11 +484,11 @@ export class DestructionController {
     for(const [id,r]of this.authoritative){
       const nearby=fields&&r.volume.soil?fields.has(groundTile(r.prop.x,r.prop.z)):solidCells(r).some(k=>wanted.has(k));
       if(nearby||keep.has(id))continue;
-      this.groundResident.delete(id);this.authoritative.delete(id);this.building.scene.edits.delete(id);this.building.scene.damageCollision.delete(id);this.generated.delete(id);this.generatedVolumes.delete(id);this.meshes.delete(id);this.meshLods.delete(id);this.boxes.delete(id);this.tasks.delete(id);this.terrainBatchReady.delete(id);this.deferredGeometry.delete(id);this.predictions.delete(id);this.predictionEpoch.delete(id);this.predictionStartedAt.delete(id);this.poses.delete(id);this.renderer.removeDamagedMesh(id);this.building.scene.editedCollisionReady.delete(id);
+      this.recentCuts.delete(id);this.groundResident.delete(id);this.authoritative.delete(id);this.building.scene.edits.delete(id);this.building.scene.damageCollision.delete(id);this.generated.delete(id);this.generatedVolumes.delete(id);this.meshes.delete(id);this.meshLods.delete(id);this.boxes.delete(id);this.tasks.delete(id);this.terrainBatchReady.delete(id);this.deferredGeometry.delete(id);this.predictions.delete(id);this.predictionEpoch.delete(id);this.predictionStartedAt.delete(id);this.poses.delete(id);this.renderer.removeDamagedMesh(id);this.building.scene.editedCollisionReady.delete(id);
       this.pruneTerrainBatchesForEvicted(id);
     }
     this.tryCommitTerrainBatches();
   }
   performanceReport(){return {stages:Object.fromEntries([...this.stages].map(([stage,values])=>{const v=[...values].sort((a,b)=>a-b);return [stage,{samples:v.length,meanMs:v.reduce((n,t)=>n+t,0)/v.length,p95Ms:v[Math.max(0,Math.ceil(v.length*.95)-1)]}];})),network:this.building.network?.metrics,workerCache:this.workerCache,residentGeometryBytes:[...[...this.meshes.values()].flat(),...[...this.meshLods.values()].flat(2)].reduce((n,m)=>n+m.vertices.byteLength+m.indices.byteLength,0),residentSolids:this.authoritative.size,pending:this.pending.size};}
-  dispose(){this.stopped=true;this.abort.abort();this.worker?.terminate();this.predictor?.terminate();this.groundWorker?.terminate();this.groundPreview.clear();this.groundResident.clear();this.groundSources.clear();this.pending.clear();this.tasks.clear();this.meshes.clear();this.meshLods.clear();this.boxes.clear();this.generatedVolumes.clear();this.terrainBatchReady.clear();this.terrainBatches.clear();this.deferredGeometry.clear();this.predictionStartedAt.clear();}
+  dispose(){this.stopped=true;this.abort.abort();this.worker?.terminate();this.predictor?.terminate();this.groundWorker?.terminate();this.groundPreview.clear();this.recentCuts.clear();this.groundResident.clear();this.groundSources.clear();this.pending.clear();this.tasks.clear();this.meshes.clear();this.meshLods.clear();this.boxes.clear();this.generatedVolumes.clear();this.terrainBatchReady.clear();this.terrainBatches.clear();this.deferredGeometry.clear();this.predictionStartedAt.clear();}
 }

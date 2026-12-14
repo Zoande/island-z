@@ -62,7 +62,7 @@ try{
     const built=view==='crew'||view==='lodge'||view==='workshop';
     const px=x+u*(built?1:s),pz=z+v*(built?1:s);
     const scene=game.building.scene,ground=scene.terrain(x,z).height;
-    const trench=view==='trench'?(await import('/scripts/trench.ts' as string)).digTrench(scene,renderer,x,z):undefined;
+    const trench=view==='trench'?await (await import('/scripts/trench.ts' as string)).digTrench(scene,renderer,x,z):undefined;
     if(built)for(const obj of objects){
       const [u,h,v]=obj.position;
       obj.position=[x+u,ground+.838+h,z+v];

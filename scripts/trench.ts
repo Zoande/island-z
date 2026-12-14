@@ -1,3 +1,5 @@
+import {initializeMeshRefinement} from '../shared/mesh-refinement';
+import {compactTerrain} from '../shared/ground-detail';
 import {groundBrush,type WorkTool} from '../shared/tools';
 import {excavate,terrainStroke} from '../shared/terrain-stroke';
 import {terrainMeshes} from '../shared/terrain-volume';
@@ -8,7 +10,8 @@ import type {Point3} from '../shared/rocks';
 
 /** Render-only fixture. A sloping approach, two banks and a narrow deep
  * section expose seams and the transition from turf to rock in one pose. */
-export function digTrench(scene:BuildScene,renderer:IslandRenderer,x:number,z:number){
+export async function digTrench(scene:BuildScene,renderer:IslandRenderer,x:number,z:number){
+  await initializeMeshRefinement();
   const final=new Map<string,SolidRecord>();
   let cuts=0;
   const stamp=(tool:WorkTool,dx:number,dz:number,depth:number,axis:Point3)=>{
@@ -29,6 +32,12 @@ export function digTrench(scene:BuildScene,renderer:IslandRenderer,x:number,z:nu
       for(const d of [-.49,0,.49])stamp('shovel',u+d,v,.255*j,[0,-1,0]);
     if(i>7)for(const d of [-.38,0,.38])stamp('pickaxe',u+d,v,1.21,[0,-.96,-.28]);
   }
-  for(const record of final.values())renderer.setDamagedMesh(record,terrainMeshes(record.source,record.volume));
-  return {cuts,cells:final.size};
+  let originalTriangles=0,triangles=0;
+  for(const record of final.values()){
+    const raw=terrainMeshes(record.source,record.volume),meshes=raw.map(m=>compactTerrain(m));
+    for(const mesh of raw)originalTriangles+=mesh.indices.length/3;
+    for(const mesh of meshes)triangles+=mesh.indices.length/3;
+    renderer.setDamagedMesh(record,meshes);
+  }
+  return {cuts,cells:final.size,originalTriangles,triangles};
 }
